@@ -3,7 +3,7 @@ import { RotateCcw, ArrowRight } from 'lucide-react';
 import type { Issue } from '../../../types/dataverse.types';
 import { SharedButton } from '../../../components/shared/buttons/SharedButton';
 import { SharedTextArea } from '../../../components/shared/inputs/SharedTextArea';
-import { deriveTargetStatusForRole } from '../../../services/dataverseReportingService';
+import { deriveReevaluationStatusForRole } from '../../../services/dataverseReportingService';
 
 interface CallbackModalProps {
   isOpen: boolean;
@@ -37,7 +37,8 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
   if (!isOpen || !issue) return null;
 
   const effectiveRole = userRole || currentUser?.role || 'Staff Auditor';
-  const targetInfo = deriveTargetStatusForRole(effectiveRole);
+  const targetInfo = deriveReevaluationStatusForRole(effectiveRole);
+  const isDirectorOrVP = effectiveRole.toLowerCase().includes('director') || effectiveRole.toLowerCase().includes('vp');
 
   const handleConfirm = async () => {
     if (!reason.trim()) {
@@ -169,6 +170,28 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
               </span>
             </div>
           </div>
+
+          {isDirectorOrVP && (
+            <div
+              style={{
+                backgroundColor: '#FEF3C7',
+                borderRadius: '6px',
+                border: '1px solid #FCD34D',
+                padding: '10px 12px',
+                fontSize: '12px',
+                color: '#92400E',
+                lineHeight: 1.45,
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '8px',
+              }}
+            >
+              <span style={{ fontSize: '14px' }}>ℹ️</span>
+              <span>
+                <strong>Report Unbundling Notice:</strong> Calling back this finding will pull it into your review queue and automatically unbundle all remaining report findings back to the Audit Manager as <strong>Review Completed Manager</strong>.
+              </span>
+            </div>
+          )}
 
           <SharedTextArea
             label="Call Back Reason"

@@ -2,24 +2,20 @@ import React from 'react';
 import type { Issue, CriticalityLevel } from '../../../../types/dataverse.types';
 import {
   SharedTextInput,
-  SharedTextArea,
   SharedSelect,
   SharedMultiSelect,
-  SharedCheckbox,
+  SharedAutocomplete,
+  SharedButton,
 } from '../../../../components/shared';
-
-const YES_NO_OPTIONS = [
-  { value: 'No', label: 'No' },
-  { value: 'Yes', label: 'Yes' },
-];
+import { SharedRichTextInput } from '../../../../components/shared/inputs/SharedRichTextInput';
+import { Edit3, CheckCircle2 } from 'lucide-react';
 
 interface WorkpaperTaxonomiesTabProps {
   issue: Issue;
   isFieldDisabled: boolean;
   criticalityOptions: { value: string; label: string }[];
-  issueTypeOptions: { value: string; label: string }[];
   rootCauseTypeOptions: { value: string; label: string }[];
-  issueSourceOptions: { value: string; label: string }[];
+  soxReportableOptions?: { value: string; label: string }[];
   keyThemeOptions: { value: string; label: string }[];
   processAreaOptions: { value: string; label: string }[];
   repeatFindingOptions: { value: string; label: string }[];
@@ -28,19 +24,23 @@ interface WorkpaperTaxonomiesTabProps {
   impactedRegionOptions: { value: string; label: string }[];
   impactedSectorOptions: { value: string; label: string }[];
   impactedMrcOptions: { value: string; label: string }[];
-  quarterImpactedOptions: { value: string; label: string }[];
-  systemUsers: { value: string; label: string }[];
+  systemUsers: { value: string; label: string; email?: string }[];
   onFieldChange: (field: keyof Issue, value: any) => void;
   renderCommentTrigger: (fieldKey: string, fieldLabel: string) => React.ReactNode;
+  canAddBizOnBehalf?: boolean;
+  onOpenBizOnBehalf?: () => void;
 }
 
 export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
   issue,
   isFieldDisabled,
   criticalityOptions,
-  issueTypeOptions,
   rootCauseTypeOptions,
-  issueSourceOptions,
+  soxReportableOptions = [
+    { value: 'Yes', label: 'Yes' },
+    { value: 'No', label: 'No' },
+    { value: 'TBD', label: 'TBD' },
+  ],
   keyThemeOptions,
   processAreaOptions,
   repeatFindingOptions,
@@ -49,11 +49,43 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
   impactedRegionOptions,
   impactedSectorOptions,
   impactedMrcOptions,
-  quarterImpactedOptions,
   systemUsers,
   onFieldChange,
   renderCommentTrigger,
+  canAddBizOnBehalf = true,
+  onOpenBizOnBehalf,
 }) => {
+  const selectedAccountableContact = React.useMemo(() => {
+    const contactId = issue.primaryBusinessOwnerId || issue.businessContactId;
+    if (contactId) {
+      const found = systemUsers.find((u) => u.value.toLowerCase() === contactId.toLowerCase());
+      if (found) return found;
+    }
+    const contactName = issue.accountableContact || issue.primaryBusinessOwnerName || issue.businessContactName;
+    if (contactName) {
+      const found = systemUsers.find((u) => u.label.toLowerCase() === contactName.toLowerCase());
+      if (found) return found;
+      return { value: contactId || contactName, label: contactName };
+    }
+    return null;
+  }, [systemUsers, issue.primaryBusinessOwnerId, issue.businessContactId, issue.accountableContact, issue.primaryBusinessOwnerName, issue.businessContactName]);
+
+  const supportingContactIds = React.useMemo(() => {
+    if (Array.isArray(issue.secondaryBusinessOwnerIds) && issue.secondaryBusinessOwnerIds.length > 0) {
+      return issue.secondaryBusinessOwnerIds;
+    }
+    return [];
+  }, [issue.secondaryBusinessOwnerIds]);
+
+  const findingOwnerIds = React.useMemo(() => {
+    if (Array.isArray(issue.findingOwners) && issue.findingOwners.length > 0) {
+      return issue.findingOwners.map((o) => o.ownerId || o.id).filter(Boolean);
+    }
+    return [];
+  }, [issue.findingOwners]);
+
+  const hasBizResponse = Boolean(issue.businessManagementResponse || issue.managementResponse);
+
   return (
     <div
       style={{
@@ -63,156 +95,202 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
         flexShrink: 0,
       }}
     >
-      {/* 1. Summary Finding Executive Summary */}
-      <SharedTextArea
-        label="Summary Finding Executive Summary"
+      {/* 1. Rating/Criticality */}
+      <SharedSelect
+        label="Rating/Criticality"
+        value={issue.criticality || ''}
+        onChange={(val) => onFieldChange('criticality', val as CriticalityLevel)}
+        options={criticalityOptions}
+        disabled={isFieldDisabled}
+        extraHeaderActions={renderCommentTrigger('criticality', 'Rating/Criticality')}
+      />
+
+      {/* 2. Accountable contact */}
+      <SharedAutocomplete
+        label="Accountable contact"
+        value={selectedAccountableContact}
+        onChange={(option) => {
+          onFieldChange('primaryBusinessOwnerId', option?.value || '');
+          onFieldChange('accountableContact', option?.label || '');
+          onFieldChange('primaryBusinessOwnerName', option?.label || '');
+          onFieldChange('businessContactName', option?.label || '');
+        }}
+        options={systemUsers}
+        getOptionLabel={(option) => option.label || ''}
+        placeholder="Search network ID, email, or name..."
+        disabled={isFieldDisabled}
+      />
+
+      {/* 3. Supporting Contact(s) */}
+      <SharedMultiSelect
+        label="Supporting Contact(s)"
+        value={supportingContactIds}
+        onChange={(vals) => onFieldChange('secondaryBusinessOwnerIds', vals)}
+        options={systemUsers}
+        disabled={isFieldDisabled}
+        placeholder="Select Supporting Contact(s)..."
+      />
+
+      {/* 4. Reason to add Management response + Embedded On-Behalf Response Option */}
+      <div
+        style={{
+          backgroundColor: '#F8FAFC',
+          border: '1px solid #E2E8F0',
+          borderRadius: '8px',
+          padding: '16px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '12px',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>
+            Management Response & On-Behalf Entry
+          </div>
+          {onOpenBizOnBehalf && canAddBizOnBehalf && (
+            <SharedButton
+              variant="outline"
+              size="small"
+              startIcon={<Edit3 size={13} />}
+              onClick={onOpenBizOnBehalf}
+              style={{
+                borderColor: '#000099',
+                color: '#000099',
+                fontWeight: 700,
+                fontSize: '11.5px',
+                height: '32px',
+              }}
+            >
+              {hasBizResponse ? 'Edit On-Behalf Response' : 'Add Response on Behalf'}
+            </SharedButton>
+          )}
+        </div>
+
+        <SharedRichTextInput
+          label="Reason to add Management response"
+          value={issue.businessManagementReason || ''}
+          onChange={(val) => onFieldChange('businessManagementReason', val)}
+          placeholder="Mandatory only if the response is added/edited by any other persona..."
+          disabled={isFieldDisabled}
+          minHeight={80}
+          extraHeaderActions={renderCommentTrigger('businessManagementReason', 'Reason to add Management response')}
+        />
+
+        {hasBizResponse && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '6px 10px',
+              backgroundColor: '#EFF6FF',
+              border: '1px solid #BFDBFE',
+              borderRadius: '6px',
+              fontSize: '12px',
+              color: '#000099',
+            }}
+          >
+            <CheckCircle2 size={14} color="#000099" />
+            <span>
+              Management response recorded ({issue.businessResponseBy || 'Audit Team'}). Target Date:{' '}
+              <strong>{issue.agreedRemediationDate || issue.remediationTargetDate || 'Not set'}</strong>
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* 5. Details */}
+      <SharedRichTextInput
+        label="Details"
+        value={issue.details || ''}
+        onChange={(val) => onFieldChange('details', val)}
+        placeholder="Teammate details..."
+        disabled={isFieldDisabled}
+        minHeight={90}
+        extraHeaderActions={renderCommentTrigger('details', 'Details')}
+      />
+
+      {/* 6. Summary finding(Exec Summary) */}
+      <SharedRichTextInput
+        label="Summary finding(Exec Summary)"
         value={issue.summaryFinding || ''}
         onChange={(val) => onFieldChange('summaryFinding', val)}
         placeholder="Brief executive summary narrative of finding..."
-        rows={2}
         disabled={isFieldDisabled}
-        extraHeaderActions={renderCommentTrigger('summaryFinding', 'Summary Finding Executive Summary')}
+        minHeight={90}
+        extraHeaderActions={renderCommentTrigger('summaryFinding', 'Summary finding(Exec Summary)')}
       />
 
-      {/* 2. Auditor Response */}
-      <SharedTextArea
-        label="Auditor Response"
-        value={issue.auditorResponse || ''}
-        onChange={(val) => onFieldChange('auditorResponse', val)}
-        placeholder="Auditor validation or initial assessment notes..."
-        rows={2}
-        disabled={isFieldDisabled}
-        extraHeaderActions={renderCommentTrigger('auditorResponse', 'Auditor Response')}
-      />
-
-      {/* 3. Mitigating Control */}
-      <SharedTextArea
-        label="Mitigating Control"
-        value={issue.mitigatingControl || issue.mitigatingControls || ''}
-        onChange={(val) => {
-          onFieldChange('mitigatingControl', val);
-          onFieldChange('mitigatingControls', val);
-        }}
-        placeholder="Existing compensating controls in place..."
-        rows={2}
-        disabled={isFieldDisabled}
-        extraHeaderActions={renderCommentTrigger('mitigatingControl', 'Mitigating Control')}
-      />
-
-      {/* 4. Exception Remediation Comments */}
-      <SharedTextArea
-        label="Exception Remediation Comments"
+      {/* 7. Exception Remed comments */}
+      <SharedRichTextInput
+        label="Exception Remed comments"
         value={issue.exceptionRemedComments || ''}
         onChange={(val) => onFieldChange('exceptionRemedComments', val)}
-        placeholder="Remediation timeline comments..."
-        rows={2}
+        placeholder="Remediation comments..."
         disabled={isFieldDisabled}
-        extraHeaderActions={renderCommentTrigger('exceptionRemedComments', 'Exception Remediation Comments')}
+        minHeight={80}
+        extraHeaderActions={renderCommentTrigger('exceptionRemedComments', 'Exception Remed comments')}
       />
 
-      {/* 5. Issue Type & 6. Issue Cause Type */}
-      <div
-        className="two-col-field-grid"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          columnGap: '24px',
-          rowGap: '16px',
-        }}
-      >
-        <SharedSelect
-          label="Issue Type"
-          value={issue.issueType || ''}
-          onChange={(val) => onFieldChange('issueType', val)}
-          options={issueTypeOptions}
-          placeholder="Select Issue Type..."
+      {/* 8. Properties */}
+      <SharedRichTextInput
+        label="Properties"
+        value={issue.properties || ''}
+        onChange={(val) => onFieldChange('properties', val)}
+        placeholder="Teammate properties..."
+        disabled={isFieldDisabled}
+        minHeight={80}
+        extraHeaderActions={renderCommentTrigger('properties', 'Properties')}
+      />
+
+      {/* 9. Report Reference & 10. Issue/ Finding Cause type */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+        <SharedTextInput
+          label="Report Reference"
+          type="number"
+          value={issue.reportRef === undefined ? '' : String(issue.reportRef)}
+          onChange={(val) => onFieldChange('reportRef', val ? Number(val) : 1)}
           disabled={isFieldDisabled}
-          extraHeaderActions={renderCommentTrigger('issueType', 'Issue Type')}
+          placeholder="1"
+          extraHeaderActions={renderCommentTrigger('reportRef', 'Report Reference')}
         />
         <SharedSelect
-          label="Issue Cause Type"
-          value={issue.issueCauseType || issue.rootCauseType || ''}
+          label="Issue/ Finding Cause type"
+          value={issue.rootCauseType || issue.issueCauseType || ''}
           onChange={(val) => {
-            onFieldChange('issueCauseType', val);
             onFieldChange('rootCauseType', val);
+            onFieldChange('issueCauseType', val);
           }}
           options={rootCauseTypeOptions}
-          placeholder="Select Issue Cause Type..."
           disabled={isFieldDisabled}
-          extraHeaderActions={renderCommentTrigger('issueCauseType', 'Issue Cause Type')}
+          placeholder="Select Cause Type..."
+          extraHeaderActions={renderCommentTrigger('rootCauseType', 'Issue/ Finding Cause type')}
         />
       </div>
 
-      {/* 7. Criticality & 8. SOX Reportable */}
-      <div
-        className="two-col-field-grid"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          columnGap: '24px',
-          rowGap: '16px',
-        }}
-      >
+      {/* 11. Sox Reportable & 12. Key Theme */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
         <SharedSelect
-          label="Criticality"
-          value={issue.criticality || ''}
-          onChange={(val) => onFieldChange('criticality', val as CriticalityLevel)}
-          options={criticalityOptions}
-          placeholder="Select Criticality..."
-          required
-          disabled={isFieldDisabled}
-          extraHeaderActions={renderCommentTrigger('criticality', 'Criticality')}
-        />
-        <SharedSelect
-          label="SOX Reportable"
-          value={issue.soxReportable || (issue.criticality === 'Critical' ? 'Yes' : 'No')}
+          label="Sox Reportable"
+          value={issue.soxReportable || 'No'}
           onChange={(val) => onFieldChange('soxReportable', val)}
-          options={YES_NO_OPTIONS}
+          options={soxReportableOptions}
           disabled={isFieldDisabled}
-          extraHeaderActions={renderCommentTrigger('soxReportable', 'SOX Reportable')}
-        />
-      </div>
-
-      {/* 9. Issue Finding Source & 10. Key Theme */}
-      <div
-        className="two-col-field-grid"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          columnGap: '24px',
-          rowGap: '16px',
-        }}
-      >
-        <SharedSelect
-          label="Issue Finding Source"
-          value={issue.issueSource || ''}
-          onChange={(val) => onFieldChange('issueSource', val)}
-          options={issueSourceOptions}
-          placeholder="Select Issue Source..."
-          disabled={isFieldDisabled}
-          extraHeaderActions={renderCommentTrigger('issueSource', 'Issue Finding Source')}
+          extraHeaderActions={renderCommentTrigger('soxReportable', 'Sox Reportable')}
         />
         <SharedSelect
           label="Key Theme"
           value={issue.keyTheme || ''}
           onChange={(val) => onFieldChange('keyTheme', val)}
           options={keyThemeOptions}
-          placeholder="Select Key Theme..."
           disabled={isFieldDisabled}
+          placeholder="Select Key Theme..."
           extraHeaderActions={renderCommentTrigger('keyTheme', 'Key Theme')}
         />
       </div>
 
-      {/* 11. Area & 12. Repeat Finding */}
-      <div
-        className="two-col-field-grid"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          columnGap: '24px',
-          rowGap: '16px',
-        }}
-      >
+      {/* 13. Area & 14. Repeat Finding */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
         <SharedSelect
           label="Area"
           value={issue.processArea || issue.accountableProcessArea || ''}
@@ -221,68 +299,52 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
             onFieldChange('accountableProcessArea', val);
           }}
           options={processAreaOptions}
-          placeholder="Select Area..."
           disabled={isFieldDisabled}
+          placeholder="Select Area..."
           extraHeaderActions={renderCommentTrigger('processArea', 'Area')}
         />
         <SharedSelect
           label="Repeat Finding"
-          value={issue.repeatFinding || ''}
+          value={issue.repeatFinding || 'No'}
           onChange={(val) => onFieldChange('repeatFinding', val)}
-          options={repeatFindingOptions.length > 0 ? repeatFindingOptions : YES_NO_OPTIONS}
-          placeholder="Select Repeat Finding..."
+          options={repeatFindingOptions.length > 0 ? repeatFindingOptions : [{ value: 'No', label: 'No' }, { value: 'Yes', label: 'Yes' }]}
           disabled={isFieldDisabled}
+          placeholder="Select Repeat Finding..."
           extraHeaderActions={renderCommentTrigger('repeatFinding', 'Repeat Finding')}
         />
       </div>
 
-      {/* 13. IT Asset Accountable Sector & 14. Accountable Function */}
-      <div
-        className="two-col-field-grid"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          columnGap: '24px',
-          rowGap: '16px',
-        }}
-      >
+      {/* 15. IT asset accountable sector & 16. Accountable Function */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
         <SharedSelect
-          label="IT Asset Accountable Sector"
+          label="IT asset accountable sector"
           value={issue.itAssetAccountableSector || ''}
           onChange={(val) => onFieldChange('itAssetAccountableSector', val)}
           options={itAssetAccountableSectorOptions}
-          placeholder="Select Accountable Sector..."
           disabled={isFieldDisabled}
-          extraHeaderActions={renderCommentTrigger('itAssetAccountableSector', 'IT Asset Accountable Sector')}
+          placeholder="Select Sector..."
+          extraHeaderActions={renderCommentTrigger('itAssetAccountableSector', 'IT asset accountable sector')}
         />
         <SharedSelect
           label="Accountable Function"
           value={issue.accountableFunction || ''}
           onChange={(val) => onFieldChange('accountableFunction', val)}
           options={accountableFunctionOptions}
-          placeholder="Select Accountable Function..."
           disabled={isFieldDisabled}
+          placeholder="Select Accountable Function..."
           extraHeaderActions={renderCommentTrigger('accountableFunction', 'Accountable Function')}
         />
       </div>
 
-      {/* 15. Impacted Region & 16. Impacted Sector */}
-      <div
-        className="two-col-field-grid"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          columnGap: '24px',
-          rowGap: '16px',
-        }}
-      >
+      {/* 17. Impacted Region & 18. Impacted Sector */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
         <SharedSelect
           label="Impacted Region"
           value={issue.impactedRegion || ''}
           onChange={(val) => onFieldChange('impactedRegion', val)}
           options={impactedRegionOptions}
-          placeholder="Select Region..."
           disabled={isFieldDisabled}
+          placeholder="Select Region..."
           extraHeaderActions={renderCommentTrigger('impactedRegion', 'Impacted Region')}
         />
         <SharedSelect
@@ -290,168 +352,128 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
           value={issue.impactedSector || ''}
           onChange={(val) => onFieldChange('impactedSector', val)}
           options={impactedSectorOptions}
-          placeholder="Select Sector..."
           disabled={isFieldDisabled}
+          placeholder="Select Sector..."
           extraHeaderActions={renderCommentTrigger('impactedSector', 'Impacted Sector')}
         />
       </div>
 
-      {/* 17. Impact MRC & 18. Quarter Impacted */}
-      <div
-        className="two-col-field-grid"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          columnGap: '24px',
-          rowGap: '16px',
-        }}
-      >
-        <SharedSelect
-          label="Impact MRC"
-          value={issue.impactedMrc || ''}
-          onChange={(val) => onFieldChange('impactedMrc', val)}
-          options={impactedMrcOptions}
-          placeholder="Select Impact MRC..."
-          disabled={isFieldDisabled}
-          extraHeaderActions={renderCommentTrigger('impactedMrc', 'Impact MRC')}
-        />
-        <SharedSelect
-          label="Quarter Impacted"
-          value={issue.quarterImpacted || ''}
-          onChange={(val) => onFieldChange('quarterImpacted', val)}
-          options={quarterImpactedOptions}
-          placeholder="Select Quarter..."
-          disabled={isFieldDisabled}
-          extraHeaderActions={renderCommentTrigger('quarterImpacted', 'Quarter Impacted')}
-        />
-      </div>
-
-      {/* 19. Sales (USD) & 20. IBT (USD) */}
-      <div
-        className="two-col-field-grid"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          columnGap: '24px',
-          rowGap: '16px',
-        }}
-      >
-        <SharedTextInput
-          label="Sales (USD)"
-          value={issue.salesUsd != null ? String(issue.salesUsd) : ''}
-          onChange={(val) => onFieldChange('salesUsd', val)}
-          placeholder="$0.00"
-          disabled={isFieldDisabled}
-          extraHeaderActions={renderCommentTrigger('salesUsd', 'Sales (USD)')}
-        />
-        <SharedTextInput
-          label="IBT (USD)"
-          value={issue.ibtUsd != null ? String(issue.ibtUsd) : ''}
-          onChange={(val) => onFieldChange('ibtUsd', val)}
-          placeholder="$0.00"
-          disabled={isFieldDisabled}
-          extraHeaderActions={renderCommentTrigger('ibtUsd', 'IBT (USD)')}
-        />
-      </div>
-
-      {/* 21. Net Income (USD) & 22. Total Assets (USD) */}
-      <div
-        className="two-col-field-grid"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          columnGap: '24px',
-          rowGap: '16px',
-        }}
-      >
-        <SharedTextInput
-          label="Net Income (USD)"
-          value={issue.netIncomeUsd != null ? String(issue.netIncomeUsd) : ''}
-          onChange={(val) => onFieldChange('netIncomeUsd', val)}
-          placeholder="$0.00"
-          disabled={isFieldDisabled}
-          extraHeaderActions={renderCommentTrigger('netIncomeUsd', 'Net Income (USD)')}
-        />
-        <SharedTextInput
-          label="Total Assets (USD)"
-          value={issue.totalAssetsUsd != null ? String(issue.totalAssetsUsd) : ''}
-          onChange={(val) => onFieldChange('totalAssetsUsd', val)}
-          placeholder="$0.00"
-          disabled={isFieldDisabled}
-          extraHeaderActions={renderCommentTrigger('totalAssetsUsd', 'Total Assets (USD)')}
-        />
-      </div>
-
-      {/* 23. Exception Remediation Date */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '4px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <SharedCheckbox
-            checked={Boolean(issue.hasExceptionRemedDate || issue.exceptionRemedDate)}
-            onChange={(checked) => onFieldChange('hasExceptionRemedDate', checked)}
-            label="Enable Exception Remediation Date"
-            disabled={isFieldDisabled}
-          />
-        </div>
-        {(issue.hasExceptionRemedDate || issue.exceptionRemedDate) && (
-          <div style={{ maxWidth: '280px' }}>
-            <SharedTextInput
-              label="Exception Remediation Date"
-              type="date"
-              value={issue.exceptionRemedDate || ''}
-              onChange={(val) => onFieldChange('exceptionRemedDate', val)}
-              disabled={isFieldDisabled}
-              extraHeaderActions={renderCommentTrigger('exceptionRemedDate', 'Exception Remediation Date')}
-            />
-          </div>
-        )}
-      </div>
-
-      {/* 24. Accountable Contact */}
+      {/* 19. Impacted MRC */}
       <SharedSelect
-        label="Accountable Contact"
-        value={issue.primaryBusinessOwnerId || issue.businessContactId || issue.accountableContact || ''}
-        onChange={(v) => {
-          const selectedOpt = systemUsers.find((u) => u.value === v);
-          onFieldChange('primaryBusinessOwnerId', v as string);
-          onFieldChange('businessContactId', v as string);
-          if (selectedOpt) {
-            onFieldChange('primaryBusinessOwnerName', selectedOpt.label);
-            onFieldChange('accountableContact', selectedOpt.label);
-            onFieldChange('businessContactName', selectedOpt.label);
-          }
+        label="Impacted MRC"
+        value={issue.impactedMrc || ''}
+        onChange={(val) => onFieldChange('impactedMrc', val)}
+        options={impactedMrcOptions}
+        disabled={isFieldDisabled}
+        placeholder="Select Impacted MRC..."
+        extraHeaderActions={renderCommentTrigger('impactedMrc', 'Impacted MRC')}
+      />
+
+      {/* 20. Issue/Finding Owner(s) */}
+      <SharedMultiSelect
+        label="Issue/Finding Owner(s)"
+        value={findingOwnerIds}
+        onChange={(vals) => {
+          const mappedOwners = vals.map((id) => {
+            const u = systemUsers.find((usr) => usr.value === id);
+            return {
+              id,
+              ioid: id,
+              issueId: issue.id,
+              ownerId: id,
+              ownerName: u?.label || id,
+              ownerEmail: u?.email || '',
+            };
+          });
+          onFieldChange('findingOwners', mappedOwners);
         }}
         options={systemUsers}
-        placeholder="Select Accountable Contact..."
         disabled={isFieldDisabled}
-        extraHeaderActions={renderCommentTrigger('primaryBusinessOwnerId', 'Accountable Contact')}
+        placeholder="Select Issue/Finding Owner(s)..."
       />
 
-      {/* 25. Supporting Business Contact(s) (Multi Select) */}
-      <SharedMultiSelect
-        label="Supporting Business Contact(s)"
-        value={issue.secondaryBusinessOwnerIds || []}
-        onChange={(vals) => onFieldChange('secondaryBusinessOwnerIds', vals)}
-        options={systemUsers}
-        placeholder="Select Supporting Business Contact(s)..."
+      {/* 21. Recommendation Title */}
+      <SharedRichTextInput
+        label="Recommendation Title"
+        value={issue.recommendationTitle || ''}
+        onChange={(val) => onFieldChange('recommendationTitle', val)}
+        placeholder="Recommendation title..."
         disabled={isFieldDisabled}
-        extraHeaderActions={renderCommentTrigger('secondaryBusinessOwnerIds', 'Supporting Business Contact(s)')}
+        minHeight={80}
+        extraHeaderActions={renderCommentTrigger('recommendationTitle', 'Recommendation Title')}
       />
 
-      {/* 26. Agreed Remediation Date */}
-      <div style={{ maxWidth: '320px' }}>
+      {/* 22. Recommendation Details */}
+      <SharedRichTextInput
+        label="Recommendation Details"
+        value={issue.recommendationDetails || ''}
+        onChange={(val) => onFieldChange('recommendationDetails', val)}
+        placeholder="Detailed recommendation narrative..."
+        disabled={isFieldDisabled}
+        minHeight={90}
+        extraHeaderActions={renderCommentTrigger('recommendationDetails', 'Recommendation Details')}
+      />
+
+      {/* 23. Management Response */}
+      <SharedRichTextInput
+        label="Management Response"
+        value={issue.businessManagementResponse || issue.managementResponse || ''}
+        onChange={(val) => {
+          onFieldChange('businessManagementResponse', val);
+          onFieldChange('managementResponse', val);
+        }}
+        placeholder="Formal business management response narrative..."
+        disabled={isFieldDisabled}
+        minHeight={90}
+        extraHeaderActions={renderCommentTrigger('businessManagementResponse', 'Management Response')}
+      />
+
+      {/* 24. Workflow */}
+      <SharedRichTextInput
+        label="Workflow"
+        value={issue.workflow || ''}
+        onChange={(val) => onFieldChange('workflow', val)}
+        placeholder="Workflow instructions or stage notes..."
+        disabled={isFieldDisabled}
+        minHeight={80}
+        extraHeaderActions={renderCommentTrigger('workflow', 'Workflow')}
+      />
+
+      {/* 25. Initial agreed remediation date & 26. Revised Remediation date */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
         <SharedTextInput
-          label="Agreed Remediation Date"
+          label="Initial agreed remediation date"
           type="date"
-          value={issue.agreedRemediationDate || issue.remediationTargetDate || ''}
+          value={issue.initialAgreedRemediationDate || issue.agreedRemediationDate || issue.remediationTargetDate || ''}
           onChange={(val) => {
+            onFieldChange('initialAgreedRemediationDate', val);
             onFieldChange('agreedRemediationDate', val);
-            onFieldChange('remediationTargetDate', val);
           }}
           disabled={isFieldDisabled}
-          extraHeaderActions={renderCommentTrigger('agreedRemediationDate', 'Agreed Remediation Date')}
+          extraHeaderActions={renderCommentTrigger('agreedRemediationDate', 'Initial agreed remediation date')}
+        />
+        <SharedTextInput
+          label="Revised Remediation date"
+          type="date"
+          value={issue.revisedRemediationDate || ''}
+          onChange={(val) => onFieldChange('revisedRemediationDate', val)}
+          disabled={isFieldDisabled}
+          extraHeaderActions={renderCommentTrigger('revisedRemediationDate', 'Revised Remediation date')}
         />
       </div>
+
+      {/* 27. Assignments */}
+      <SharedRichTextInput
+        label="Assignments"
+        value={issue.assignments || ''}
+        onChange={(val) => onFieldChange('assignments', val)}
+        placeholder="Staff and review assignments notes..."
+        disabled={isFieldDisabled}
+        minHeight={80}
+        extraHeaderActions={renderCommentTrigger('assignments', 'Assignments')}
+      />
     </div>
   );
 };
 
+export default WorkpaperTaxonomiesTab;

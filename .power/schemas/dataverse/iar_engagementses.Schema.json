@@ -221,15 +221,18 @@
             "Not Started",
             "Audit Report Inprogress",
             "Executive Report Inprogress",
-            "Completed"
+            "Completed",
+            "Audit Report Completed"
           ],
           "x-ms-enum-values": [
             822500000,
             822500001,
             822500002,
-            822500003
+            822500003,
+            822500004
           ],
           "Color": [
+            null,
             null,
             null,
             null,

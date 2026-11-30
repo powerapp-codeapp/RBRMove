@@ -1,8 +1,9 @@
 import React from 'react';
 import { RotateCcw, AlertTriangle, BookOpen } from 'lucide-react';
 import type { Issue } from '../../../../types/dataverse.types';
-import { AIInput, ReferenceComponent } from '../../../../components/shared';
+import { ReferenceComponent } from '../../../../components/shared';
 import { SharedButton } from '../../../../components/shared/buttons/SharedButton';
+import { SharedAiRichTextInput } from '../../../../components/shared/inputs/SharedAiRichTextInput';
 
 export interface FieldRemarksState {
   title: string;
@@ -174,11 +175,11 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
         </SharedButton>
       </div>
 
-      {/* Standard 6 AI Fields */}
+      {/* Standard 5 AI Fields + References with Rich Text formatting and AI features */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        {/* 1. Issue Title */}
-        <AIInput
-          label="Issue Title"
+        {/* 1. Issue/Finding Title */}
+        <SharedAiRichTextInput
+          label="Issue/Finding Title"
           value={issue.title}
           onChange={(val) => onFieldChange('title', val)}
           remark={fieldRemarks.title}
@@ -186,18 +187,17 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
           onAiRewrite={(action, selectedText) =>
             onAiRewriteField('Issue Title', action, selectedText || issue.title)
           }
-          rows={2}
           required
           disabled={isFieldDisabled}
           isAiLoading={isAiLoadingLocal}
           placeholder="AI generated finding title..."
-          inputBackgroundColor="#FFFFFF"
+          minHeight={70}
           extraHeaderActions={renderCommentTrigger('title', 'Issue Title')}
         />
 
-        {/* 2. Issue Description */}
-        <AIInput
-          label="Issue Description"
+        {/* 2. Issue/Finding-- Description */}
+        <SharedAiRichTextInput
+          label="Issue/Finding-- Description"
           value={issue.issueNarrative || issue.description || issue.issue || ''}
           onChange={(val) => onFieldChange('issueNarrative', val)}
           remark={fieldRemarks.issueNarrative}
@@ -209,17 +209,16 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
               selectedText || issue.issueNarrative || issue.description || issue.issue || ''
             )
           }
-          rows={5}
           required
           disabled={isFieldDisabled}
           isAiLoading={isAiLoadingLocal}
           placeholder="AI synthesized condition narrative & standard citations..."
-          inputBackgroundColor="#FFFFFF"
-          extraHeaderActions={renderCommentTrigger('issueNarrative', 'Issue Description')}
+          minHeight={140}
+          extraHeaderActions={renderCommentTrigger('issueNarrative', 'Issue/Finding-- Description')}
         />
 
         {/* 3. Root Cause */}
-        <AIInput
+        <SharedAiRichTextInput
           label="Root Cause"
           value={issue.rootCause || ''}
           onChange={(val) => onFieldChange('rootCause', val)}
@@ -228,18 +227,17 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
           onAiRewrite={(action, selectedText) =>
             onAiRewriteField('Root Cause', action, selectedText || issue.rootCause || '')
           }
-          rows={3}
           required
           disabled={isFieldDisabled}
           isAiLoading={isAiLoadingLocal}
           placeholder="Underlying operational or technical root cause gap..."
-          inputBackgroundColor="#FFFFFF"
+          minHeight={100}
           extraHeaderActions={renderCommentTrigger('rootCause', 'Root Cause')}
         />
 
         {/* 4. Impact */}
-        <AIInput
-          label="Impact & Business Risk Exposure"
+        <SharedAiRichTextInput
+          label="Impact"
           value={issue.impact || ''}
           onChange={(val) => onFieldChange('impact', val)}
           remark={fieldRemarks.impact}
@@ -247,18 +245,17 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
           onAiRewrite={(action, selectedText) =>
             onAiRewriteField('Impact', action, selectedText || issue.impact || '')
           }
-          rows={3}
           required
           disabled={isFieldDisabled}
           isAiLoading={isAiLoadingLocal}
           placeholder="Compliance, financial, or data integrity impact..."
-          inputBackgroundColor="#FFFFFF"
-          extraHeaderActions={renderCommentTrigger('impact', 'Impact & Business Risk Exposure')}
+          minHeight={100}
+          extraHeaderActions={renderCommentTrigger('impact', 'Impact')}
         />
 
-        {/* 5. Recommendations */}
-        <AIInput
-          label="Recommendations"
+        {/* 5. Recommendation */}
+        <SharedAiRichTextInput
+          label="Recommendation"
           value={issue.recommendation || ''}
           onChange={(val) => onFieldChange('recommendation', val)}
           remark={fieldRemarks.recommendation}
@@ -266,13 +263,12 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
           onAiRewrite={(action, selectedText) =>
             onAiRewriteField('Recommendations', action, selectedText || issue.recommendation || '')
           }
-          rows={4}
           required
           disabled={isFieldDisabled}
           isAiLoading={isAiLoadingLocal}
-          placeholder="Numbered corrective actions and recommendations..."
-          inputBackgroundColor="#FFFFFF"
-          extraHeaderActions={renderCommentTrigger('recommendation', 'Recommendations')}
+          placeholder="Corrective actions and recommendations..."
+          minHeight={100}
+          extraHeaderActions={renderCommentTrigger('recommendation', 'Recommendation')}
         />
 
         {/* 6. References */}

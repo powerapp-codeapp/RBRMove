@@ -6,7 +6,8 @@ export const Iar_engagementsesiar_reportstatus = {
   822500000: 'Not Started',
   822500001: 'Audit Report Inprogress',
   822500002: 'Executive Report Inprogress',
-  822500003: 'Completed'
+  822500003: 'Completed',
+  822500004: 'Audit Report Completed'
 } as const;
 export type Iar_engagementsesiar_reportstatus = keyof typeof Iar_engagementsesiar_reportstatus;
 export const Iar_engagementsesstatecode = {

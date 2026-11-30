@@ -31,8 +31,8 @@ export const AuditReportStudioView: React.FC = () => {
   // Check if current user is staffed on this specific active engagement
   const isAssignedToThisEngagement = useMemo(() => {
     if (!activeEngagement) return true;
-    return isUserAssignedToEngagement(activeEngagement, currentUser.email, currentUser.userId);
-  }, [activeEngagement, currentUser.email, currentUser.userId]);
+    return isUserAssignedToEngagement(activeEngagement, currentUser.email, currentUser.userId, currentUser.name);
+  }, [activeEngagement, currentUser.email, currentUser.userId, currentUser.name]);
 
   // Enforce Option A: An Admin who is NOT staffed on this engagement operates strictly in Read-Only Oversight Mode
   const isUnassignedAdmin = effectiveIsAdmin && !isAssignedToThisEngagement;
@@ -41,7 +41,7 @@ export const AuditReportStudioView: React.FC = () => {
   const currentRole = useMemo(() => {
     // 1. Resolve assigned role on active engagement for current / impersonated user
     if (activeEngagement) {
-      const assignedRole = getUserRoleOnEngagement(activeEngagement, currentUser.email, currentUser.userId);
+      const assignedRole = getUserRoleOnEngagement(activeEngagement, currentUser.email, currentUser.userId, currentUser.name);
       if (assignedRole) return assignedRole;
     }
     // 2. Fallback to user's primary role if not generic admin label
@@ -282,27 +282,23 @@ export const AuditReportStudioView: React.FC = () => {
 
       const isITRole = roleDetails.domain === 'IT';
       const isFinOpsRole = roleDetails.domain === 'FinOps';
+      const isCrossFunction = (isITRole && !isIT) || (isFinOpsRole && isIT);
 
-      if (isITRole && !isIT) {
-        return {
-          canEdit: false,
-          reason: `As an IT reviewer, you can only modify IT findings. This finding belongs to FinOps.`,
-        };
-      }
-
-      if (isFinOpsRole && isIT) {
-        return {
-          canEdit: false,
-          reason: `As a FinOps reviewer, you can only modify FinOps findings. This finding belongs to IT.`,
-        };
-      }
-
-      return { canEdit: true, reason: null };
+      // Cross-function edit policy per user requirements:
+      // Reviewers can edit peer-track findings at their tier or below, and save changes.
+      // Submission is restricted to the native track reviewer.
+      return {
+        canEdit: true,
+        isCrossFunction,
+        reason: isCrossFunction
+          ? `Cross-function review mode: You can edit and save changes. Submission is reserved for ${isIT ? 'IT' : 'FinOps'} reviewers.`
+          : null,
+      };
     },
     [currentRole, effectiveIsAdmin]
   );
 
-  const { canEdit, reason: editRestrictionReason } = checkIssueEditability(selectedIssue);
+  const { canEdit, isCrossFunction, reason: editRestrictionReason } = checkIssueEditability(selectedIssue);
 
   // Synchronize issues and sequential numbering (active first, excluded at the bottom, persisted to Dataverse)
   const updateIssuesAndSync = (newIssues: Issue[]) => {
@@ -739,11 +735,21 @@ export const AuditReportStudioView: React.FC = () => {
   const handleConfirmCallback = async (issueId: string, reason: string, targetStatus: string) => {
     try {
       const engId = selectedEngagementId || (activeEngagement as any)?.id;
-      const updated = await dataverseService.callBackIssue(issueId, engId, currentUser, reason, targetStatus);
+      const assignedUsers = (activeEngagement as any)?.assignedUsers || [];
+      const updated = await dataverseService.callBackIssue(
+        issueId,
+        engId,
+        currentUser,
+        reason,
+        targetStatus,
+        issues,
+        assignedUsers
+      );
+      const unbundled = updated.unbundledSiblings || [];
       setIssues((prev) =>
-        prev.map((item) =>
-          item.id === issueId || extractCleanGuid(item.id) === extractCleanGuid(issueId)
-            ? {
+        prev.map((item) => {
+          if (item.id === issueId || extractCleanGuid(item.id) === extractCleanGuid(issueId)) {
+            return {
               ...item,
               status: updated.status,
               currentOwner: currentUser?.name || 'Reviewer',
@@ -753,12 +759,25 @@ export const AuditReportStudioView: React.FC = () => {
               isLocked: false,
               lockedBy: null,
               lockedAt: null,
-            }
-            : item
-        )
+            };
+          }
+          if (unbundled.some((u) => u.id === item.id || extractCleanGuid(u.id) === extractCleanGuid(item.id))) {
+            return {
+              ...item,
+              status: 'Review Completed Manager' as any,
+              workflowRemarks: `Report unbundled: returned to Manager review following Call Back by ${currentUser?.name || 'Reviewer'}`,
+              isLocked: false,
+              lockedBy: null,
+              lockedAt: null,
+            };
+          }
+          return item;
+        })
       );
       setToastMessage({
-        message: `Issue called back to ${updated.status}: "${reason}"`,
+        message: unbundled.length > 0
+          ? `Issue called back to ${updated.status}. ${unbundled.length} sibling findings unbundled and returned to Manager review.`
+          : `Issue called back to ${updated.status}: "${reason}"`,
         severity: 'info',
       });
     } catch (err: any) {
@@ -778,11 +797,21 @@ export const AuditReportStudioView: React.FC = () => {
   const handleConfirmSendTo = async (issueId: string, recipient: any, remarks: string) => {
     try {
       const engId = selectedEngagementId || (activeEngagement as any)?.id;
-      const updated = await dataverseService.sendToPeer(issueId, engId, currentUser, recipient, remarks);
+      const assignedUsers = (activeEngagement as any)?.assignedUsers || [];
+      const updated = await dataverseService.sendToPeer(
+        issueId,
+        engId,
+        currentUser,
+        recipient,
+        remarks,
+        issues,
+        assignedUsers
+      );
+      const unbundled = updated.unbundledSiblings || [];
       setIssues((prev) =>
-        prev.map((item) =>
-          item.id === issueId || extractCleanGuid(item.id) === extractCleanGuid(issueId)
-            ? {
+        prev.map((item) => {
+          if (item.id === issueId || extractCleanGuid(item.id) === extractCleanGuid(issueId)) {
+            return {
               ...item,
               status: updated.status,
               currentOwner: recipient.displayName || recipient.name,
@@ -790,12 +819,25 @@ export const AuditReportStudioView: React.FC = () => {
               isLocked: false,
               lockedBy: null,
               lockedAt: null,
-            }
-            : item
-        )
+            };
+          }
+          if (unbundled.some((u) => u.id === item.id || extractCleanGuid(u.id) === extractCleanGuid(item.id))) {
+            return {
+              ...item,
+              status: 'Review Completed Manager' as any,
+              workflowRemarks: `Report unbundled: returned to Manager review following handover by ${currentUser?.name || 'Reviewer'}`,
+              isLocked: false,
+              lockedBy: null,
+              lockedAt: null,
+            };
+          }
+          return item;
+        })
       );
       setToastMessage({
-        message: `Issue successfully handed over to ${recipient.displayName || recipient.name} (${updated.status}).`,
+        message: unbundled.length > 0
+          ? `Issue handed over to ${recipient.displayName || recipient.name} (${updated.status}). Report unbundled to Manager review.`
+          : `Issue successfully handed over to ${recipient.displayName || recipient.name} (${updated.status}).`,
         severity: 'success',
       });
     } catch (err: any) {
@@ -825,6 +867,8 @@ export const AuditReportStudioView: React.FC = () => {
       // If Audit Manager is submitting an issue (or Manager preempts a lower-tier issue):
       const isManagerWorkflowSubmission =
         isMgr &&
+        targetStatus !== 'Pending Business Manager' &&
+        targetStatus !== 'In progress Manager' &&
         (selectedIssue.status === 'Pending Manager' ||
           selectedIssue.status === 'Pending Staff' ||
           selectedIssue.status === 'Pending TC' ||
@@ -1237,7 +1281,11 @@ export const AuditReportStudioView: React.FC = () => {
         )
       );
 
-      const isPendingBiz = target.status === 'Pending Business' || (target as any).currentLevel === 'Pending Business';
+      const isPendingBiz =
+        target.status === 'Pending Business' ||
+        target.status === 'Pending Business Manager' ||
+        (target as any).currentLevel === 'Pending Business' ||
+        (target as any).currentLevel === 'Pending Business Manager';
       setToastMessage({
         message: isPendingBiz
           ? 'Business response saved on-behalf. Finding automatically returned to Pending Manager for supervisory validation.'
@@ -1629,6 +1677,7 @@ export const AuditReportStudioView: React.FC = () => {
                 isAiSynthesizing={isAiSynthesizing}
                 onTriggerAiSynthesis={handleTriggerAiSynthesis}
                 canEdit={canEdit}
+                isCrossFunction={isCrossFunction}
                 editRestrictionReason={editRestrictionReason}
                 onExcludeIssue={handleMarkExcludeIssue}
                 onIncludeIssue={handleIncludeIssue}

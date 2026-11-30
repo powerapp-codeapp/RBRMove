@@ -19,6 +19,8 @@ export const StatusDotPill: React.FC<StatusDotPillProps> = ({
 
   if (s === 'Completed') {
     dotColor = '#087D0D';
+  } else if (s === 'Audit Report Completed' || s.toLowerCase() === 'audit report completed') {
+    dotColor = '#0D9488';
   } else if (s === 'Audit Report Inprogress' || s.includes('Audit')) {
     dotColor = '#000099';
   } else if (s === 'Executive Report Inprogress' || s.includes('Executive')) {

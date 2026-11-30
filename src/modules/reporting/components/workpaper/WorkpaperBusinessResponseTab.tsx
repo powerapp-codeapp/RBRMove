@@ -39,7 +39,8 @@ export const WorkpaperBusinessResponseTab: React.FC<WorkpaperBusinessResponseTab
   const isPendingWithBusiness =
     issue.businessResponseStatus === 'Pending with Business' ||
     issue.businessResponseStatus === 2 ||
-    issue.status === 'Pending Business';
+    issue.status === 'Pending Business' ||
+    issue.status === 'Pending Business Manager';
   const isCompleted =
     issue.businessResponseStatus === 'Completed' ||
     issue.businessResponseStatus === 3 ||

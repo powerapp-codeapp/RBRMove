@@ -77,45 +77,59 @@ Always refer to the following project specifications located in `docs/`:
   - Form fields $\rightarrow$ `SharedTextInput`, `SharedTextArea`, `SharedSelect` (with red chevron), `SharedMultiSelect`, `SharedAutocomplete`, `SharedFieldLabel`, `SharedFieldError`.
 
 ### 4.2 Business Logic & Governance Enforcement
-- **State Machine Fidelity & Creator-Driven Initial Review Status**: Strictly follow the review workflow and status progression defined in `FRD_REPORTING_MODULE.md`:
-  `Pending Staff` $\rightarrow$ `Pending TC` $\rightarrow$ `Pending Manager` $\rightarrow$ `Ready for Director Submission` $\rightarrow$ `Pending Director` $\rightarrow$ `Pending Business` (submitted exclusively by Director) $\rightarrow$ `Pending Manager` (reviewing Business response) $\rightarrow$ `Pending Director` $\rightarrow$ `Pending VP` (if $\ge 1$ Critical issue) / `Completed`.
+- **State Machine Fidelity & Creator-Driven Initial Review Status**: Strictly follow the review workflow and status progression defined in `FRD_REPORTING_MODULE.md` and `UPDATED_WORKFLOW_REQUIREMENTS.md`:
+  `Pending Staff` $\rightarrow$ `Pending TC` $\rightarrow$ `Pending Manager` $\rightarrow$ `Pending Business Manager` (submitted exclusively by Audit Manager) $\rightarrow$ `Pending Manager` (reviewing Business response) $\rightarrow$ `Ready for Director Submission` $\rightarrow$ `Pending Director` $\rightarrow$ `Pending VP` (if $\ge 1$ Critical issue) / `Completed`.
   - **Issue Creation Initial Status Rules (by Creator Persona & Action)**:
     - **Staff Auditor Creator**:
-      - Clicking **Save Draft**: Finding enters **`Pending Staff`** (`822500000`).
+      - Clicking **Save**: Finding enters **`In progress Staff`** (`822500010`) (or `Pending Staff` `822500000`).
       - Clicking **Submit**: Finding transitions directly to **`Pending TC`** (`822500001`).
     - **Team Coordinator (TC) Creator**:
-      - Clicking **Save Draft**: Finding enters **`Pending TC`** (`822500001`).
+      - Clicking **Save**: Finding enters **`In progress TC`** (`822500011`).
       - Clicking **Submit**: Finding transitions directly to **`Pending Manager`** (`822500002`).
     - **Audit Manager Creator**:
-      - Clicking **Save Draft**: Finding enters **`Pending Manager`** (`822500002`).
+      - Clicking **Save**: Finding enters **`In progress Manager`** (`822500012`).
       - Clicking **Submit**: Evaluates sibling active (non-excluded) issues under the engagement:
-        - If other active issues are still pending: Finding enters **`Manager Completed (Waiting for Other Issues)`** (`822500003`).
+        - If other active issues are still pending: Finding enters **`Review Completed Manager`** (`822500003`).
         - If all other active issues in the engagement are completed by Manager: Sibling batch transitions to **`Ready for Director Submission`** (`822500004`). *(Note: Excluded issues are treated as soft-deleted and do NOT block or influence this batch transition).*
+- **Universal Report Unbundling Invariant**:
+  - Whenever a **Director** or **VP** calls back an issue, sends an issue backward via "Send To", marks an issue "Not My Function", or a new finding is added to a bundled/completed report:
+    1. The target finding enters **`Re-evaluation [Recipient Role]`** (`822500013`–`822500017`) (or `Pending Staff` if function switch).
+    2. **All sibling findings in the engagement report revert to the Audit Manager's Queue** with status **`Review Completed Manager`** (`822500003`).
+    3. The engagement lifecycle status resets to **`Audit Report Inprogress`** (`822500001`).
+    4. Power Automate dispatches a queue arrival notification to the Audit Manager to re-evaluate and re-bundle once the routed finding clears review.
 - **`Function` vs. `Accountable Function` Distinction**:
   - **`Function`** (`iar_function`): Stores track value `IT` (`822500000`) or `FinOps` (`822500001`). This field is used **strictly to populate the AI calling parameter `technology_related`** (boolean: `true` for IT, `false` for FinOps) when invoking `AIIssueGeneration`.
   - **`Accountable Function`** (`iar_AccountableFunction`): A separate finding column in `iar_issueses` storing the operational business function responsible for the auditable area (taxonomy-driven lookup to `iar_taxonomieses`), independent of the AI invocation track.
-- **Two-Stage Mandatory Fields Progression**:
-  - **Stage 1 (Initial Issue Creation in `CreateIssueDialog` / AI Generation)**:
+- **Progressive Stage-Gate Field Validations**:
+  - **Gate 1 (Initial Issue Creation / AI Generation)**:
     - ONLY 3 fields are strictly mandatory:
       1. **Test Procedure** (`iar_TestProcedure`)
       2. **Function** (`iar_function`: IT [`822500000`] or FinOps [`822500001`])
       3. **Original Issue** (`iar_originalissue`)
-    - All other finding attributes (Primary Business Owner, Criticality, Accountable Function, Process Area, etc.) are optional during initial creation.
-  - **Stage 2 (Manager Submission Gate)**:
-    - Before an issue can advance from Audit Manager review (`Pending Manager` $\rightarrow$ `Ready for Director Submission` / batch submission to Director), the following fields become **strictly mandatory**:
-      1. **Primary Business Owner** (`iar_PrimaryBusinessOwner`) — MUST be assigned before leaving Manager tier.
-      2. **Criticality** (`iar_criticality`)
-      3. **Root Cause** (`iar_rootcause`)
-      4. **Impact** (`iar_impact`)
-      5. **Recommendations** (`iar_recommendations`)
-      6. **Accountable Function** (`iar_AccountableFunction`)
-      7. **Accountable Process Area** (Taxonomy)
-- **Director-Only Submission to Business (`Send to Business` Action)**: Distinct from the general peer routing "Send To" feature, "Send to Business" is a dedicated governance action available exclusively to the **Audit Director** upon review completion at `Pending Director` stage to formally route findings to the Business Contact (`Pending Business`). The Audit Manager submits completed issues to the Audit Director (`Ready for Director Submission` / `Pending Director`).
-- **Business Auditee Licensing & SharePoint Dual-List Architecture**:
+    - All other finding attributes are optional during initial creation.
+  - **Gate 2 (Manager Submission to Business — "Submit to Business" Gate)**:
+    - Before an issue can be routed to the Business Contact, the following fields become **strictly mandatory**:
+      1. **Primary Business Contact** (`iar_PrimaryBusinessOwner`)
+      2. **Agreed / Target Remediation Date** (`iar_agreedremediationdate`)
+      3. **Issue Title & Narrative** (`iar_issuetitle`, `iar_description`)
+      4. **Root Cause** (`iar_rootcause`)
+      5. **Impact** (`iar_impact`)
+      6. **Recommendations** (`iar_recommendation`)
+  - **Gate 3 (Manager Submission as Report to Director — "Send as Report" Gate)**:
+    - All Gate 1 and Gate 2 fields, **PLUS**:
+      1. **Criticality** (`iar_Criticality`)
+      2. **Business Management Response** (`iar_businessmanagementresponse`) (populated via Canvas App direct submission or audit team On-Behalf entry with mandatory reason).
+- **Manager-Exclusive Submission to Business (`Submit to Business` Action)**: Distinct from the general peer routing "Send To" feature, "Submit to Business" is a dedicated governance action available exclusively to the **Audit Manager** upon supervisory review at `Pending Manager` stage to formally route findings to the Business Contact (`Pending Business Manager` `822500006`). Once responses are completed, the Audit Manager submits completed issues to the Audit Director (`Ready for Director Submission` $\rightarrow$ `Pending Director`).
+- **Business Auditee Licensing, Dual-List Architecture & On-Behalf Response**:
   - Business Contacts / Auditees do **not** access the Power Apps Code App directly, eliminating enterprise Dataverse Premium licensing costs.
   - Business auditees view issues and submit comments / formal Management Responses via a companion **Power Apps Canvas App connected to two SharePoint Online Lists**:
     1. **`IAR_Issues_List` (SharePoint Issues List)**: Synchronized whenever an issue is created or modified in the Code App via Power Automate.
-    2. **`IAR_BusinessOwnerResponses_List` (SharePoint Business Owner Response List)**: Provisioned when Director clicks "Send to Business". When the Business Owner submits their formal response (Management Response narrative and target date) in Canvas App, an event flow syncs it directly to the primary finding in Dataverse table **`iar_issueses`** (`iar_businessmanagementresponse`, `iar_agreedremediationdate`, `iar_businessresponsestatus: 3 Completed`, `iar_businessresponseby: 1 Business Owner`, `iar_businessresponseprovidedby`, `iar_businessresponseprovidedat`), appends an immutable historical version snapshot to **`iar_issuelogses`** (`iar_logsubtype: 10 Business Response`), and automatically transitions the finding back to **`Pending Manager`** (`822500002`).
+    2. **`IAR_BusinessOwnerResponses_List` (SharePoint Business Owner Response List)**: Provisioned when Manager clicks "Submit to Business". When the Business Owner submits their formal response (Management Response narrative and target date) in Canvas App, an event flow syncs it directly to the primary finding in Dataverse table **`iar_issueses`** (`iar_businessmanagementresponse`, `iar_agreedremediationdate`, `iar_businessresponsestatus: 3 Completed`, `iar_businessresponseby: 1 Business Owner`, `iar_businessresponseprovidedby`, `iar_businessresponseprovidedat`), appends an immutable historical version snapshot to **`iar_issuelogses`** (`iar_logsubtype: 10 Business Response`), and automatically transitions the finding back to **`Pending Manager`** (`822500002`).
+  - **On-Behalf Response Entry**: Any audit team member with edit permissions can author or update the management response on behalf of business in the Code App. This requires a **Mandatory Justification Reason** (`iar_onbehalfreason`), sets `iar_businessresponseby: 2 (Audit Team)`, persists version snapshot to `iar_issuelogses`, and automatically transitions finding back to `Pending Manager`.
+- **Enterprise Notification Center (`iar_usernotificationses`)**:
+  - Native Dataverse table powering the in-app Header Notification Center drawer (`NotificationDrawer.tsx`) with dynamic unread counter badge.
+  - Automatically dispatches alerts on: Queue Transitions, Comment `@mentions`, Report Milestones, and Management Responses.
+  - Supports 1-click deep navigation directly into the target finding workpaper with visual golden glow field highlight.
 - **Dedicated "Complete and Sign-Off" Buttons & Engagement Lifecycle Progression**:
   - **Audit Report Stage Finalization**:
     - Dedicated **"Complete and Sign-Off"** button on Audit Report Studio:

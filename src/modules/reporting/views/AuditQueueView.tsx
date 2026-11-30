@@ -1,9 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   RotateCcw,
-  Filter,
-  Calendar,
-  RefreshCw
+  Filter
 } from 'lucide-react';
 import { useEngagement } from '../../../context/EngagementContext';
 import { useUserSession } from '../../../context/UserSessionContext';
@@ -46,7 +44,6 @@ export const AuditQueueView: React.FC = () => {
   const isBusinessRole = userRoleDetails.baseRole === 'primary-business-contact';
 
   const [jobs, setJobs] = useState<any[]>([]);
-  const [assessmentsList, setAssessmentsList] = useState<any[]>([]);
   const [isLiveConnected, setIsLiveConnected] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
@@ -58,7 +55,6 @@ export const AuditQueueView: React.FC = () => {
     try {
       const payload = await fetchDataverseReportingData();
       setJobs(payload.jobs);
-      setAssessmentsList(payload.assessments);
       setIsLiveConnected(payload.isLiveConnected);
       if (showToast) {
         setToastMessage({
@@ -82,7 +78,6 @@ export const AuditQueueView: React.FC = () => {
   }, []);
 
   // Filter Toolbar States (Driven by Shared Components)
-  const [selectedAssessments, setSelectedAssessments] = useState<string[]>([]);
   const [selectedStatuses, setSelectedStatuses] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -95,16 +90,16 @@ export const AuditQueueView: React.FC = () => {
       return jobs;
     }
     return jobs.filter((job) =>
-      isUserAssignedToEngagement(job, currentUser.email, currentUser.userId)
+      isUserAssignedToEngagement(job, currentUser.email, currentUser.userId, currentUser.name)
     );
-  }, [jobs, hasFullPortfolioAccess, currentUser.email, currentUser.userId]);
+  }, [jobs, hasFullPortfolioAccess, currentUser.email, currentUser.userId, currentUser.name]);
 
   // 2. Engagements requiring action for this user / persona
   const userActionJobs = useMemo(() => {
     return userAssociatedJobs.filter((job) => {
       // Check user's assigned role on this specific engagement; if unassigned admin, do not masquerade
       const roleOnEng =
-        getUserRoleOnEngagement(job, currentUser.email, currentUser.userId) ||
+        getUserRoleOnEngagement(job, currentUser.email, currentUser.userId, currentUser.name) ||
         (isAdmin && !isImpersonating ? null : userRole);
       if (!roleOnEng) return false;
 
@@ -116,37 +111,9 @@ export const AuditQueueView: React.FC = () => {
           (job.subStatus || '').toLowerCase().includes('business')
         );
       }
-      return isAuditNeedingAction(job, roleOnEng);
+      return isAuditNeedingAction(job, roleOnEng, currentUser.email, currentUser.userId, currentUser.name);
     });
-  }, [userAssociatedJobs, currentUser.email, currentUser.userId, userRole, isAdmin, isImpersonating]);
-
-  // Memoized filter options for SharedFilterSelect (Loads portfolio assessment years)
-  const assessmentOptions: FilterOption[] = useMemo(() => {
-    return assessmentsList.map((asm: any) => {
-      const asmYear = String(asm.year || asm.name?.match(/20\d{2}/)?.[0] || '');
-      const asmId = asm.id;
-      const normAsmId = asmId ? String(asmId).toLowerCase().replace(/[{}]/g, '').trim() : '';
-
-      const asmCount = userAssociatedJobs.filter((j) => {
-        const jAsmId = j.assessmentId ? String(j.assessmentId).toLowerCase().replace(/[{}]/g, '').trim() : '';
-        if (normAsmId && jAsmId && jAsmId === normAsmId) return true;
-        const jYear = String(j.year || j.assessmentYear || '');
-        if (asmYear && jYear && asmYear === jYear) return true;
-        return false;
-      }).length;
-
-      const isClosed = asm.status === 'Closed' || asm.status === 'Finalized';
-      return {
-        value: asm.id,
-        label: asmYear || String(asm.name),
-        count: asmCount,
-        tag: asm.status,
-        tagColor: isClosed
-          ? { bg: '#F1F5F9', text: '#475569', border: '#CBD5E1' }
-          : { bg: '#ECFDF5', text: '#087D0D', border: '#A7F3D0' }
-      };
-    });
-  }, [userAssociatedJobs, assessmentsList]);
+  }, [userAssociatedJobs, currentUser.email, currentUser.userId, currentUser.name, userRole, isAdmin, isImpersonating]);
 
   const statusOptions: FilterOption[] = useMemo(() => {
     return ENGAGEMENT_STATUS_OPTIONS.map((opt) => {
@@ -303,36 +270,6 @@ export const AuditQueueView: React.FC = () => {
 
     return baseList
       .filter(job => {
-        // Assessment Filter (Multi-Select & Single-Select)
-        if (selectedAssessments.length > 0) {
-          const isMatch = selectedAssessments.some((selectedVal) => {
-            const normSelected = String(selectedVal).toLowerCase().replace(/[{}]/g, '').trim();
-
-            // 1. Direct match on job.assessmentId GUID or ID
-            const jAsmId = job.assessmentId ? String(job.assessmentId).toLowerCase().replace(/[{}]/g, '').trim() : '';
-            if (jAsmId && (jAsmId === normSelected || jAsmId === selectedVal)) return true;
-
-            // 2. Direct match on job.year or job.assessmentYear
-            const jobYear = String(job.year || job.assessmentYear || '');
-            if (jobYear && (jobYear === selectedVal || jobYear === normSelected)) return true;
-
-            // 3. Match against assessmentsList record
-            const selectedAsm = assessmentsList.find((a: any) => {
-              const aId = a.id ? String(a.id).toLowerCase().replace(/[{}]/g, '').trim() : '';
-              return aId === normSelected || a.id === selectedVal || a.year === selectedVal || a.name === selectedVal;
-            });
-            if (selectedAsm) {
-              const selectedYear = String(selectedAsm.year || selectedAsm.name?.match(/20\d{2}/)?.[0] || '');
-              if (selectedYear && jobYear && selectedYear === jobYear) return true;
-              const selAsmId = selectedAsm.id ? String(selectedAsm.id).toLowerCase().replace(/[{}]/g, '').trim() : '';
-              if (jAsmId && selAsmId && jAsmId === selAsmId) return true;
-            }
-
-            return false;
-          });
-          if (!isMatch) return false;
-        }
-
         // Status Filter
         if (selectedStatuses.length > 0) {
           const wfState = getEngagementWorkflowState(job);
@@ -388,7 +325,6 @@ export const AuditQueueView: React.FC = () => {
   }, [
     userActionJobs,
     userAssociatedJobs,
-    selectedAssessments,
     auditTab,
     selectedStatuses,
     searchQuery,
@@ -407,12 +343,11 @@ export const AuditQueueView: React.FC = () => {
 
   const handleClearFilters = () => {
     setSelectedStatuses([]);
-    setSelectedAssessments([]);
     setSearchQuery('');
   };
 
   const isFilterActive =
-    selectedStatuses.length > 0 || searchQuery.trim() !== '' || selectedAssessments.length > 0;
+    selectedStatuses.length > 0 || searchQuery.trim() !== '';
 
   return (
     <div
@@ -436,7 +371,7 @@ export const AuditQueueView: React.FC = () => {
         duration={4500}
       />
 
-      {/* Standardized PageHeader Action Toolbar with Primary Tab Selector */}
+      {/* Standardized PageHeader Action Toolbar with Primary Tab Selector & Assignment Notice */}
       <PageHeader
         tabs={
           <SharedTabs<'my-actions' | 'all-associated'>
@@ -447,6 +382,18 @@ export const AuditQueueView: React.FC = () => {
             hasBottomBorder={false}
             marginBottom={0}
           />
+        }
+        actions={
+          <span
+            style={{
+              fontSize: '12px',
+              color: '#64748B',
+              fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
+              lineHeight: 1.3,
+            }}
+          >
+            This list displays only the engagements assigned to you, please check the audit assignment for any missing audit
+          </span>
         }
       />
 
@@ -499,20 +446,6 @@ export const AuditQueueView: React.FC = () => {
             menuWidth={290}
           />
 
-          {/* 3. Assessment Year Multi-Select Filter (Loads only years: 2024, 2025, 2026, 2027) */}
-          <SharedFilterSelect
-            label="Assessment Year"
-            placeholder="All Assessment Years"
-            allOptionLabel="All Assessment Years"
-            startIcon={<Calendar size={13} />}
-            options={assessmentOptions}
-            value={selectedAssessments}
-            onChange={(newVal) => setSelectedAssessments(newVal)}
-            totalCount={jobs.length}
-            minWidth={210}
-            menuWidth={240}
-          />
-
           {/* Always-present Clear Filters Icon Button with Componentized Tooltip */}
           <SharedTooltip
             title="Clear filters"
@@ -543,42 +476,6 @@ export const AuditQueueView: React.FC = () => {
                 size={15}
                 color={isFilterActive ? '#000099' : '#94A3B8'}
                 strokeWidth={2.2}
-              />
-            </SharedButton>
-          </SharedTooltip>
-
-          {/* Refresh Dataverse Data Button */}
-          <SharedTooltip
-            title="Refresh Data from Dataverse"
-            placement="top"
-          >
-            <SharedButton
-              variant="outline"
-              size="small"
-              onClick={() => loadLiveReportingData(true)}
-              aria-label="Refresh Data from Dataverse"
-              style={{
-                width: 'var(--control-min-height-sm, 2.25rem)',
-                height: 'var(--control-min-height-sm, 2.25rem)',
-                minWidth: 'var(--control-min-height-sm, 2.25rem)',
-                minHeight: 'var(--control-min-height-sm, 2.25rem)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: '#F8FAFC',
-                borderColor: '#E2E8F0',
-                borderRadius: '4px',
-                padding: 0,
-                flexShrink: 0,
-              }}
-            >
-              <RefreshCw
-                size={14}
-                color="#000099"
-                strokeWidth={2.2}
-                style={{
-                  animation: isRefreshing ? 'spin 1s linear infinite' : 'none'
-                }}
               />
             </SharedButton>
           </SharedTooltip>
@@ -638,7 +535,7 @@ export const AuditQueueView: React.FC = () => {
                 <AuditQueueCardRow
                   key={job.id}
                   job={job}
-                  userRole={getUserRoleOnEngagement(job, currentUser.email, currentUser.userId) || userRole}
+                  userRole={getUserRoleOnEngagement(job, currentUser.email, currentUser.userId, currentUser.name) || userRole}
                   isBusinessRole={isBusinessRole}
                   auditTab={auditTab}
                   isExpanded={expandedRowId === job.id}
@@ -662,7 +559,7 @@ export const AuditQueueView: React.FC = () => {
             job={selectedJobForIssue}
             engagementName={selectedJobForIssue.title || selectedJobForIssue.engagementName || selectedJobForIssue.name}
             userRole={
-              getUserRoleOnEngagement(selectedJobForIssue, currentUser.email, currentUser.userId) ||
+              getUserRoleOnEngagement(selectedJobForIssue, currentUser.email, currentUser.userId, currentUser.name) ||
               userRole
             }
             currentUser={currentUser}

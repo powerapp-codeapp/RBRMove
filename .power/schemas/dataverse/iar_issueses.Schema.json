@@ -109,12 +109,12 @@
           "x-ms-dataverse-type": "DateTimeType",
           "x-ms-schema-name": "iar_AgreedRemediationDate"
         },
-        "iar_auditorresponse": {
+        "iar_assignments": {
           "type": "string",
-          "title": "Auditor Response",
-          "x-ms-dataverse-attribute": "iar_auditorresponse",
+          "title": "Assignments",
+          "x-ms-dataverse-attribute": "iar_assignments",
           "x-ms-dataverse-type": "StringType",
-          "x-ms-schema-name": "iar_AuditorResponse",
+          "x-ms-schema-name": "iar_Assignments",
           "maxLength": 4000
         },
         "iar_businessmanagementattachment": {
@@ -204,7 +204,6 @@
           "x-ms-dataverse-attribute": "iar_businessresponsestatus",
           "x-ms-dataverse-type": "PicklistType",
           "x-ms-schema-name": "iar_BusinessResponseStatus",
-          "required": true,
           "enum": [
             "Not Started",
             "Pending with Business",
@@ -293,6 +292,14 @@
           "required": true,
           "maxLength": 4000
         },
+        "iar_details": {
+          "type": "string",
+          "title": "Details",
+          "x-ms-dataverse-attribute": "iar_details",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "iar_Details",
+          "maxLength": 4000
+        },
         "iar_engagementid": {
           "type": "string",
           "title": "Engagement ID",
@@ -361,13 +368,6 @@
           "x-ms-schema-name": "iar_functionName",
           "x-ms-dataverse-attribute-of": "iar_function",
           "x-ms-read-only": true
-        },
-        "iar_ibtusd": {
-          "type": "string",
-          "title": "IBT(USD)",
-          "x-ms-dataverse-attribute": "iar_ibtusd",
-          "x-ms-dataverse-type": "DecimalType",
-          "x-ms-schema-name": "iar_IBTUSD"
         },
         "iar_impact": {
           "type": "string",
@@ -478,26 +478,6 @@
           "required": true,
           "x-ms-keyType": "primary"
         },
-        "iar_issuesource": {
-          "type": "string",
-          "title": "Issue Source",
-          "x-ms-dataverse-attribute": "iar_issuesource",
-          "x-ms-dataverse-type": "LookupType",
-          "x-ms-schema-name": "iar_IssueSource",
-          "x-ms-dataverse-navigation-properties": [
-            "iar_IssueSource"
-          ]
-        },
-        "iar_issuesourcename": {
-          "type": "string",
-          "title": "iar_issuesourcename",
-          "x-ms-dataverse-attribute": "iar_issuesourcename",
-          "x-ms-dataverse-type": "StringType",
-          "x-ms-schema-name": "iar_IssueSourceName",
-          "x-ms-dataverse-attribute-of": "iar_issuesource",
-          "x-ms-read-only": true,
-          "maxLength": 850
-        },
         "iar_issuestatus": {
           "type": "string",
           "title": "Issue Status",
@@ -508,13 +488,21 @@
             "Pending Staff",
             "Pending TC",
             "Pending Manager",
-            "Manager Completed (Waiting for Other Issues)",
+            "Review Completed Manager",
             "Ready for Director Submission",
             "Pending Director",
-            "Pending Business",
+            "Pending Business Manager",
             "Pending VP",
             "Completed",
-            "Excluded"
+            "Excluded",
+            "In progress Staff",
+            "In progress TC",
+            "In Progress Manager",
+            "Re-evaluation Staff",
+            "Re-evaluation TC",
+            "Re-evaluation Manager",
+            "Re-evaluation Director",
+            "Re-evaluation VP"
           ],
           "x-ms-enum-values": [
             822500000,
@@ -526,9 +514,25 @@
             822500006,
             822500007,
             822500008,
-            822500009
+            822500009,
+            822500010,
+            822500011,
+            822500012,
+            822500013,
+            822500014,
+            822500015,
+            822500016,
+            822500017
           ],
           "Color": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
             null,
             null,
             null,
@@ -562,26 +566,6 @@
           "x-ms-schema-name": "iar_IssueTitle",
           "required": true,
           "maxLength": 3000
-        },
-        "iar_issuetype": {
-          "type": "string",
-          "title": "Issue Type",
-          "x-ms-dataverse-attribute": "iar_issuetype",
-          "x-ms-dataverse-type": "LookupType",
-          "x-ms-schema-name": "iar_IssueType",
-          "x-ms-dataverse-navigation-properties": [
-            "iar_IssueType"
-          ]
-        },
-        "iar_issuetypename": {
-          "type": "string",
-          "title": "iar_issuetypename",
-          "x-ms-dataverse-attribute": "iar_issuetypename",
-          "x-ms-dataverse-type": "StringType",
-          "x-ms-schema-name": "iar_IssueTypeName",
-          "x-ms-dataverse-attribute-of": "iar_issuetype",
-          "x-ms-read-only": true,
-          "maxLength": 850
         },
         "iar_itassetaccountablesector": {
           "type": "string",
@@ -692,21 +676,6 @@
           "x-ms-dataverse-attribute-of": "iar_lockstatus",
           "x-ms-read-only": true
         },
-        "iar_mitigatingcontrol": {
-          "type": "string",
-          "title": "Mitigating Control",
-          "x-ms-dataverse-attribute": "iar_mitigatingcontrol",
-          "x-ms-dataverse-type": "StringType",
-          "x-ms-schema-name": "iar_MitigatingControl",
-          "maxLength": 4000
-        },
-        "iar_netincomeusd": {
-          "type": "string",
-          "title": "Net Income(USD)",
-          "x-ms-dataverse-attribute": "iar_netincomeusd",
-          "x-ms-dataverse-type": "DecimalType",
-          "x-ms-schema-name": "iar_NetIncomeUSD"
-        },
         "iar_noncompliancereferences": {
           "type": "string",
           "title": "Non Compliance References",
@@ -775,25 +744,13 @@
           "x-ms-read-only": true,
           "maxLength": 850
         },
-        "iar_quarterimpacted": {
+        "iar_properties": {
           "type": "string",
-          "title": "Quarter Impacted",
-          "x-ms-dataverse-attribute": "iar_quarterimpacted",
-          "x-ms-dataverse-type": "LookupType",
-          "x-ms-schema-name": "iar_QuarterImpacted",
-          "x-ms-dataverse-navigation-properties": [
-            "iar_QuarterImpacted"
-          ]
-        },
-        "iar_quarterimpactedname": {
-          "type": "string",
-          "title": "iar_quarterimpactedname",
-          "x-ms-dataverse-attribute": "iar_quarterimpactedname",
+          "title": "Properties",
+          "x-ms-dataverse-attribute": "iar_properties",
           "x-ms-dataverse-type": "StringType",
-          "x-ms-schema-name": "iar_QuarterImpactedName",
-          "x-ms-dataverse-attribute-of": "iar_quarterimpacted",
-          "x-ms-read-only": true,
-          "maxLength": 850
+          "x-ms-schema-name": "iar_Properties",
+          "maxLength": 4000
         },
         "iar_recommendation": {
           "type": "string",
@@ -802,6 +759,23 @@
           "x-ms-dataverse-type": "StringType",
           "x-ms-schema-name": "iar_Recommendation",
           "required": true,
+          "maxLength": 4000
+        },
+        "iar_recommendationdetails": {
+          "type": "string",
+          "title": "Recommendation Details",
+          "x-ms-dataverse-attribute": "iar_recommendationdetails",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "iar_RecommendationDetails",
+          "required": true,
+          "maxLength": 4000
+        },
+        "iar_recommendationtitle": {
+          "type": "string",
+          "title": "Recommendation Title",
+          "x-ms-dataverse-attribute": "iar_recommendationtitle",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "iar_RecommendationTitle",
           "maxLength": 4000
         },
         "iar_repeatfinding": {
@@ -840,44 +814,25 @@
           "required": true,
           "maxLength": 4000
         },
-        "iar_salesusd": {
-          "type": "string",
-          "title": "Sales(USD)",
-          "x-ms-dataverse-attribute": "iar_salesusd",
-          "x-ms-dataverse-type": "DecimalType",
-          "x-ms-schema-name": "iar_SalesUSD"
-        },
         "iar_soxreportable": {
           "type": "string",
           "title": "SOX Reportable",
           "x-ms-dataverse-attribute": "iar_soxreportable",
-          "x-ms-dataverse-type": "BooleanType",
+          "x-ms-dataverse-type": "LookupType",
           "x-ms-schema-name": "iar_SOXReportable",
-          "enum": [
-            "No",
-            "Yes"
-          ],
-          "x-ms-enum-values": [
-            0,
-            1
-          ],
-          "Color": [
-            null,
-            null
-          ],
-          "x-ms-optionsetmetadataid": "bc83190e-6fc2-f111-b377-7c1e520e2b9b",
-          "x-ms-isGlobal": false,
-          "x-ms-optionsetdisplayname": "SOX Reportable",
-          "x-ms-optionSetType": "Boolean"
+          "x-ms-dataverse-navigation-properties": [
+            "iar_SOXReportable"
+          ]
         },
         "iar_soxreportablename": {
           "type": "string",
           "title": "iar_soxreportablename",
           "x-ms-dataverse-attribute": "iar_soxreportablename",
-          "x-ms-dataverse-type": "VirtualType",
-          "x-ms-schema-name": "iar_soxreportableName",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "iar_SOXReportableName",
           "x-ms-dataverse-attribute-of": "iar_soxreportable",
-          "x-ms-read-only": true
+          "x-ms-read-only": true,
+          "maxLength": 850
         },
         "iar_summaryfinding": {
           "type": "string",
@@ -940,12 +895,13 @@
           "x-ms-dataverse-attribute-of": "iar_tmstatus",
           "x-ms-read-only": true
         },
-        "iar_totalassetsusd": {
+        "iar_workflow": {
           "type": "string",
-          "title": "Total Assets(USD)",
-          "x-ms-dataverse-attribute": "iar_totalassetsusd",
-          "x-ms-dataverse-type": "DecimalType",
-          "x-ms-schema-name": "iar_TotalAssetsUSD"
+          "title": "Workflow",
+          "x-ms-dataverse-attribute": "iar_workflow",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "iar_Workflow",
+          "maxLength": 4000
         },
         "iar_workflowremarks": {
           "type": "string",
@@ -1215,7 +1171,6 @@
       "required": [
         "createdbyyominame",
         "createdonbehalfbyyominame",
-        "iar_businessresponsestatus",
         "iar_description",
         "iar_engagementid",
         "iar_function",
@@ -1226,6 +1181,7 @@
         "iar_noncompliancereferences",
         "iar_originalissue",
         "iar_recommendation",
+        "iar_recommendationdetails",
         "iar_rootcause",
         "iar_testprocedure",
         "modifiedbyyominame",

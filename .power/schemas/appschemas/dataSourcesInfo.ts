@@ -162,6 +162,13 @@ export const dataSourcesInfo = {
     "dataSourceType": "Dataverse",
     "apis": {}
   },
+  "iar_issueownerses": {
+    "tableId": "",
+    "version": "",
+    "primaryKey": "iar_issueownersid",
+    "dataSourceType": "Dataverse",
+    "apis": {}
+  },
   "iar_issueses": {
     "tableId": "",
     "version": "",
@@ -201,6 +208,13 @@ export const dataSourcesInfo = {
     "tableId": "",
     "version": "",
     "primaryKey": "iar_tmrolesid",
+    "dataSourceType": "Dataverse",
+    "apis": {}
+  },
+  "iar_usernotificationses": {
+    "tableId": "",
+    "version": "",
+    "primaryKey": "iar_usernotificationsid",
     "dataSourceType": "Dataverse",
     "apis": {}
   },

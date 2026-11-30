@@ -12,11 +12,11 @@ import {
   PageHeader,
   SharedSelect,
   SharedFieldLabel,
-  SharedTextArea,
   SharedButton,
   SharedTooltip,
-  AIInput,
   ReferenceComponent,
+  SharedRichTextInput,
+  SharedAiRichTextInput,
 } from '../../../components/shared';
 import {
   IssueAdditionalFieldsSection,
@@ -213,16 +213,15 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
               </div>
             </div>
 
-            {/* Row 2: Original Issue (Multiline Textarea) */}
+            {/* Row 2: Original Issue (Rich Text) */}
             <div>
-              <SharedTextArea
+              <SharedRichTextInput
                 label="Original Issue"
                 value={originalIssue}
                 onChange={onOriginalIssueChange}
                 placeholder="Enter observation notes, sampled exceptions, or discovered variance..."
-                rows={4}
                 required
-                showCharCount
+                minHeight={120}
               />
             </div>
 
@@ -316,71 +315,71 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
                 onRegenerate={onRegenerateAi}
               />
 
-              {/* 6 Core AI Fields */}
+              {/* 5 Core AI Fields + References with Rich Text formatting and AI features */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                {/* Field 1: Issue Title */}
-                <AIInput
-                  label="Issue Title"
+                {/* Field 1: Issue/Finding Title */}
+                <SharedAiRichTextInput
+                  label="Issue/Finding Title"
                   value={aiData.updatedIssueHeader}
                   onChange={(v) => onAiFieldChange('updatedIssueHeader', v)}
                   remark={fieldRemarks.updatedIssueHeader}
                   onRemarkChange={(r) => onFieldRemarkChange('updatedIssueHeader', r)}
-                  rows={2}
                   required
                   isAiLoading={isAiLoading}
-                  placeholder="AI generated finding headline..."
+                  placeholder="AI generated finding title..."
+                  minHeight={70}
                 />
 
-                {/* Field 2: Description */}
-                <AIInput
-                  label="Description / Condition Narrative"
+                {/* Field 2: Issue/Finding-- Description */}
+                <SharedAiRichTextInput
+                  label="Issue/Finding-- Description"
                   value={aiData.description}
                   onChange={(v) => onAiFieldChange('description', v)}
                   remark={fieldRemarks.description}
                   onRemarkChange={(r) => onFieldRemarkChange('description', r)}
-                  rows={4}
                   required
                   isAiLoading={isAiLoading}
                   placeholder="Synthesized condition narrative and standard citations..."
+                  minHeight={140}
                 />
 
                 {/* Field 3: Root Cause */}
-                <AIInput
+                <SharedAiRichTextInput
                   label="Root Cause"
                   value={aiData.rootCause}
                   onChange={(v) => onAiFieldChange('rootCause', v)}
                   remark={fieldRemarks.rootCause}
                   onRemarkChange={(r) => onFieldRemarkChange('rootCause', r)}
-                  rows={3}
                   required
                   isAiLoading={isAiLoading}
                   placeholder="Underlying operational or technical root cause gap..."
+                  minHeight={100}
                 />
 
                 {/* Field 4: Impact */}
-                <AIInput
-                  label="Impact & Exposure"
+                <SharedAiRichTextInput
+                  label="Impact"
                   value={aiData.impact}
                   onChange={(v) => onAiFieldChange('impact', v)}
                   remark={fieldRemarks.impact}
                   onRemarkChange={(r) => onFieldRemarkChange('impact', r)}
-                  rows={3}
                   required
                   isAiLoading={isAiLoading}
                   placeholder="Compliance, financial, or data integrity impact..."
+                  minHeight={100}
                 />
 
-                {/* Field 5: Recommendations */}
-                <AIInput
-                  label="Recommendations"
+                {/* Field 5: Recommendation */}
+                <SharedAiRichTextInput
+                  label="Recommendation"
                   value={aiData.recommendation}
                   onChange={(v) => onAiFieldChange('recommendation', v)}
                   remark={fieldRemarks.recommendation}
                   onRemarkChange={(r) => onFieldRemarkChange('recommendation', r)}
-                  rows={3}
                   required
                   isAiLoading={isAiLoading}
-                  placeholder="Numbered corrective action recommendations..."
+                  placeholder="Corrective action recommendations..."
+                  minHeight={100}
                 />
 
                 {/* Field 6: References */}

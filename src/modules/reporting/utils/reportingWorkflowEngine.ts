@@ -60,6 +60,7 @@ export const getUsersByEngagementAndRole = (engagementIdOrJobId: string, roleId:
 export const ENGAGEMENT_STATUS = {
   NOT_STARTED: 'Not Started',
   AUDIT_IN_PROGRESS: 'Audit Report Inprogress',
+  AUDIT_COMPLETED: 'Audit Report Completed',
   EXEC_IN_PROGRESS: 'Executive Report Inprogress',
   COMPLETED: 'Completed'
 } as const;
@@ -120,6 +121,12 @@ export const getEngagementWorkflowState = (job: any) => {
     rawSubStatus.includes('executive report')
   ) {
     status = ENGAGEMENT_STATUS.EXEC_IN_PROGRESS;
+  } else if (
+    rawStatus.includes('audit report completed') ||
+    rawSubStatus.includes('audit report completed') ||
+    rawStatus === 'audit report completed'
+  ) {
+    status = ENGAGEMENT_STATUS.AUDIT_COMPLETED;
   } else if (engIssues.length > 0 || rawStatus === 'in progress' || rawStatus.includes('audit report') || rawStatus === 'in review') {
     status = ENGAGEMENT_STATUS.AUDIT_IN_PROGRESS;
   } else {
@@ -202,7 +209,37 @@ export const getEngagementWorkflowState = (job: any) => {
     };
   }
 
-  // Rule B: Not Started -> Staff
+  // Rule A.2: Audit Report Completed -> Ready for Executive Report
+  if (status === ENGAGEMENT_STATUS.AUDIT_COMPLETED) {
+    return {
+      status,
+      queue: 'Executive Report',
+      queueList: ['Executive Report'],
+      queueVariant: 'audit-completed',
+      owners: defaultDir,
+      ownerText: defaultDir.join(', '),
+      ownersByRole: { Director: defaultDir },
+      isPendingBusiness: false,
+      issuesCount: engIssues.length
+    };
+  }
+
+  // Rule B.1: Executive Report In Progress (including Zero-Issue audits)
+  if (status === ENGAGEMENT_STATUS.EXEC_IN_PROGRESS) {
+    return {
+      status: ENGAGEMENT_STATUS.EXEC_IN_PROGRESS,
+      queue: 'Executive Report',
+      queueList: ['Executive Report'],
+      queueVariant: 'exec-inprogress',
+      owners: defaultDir,
+      ownerText: defaultDir.join(', '),
+      ownersByRole: { Director: defaultDir },
+      isPendingBusiness: false,
+      issuesCount: engIssues.length
+    };
+  }
+
+  // Rule B.2: Not Started -> Staff
   if (status === ENGAGEMENT_STATUS.NOT_STARTED || engIssues.length === 0) {
     return {
       status: ENGAGEMENT_STATUS.NOT_STARTED,
@@ -418,10 +455,10 @@ export const isIssueNeedingUserAction = (iss: any, role?: string): boolean => {
     return statusLower.includes('business') || levelLower.includes('business') || targetRole.includes('business');
   }
 
-  // Completed issues do not require action
+  // Completed or Excluded issues do not require action
   const statusLower = (iss.status || '').toLowerCase();
   const levelLower = (iss.currentLevel || '').toLowerCase();
-  if (statusLower === 'completed' || (levelLower.includes('signed off') && baseRole !== 'vp')) {
+  if (statusLower === 'completed' || statusLower === 'excluded' || iss.isExcluded || (levelLower.includes('signed off') && baseRole !== 'vp')) {
     return false;
   }
 
@@ -440,7 +477,7 @@ export const isIssueNeedingUserAction = (iss: any, role?: string): boolean => {
       levelLower.includes('draft') ||
       statusLower === 'drafting' ||
       statusLower === 'draft' ||
-      statusLower === 'pending staff'
+      statusLower.includes('staff')
     );
   }
 
@@ -452,7 +489,8 @@ export const isIssueNeedingUserAction = (iss: any, role?: string): boolean => {
       levelLower.includes('tc') ||
       statusLower === 'in review' ||
       statusLower === 'tc review' ||
-      statusLower === 'pending tc'
+      statusLower.includes('tc') ||
+      statusLower.includes('coordinator')
     );
   }
 
@@ -460,9 +498,9 @@ export const isIssueNeedingUserAction = (iss: any, role?: string): boolean => {
     return (
       targetRole === 'manager' ||
       levelLower.includes('manager') ||
-      statusLower.includes('manager review') ||
+      statusLower.includes('manager') ||
       statusLower.includes('pending sign-off') ||
-      statusLower.includes('pending manager')
+      statusLower.includes('ready for director')
     );
   }
 
@@ -471,8 +509,7 @@ export const isIssueNeedingUserAction = (iss: any, role?: string): boolean => {
       targetRole === 'director' ||
       levelLower.includes('director') ||
       statusLower.includes('director') ||
-      statusLower.includes('in executive review') ||
-      statusLower.includes('pending director')
+      statusLower.includes('in executive review')
     );
   }
 
@@ -480,55 +517,125 @@ export const isIssueNeedingUserAction = (iss: any, role?: string): boolean => {
     return (
       targetRole === 'vp' ||
       levelLower.includes('vp') ||
-      statusLower.includes('vp review') ||
-      statusLower.includes('pending executive') ||
-      statusLower.includes('pending vp')
+      statusLower.includes('vp') ||
+      statusLower.includes('pending executive')
     );
   }
 
   return targetRole === baseRole;
 };
 
-export const isAuditNeedingAction = (job: any, role?: string): boolean => {
+export const isAuditNeedingAction = (
+  job: any,
+  role?: string,
+  userEmail?: string,
+  userId?: string,
+  userName?: string
+): boolean => {
   if (!job) return false;
   const { baseRole } = getRoleDetails(role);
-  if (baseRole === 'auditor' && (job.status || '').toLowerCase() === 'not started') {
+  const wf = getEngagementWorkflowState(job);
+
+  const activeIssues = Array.isArray(job.issuesList)
+    ? job.issuesList.filter((iss: any) => !iss.isExcluded && iss.status !== 'Excluded' && iss.status !== 822500009)
+    : [];
+
+  const rawStatus = (job.status || '').toLowerCase().trim();
+  const rawSubStatus = (job.subStatus || '').toLowerCase().trim();
+  const rawWorkflowStatus = (job.workflowStatus || '').toLowerCase().trim();
+  const wfStatus = (wf.status || '').toLowerCase().trim();
+
+  const isNotStarted =
+    rawStatus === 'not started' ||
+    rawSubStatus === 'not started' ||
+    rawWorkflowStatus === 'not started' ||
+    wfStatus === 'not started' ||
+    activeIssues.length === 0;
+
+  // 1. Staff Auditor: When engagement is Not Started or has 0 active issues, it is in drafting phase and needs Staff action
+  if (baseRole === 'auditor') {
+    if (isNotStarted) return true;
+  }
+
+  // 2. Queue-based alignment: If current queue belongs to the user's role level
+  if (wf.queue === 'Staff' && baseRole === 'auditor') {
     return true;
   }
+  if (wf.queue === 'Team Coordinator' && baseRole === 'team-coordinator') {
+    return true;
+  }
+  if (wf.queue === 'Manager' && baseRole === 'manager') {
+    return true;
+  }
+  if (wf.queue === 'Director' && baseRole === 'director') {
+    return true;
+  }
+  if (wf.queue === 'Vice President' && baseRole === 'vp') {
+    return true;
+  }
+
+  // 2b. Direct owner match in the current queue
+  if (Array.isArray(wf.owners) && (userName || userEmail || userId)) {
+    const targetEmail = (userEmail || '').toLowerCase().trim();
+    const targetPrefix = targetEmail.includes('@') ? targetEmail.split('@')[0].trim() : targetEmail;
+    const targetName = (userName || '').toLowerCase().trim();
+    const targetId = (userId || '').toLowerCase().replace(/[{}]/g, '').trim();
+    const isDirectOwner = wf.owners.some((own: string) => {
+      const o = (own || '').toLowerCase().trim();
+      return (targetName && (o === targetName || o.includes(targetName) || targetName.includes(o))) ||
+             (targetEmail && o.includes(targetEmail)) ||
+             (targetPrefix && o.includes(targetPrefix)) ||
+             (targetId && o.includes(targetId));
+    });
+    if (isDirectOwner) return true;
+  }
+
+  // 3. Check if any individual issue requires action by this role
   return (job.issuesList || []).some((iss: any) => isIssueNeedingUserAction(iss, role));
 };
 
 /**
- * Checks if a given user (by email or ID) is assigned to the engagement,
+ * Checks if a given user (by email, ID, or name) is assigned to the engagement,
  * either in iar_securityassignmentses roster, as lead owner, or as business contact.
  */
 export const isUserAssignedToEngagement = (
   job: any,
   userEmail?: string,
-  userId?: string
+  userId?: string,
+  userName?: string
 ): boolean => {
-  if (!job || (!userEmail && !userId)) return false;
+  if (!job || (!userEmail && !userId && !userName)) return false;
   const targetEmail = (userEmail || '').toLowerCase().trim();
-  const targetId = userId || '';
+  const targetPrefix = targetEmail.includes('@') ? targetEmail.split('@')[0].trim() : targetEmail;
+  const targetId = (userId || '').toLowerCase().replace(/[{}]/g, '').trim();
+  const targetName = (userName || '').toLowerCase().trim();
+
+  const matchesUser = (u: any): boolean => {
+    if (!u) return false;
+    const uEmail = String(u.email || u.internalemailaddress || u.useremailid || '').toLowerCase().trim();
+    if (uEmail && targetEmail && (uEmail === targetEmail || (targetPrefix && uEmail.split('@')[0].trim() === targetPrefix))) {
+      return true;
+    }
+    const uId = String(u.id || u.systemUserId || u.systemuserid || u.asgId || '').toLowerCase().replace(/[{}]/g, '').trim();
+    if (uId && targetId && (uId === targetId || uId.includes(targetId) || targetId.includes(uId))) {
+      return true;
+    }
+    const uName = String(u.name || u.displayName || u.fullname || '').toLowerCase().trim();
+    if (uName && targetName && (uName === targetName || uName.includes(targetName) || targetName.includes(uName))) {
+      return true;
+    }
+    return false;
+  };
 
   // 0. Check in live Dataverse assignedUsers on the job
   if (Array.isArray(job.assignedUsers) && job.assignedUsers.length > 0) {
-    const inLive = job.assignedUsers.some(
-      (u: any) =>
-        (u.email && u.email.toLowerCase().trim() === targetEmail) ||
-        (u.id && u.id === targetId)
-    );
-    if (inLive) return true;
+    if (job.assignedUsers.some(matchesUser)) return true;
   }
 
   // 0b. Check in live Dataverse roster
   if (Array.isArray(job.roster) && job.roster.length > 0) {
     const inRoster = job.roster.some((r: any) =>
-      Array.isArray(r.users) && r.users.some(
-        (u: any) =>
-          (u.email && u.email.toLowerCase().trim() === targetEmail) ||
-          (u.id && u.id === targetId)
-      )
+      Array.isArray(r.users) && r.users.some(matchesUser)
     );
     if (inRoster) return true;
   }
@@ -538,27 +645,33 @@ export const isUserAssignedToEngagement = (
 
   // 1. Check in security assignments roster
   const inAssignments = asgs.some((a: any) => {
-    if (a.userIds && targetId && a.userIds.includes(targetId)) return true;
+    if (a.userIds && targetId && a.userIds.some((id: string) => String(id).toLowerCase().replace(/[{}]/g, '').includes(targetId))) return true;
     if (a.users && Array.isArray(a.users)) {
-      return a.users.some(
-        (u: any) =>
-          (u.email && u.email.toLowerCase().trim() === targetEmail) ||
-          (u.id && u.id === targetId)
-      );
+      return a.users.some(matchesUser);
     }
     return false;
   });
   if (inAssignments) return true;
 
   // 2. Check in engagement direct metadata (leadOwner, businessContactId)
-  if (job.businessContactId && targetId && job.businessContactId === targetId) return true;
-  if (job.leadOwner && targetEmail && job.leadOwner.toLowerCase().includes(targetEmail)) return true;
+  if (job.businessContactId && targetId && String(job.businessContactId).toLowerCase().replace(/[{}]/g, '') === targetId) return true;
+  if (job.leadOwner) {
+    const lo = String(job.leadOwner).toLowerCase().trim();
+    if (targetEmail && lo.includes(targetEmail)) return true;
+    if (targetPrefix && lo.includes(targetPrefix)) return true;
+    if (targetName && lo.includes(targetName)) return true;
+  }
 
   // 3. Check in engagement issues (primaryBusinessOwner, businessContactId)
   const issuesList: any[] = job.issuesList || getIssuesByEngagement(engId);
   const inIssues = issuesList.some((iss: any) => {
-    if (iss.businessContactId && targetId && iss.businessContactId === targetId) return true;
-    if (iss.primaryBusinessOwner && targetEmail && iss.primaryBusinessOwner.toLowerCase().includes(targetEmail)) return true;
+    if (iss.businessContactId && targetId && String(iss.businessContactId).toLowerCase().replace(/[{}]/g, '') === targetId) return true;
+    if (iss.primaryBusinessOwner) {
+      const pbo = String(iss.primaryBusinessOwner).toLowerCase().trim();
+      if (targetEmail && pbo.includes(targetEmail)) return true;
+      if (targetPrefix && pbo.includes(targetPrefix)) return true;
+      if (targetName && pbo.includes(targetName)) return true;
+    }
     return false;
   });
 
@@ -571,19 +684,35 @@ export const isUserAssignedToEngagement = (
 export const getUserRoleOnEngagement = (
   job: any,
   userEmail?: string,
-  userId?: string
+  userId?: string,
+  userName?: string
 ): string | null => {
-  if (!job || (!userEmail && !userId)) return null;
+  if (!job || (!userEmail && !userId && !userName)) return null;
   const targetEmail = (userEmail || '').toLowerCase().trim();
-  const targetId = userId || '';
+  const targetPrefix = targetEmail.includes('@') ? targetEmail.split('@')[0].trim() : targetEmail;
+  const targetId = (userId || '').toLowerCase().replace(/[{}]/g, '').trim();
+  const targetName = (userName || '').toLowerCase().trim();
+
+  const matchesUser = (u: any): boolean => {
+    if (!u) return false;
+    const uEmail = String(u.email || u.internalemailaddress || u.useremailid || '').toLowerCase().trim();
+    if (uEmail && targetEmail && (uEmail === targetEmail || (targetPrefix && uEmail.split('@')[0].trim() === targetPrefix))) {
+      return true;
+    }
+    const uId = String(u.id || u.systemUserId || u.systemuserid || u.asgId || '').toLowerCase().replace(/[{}]/g, '').trim();
+    if (uId && targetId && (uId === targetId || uId.includes(targetId) || targetId.includes(uId))) {
+      return true;
+    }
+    const uName = String(u.name || u.displayName || u.fullname || '').toLowerCase().trim();
+    if (uName && targetName && (uName === targetName || uName.includes(targetName) || targetName.includes(uName))) {
+      return true;
+    }
+    return false;
+  };
 
   // 0. Check in live Dataverse assignedUsers on the job
   if (Array.isArray(job.assignedUsers) && job.assignedUsers.length > 0) {
-    const matched = job.assignedUsers.find(
-      (u: any) =>
-        (u.email && u.email.toLowerCase().trim() === targetEmail) ||
-        (u.id && u.id === targetId)
-    );
+    const matched = job.assignedUsers.find(matchesUser);
     if (matched) return matched.roleId || matched.roleName || null;
   }
 
@@ -591,12 +720,8 @@ export const getUserRoleOnEngagement = (
   if (Array.isArray(job.roster) && job.roster.length > 0) {
     for (const r of job.roster) {
       if (Array.isArray(r.users)) {
-        const matched = r.users.find(
-          (u: any) =>
-            (u.email && u.email.toLowerCase().trim() === targetEmail) ||
-            (u.id && u.id === targetId)
-        );
-        if (matched) return matched.roleId || matched.roleName || null;
+        const matched = r.users.find(matchesUser);
+        if (matched) return matched.roleId || matched.roleName || r.role || null;
       }
     }
   }
@@ -605,18 +730,15 @@ export const getUserRoleOnEngagement = (
   const asgs = getAssignmentsByEngagement(engId);
 
   for (const a of asgs) {
-    const isMatch = (a.userIds && targetId && a.userIds.includes(targetId)) ||
-      (a.users && a.users.some(
-        (u: any) =>
-          (u.email && u.email.toLowerCase().trim() === targetEmail) ||
-          (u.id && u.id === targetId)
-      ));
+    const isMatch =
+      (a.userIds && targetId && a.userIds.some((id: string) => String(id).toLowerCase().replace(/[{}]/g, '').includes(targetId))) ||
+      (a.users && a.users.some(matchesUser));
     if (isMatch) {
       return a.roleId || a.roleName || null;
     }
   }
 
-  if (job.businessContactId && targetId && job.businessContactId === targetId) return 'business-contact';
+  if (job.businessContactId && targetId && String(job.businessContactId).toLowerCase().replace(/[{}]/g, '') === targetId) return 'business-contact';
   return null;
 };
 
@@ -1004,6 +1126,9 @@ export const getInitialReportingJobs = (): any[] => {
     } else if (wf.status === ENGAGEMENT_STATUS.EXEC_IN_PROGRESS) {
       status = 'In Progress';
       subStatus = 'Executive Report In Progress';
+    } else if (wf.status === ENGAGEMENT_STATUS.AUDIT_COMPLETED) {
+      status = 'In Progress';
+      subStatus = 'Audit Report Completed';
     } else if (wf.status === ENGAGEMENT_STATUS.AUDIT_IN_PROGRESS) {
       status = 'In Progress';
       subStatus = 'Audit Report In Progress';

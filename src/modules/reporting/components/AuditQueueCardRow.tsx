@@ -361,53 +361,56 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
   ];
 
   // Action Buttons Group (Shared between Collapsed hover actions and Expanded permanent header actions)
-  const renderActionButtons = (isExpandedMode: boolean) => (
-    <div
-      className={isExpandedMode ? 'audit-queue-row-actions-expanded' : 'audit-queue-row-actions'}
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: '6px',
-        justifyContent: 'flex-end',
-        flexWrap: 'nowrap',
-        whiteSpace: 'nowrap',
-        flexShrink: 0,
-        ...(isExpandedMode ? { opacity: 1, visibility: 'visible', pointerEvents: 'auto', transform: 'none' } : {})
-      }}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <SharedTooltip title="Create New Issue" placement="top">
-        <SharedButton
-          variant="outline"
-          size="small"
-          startIcon={<Plus size={12} strokeWidth={2.5} style={{ flexShrink: 0 }} />}
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenCreateForJob(job);
-          }}
-          className="audit-queue-action-btn"
-          style={{
-            padding: '4px 10px',
-            fontSize: 'var(--type-caption-size, 11.5px)',
-            fontWeight: 700,
-            color: '#000099',
-            backgroundColor: '#EFF6FF',
-            borderColor: '#BFDBFE',
-            borderRadius: '5px',
-            minHeight: 'var(--control-min-height-compact, 1.625rem)',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '4px',
-            flexShrink: 0,
-            whiteSpace: 'nowrap'
-          }}
-          aria-label="Create New Issue"
-        >
-          Issue
-        </SharedButton>
-      </SharedTooltip>
+  const renderActionButtons = (isExpandedMode: boolean) => {
+    const hasZeroIssues = wf.issuesCount === 0;
 
-      {!isNotStarted && (
+    return (
+      <div
+        className={isExpandedMode ? 'audit-queue-row-actions-expanded' : 'audit-queue-row-actions'}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '6px',
+          justifyContent: 'flex-end',
+          flexWrap: 'nowrap',
+          whiteSpace: 'nowrap',
+          flexShrink: 0,
+          ...(isExpandedMode ? { opacity: 1, visibility: 'visible', pointerEvents: 'auto', transform: 'none' } : {})
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <SharedTooltip title="Create New Issue" placement="top">
+          <SharedButton
+            variant="outline"
+            size="small"
+            startIcon={<Plus size={12} strokeWidth={2.5} style={{ flexShrink: 0 }} />}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenCreateForJob(job);
+            }}
+            className="audit-queue-action-btn"
+            style={{
+              padding: '4px 10px',
+              fontSize: 'var(--type-caption-size, 11.5px)',
+              fontWeight: 700,
+              color: '#000099',
+              backgroundColor: '#EFF6FF',
+              borderColor: '#BFDBFE',
+              borderRadius: '5px',
+              minHeight: 'var(--control-min-height-compact, 1.625rem)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              flexShrink: 0,
+              whiteSpace: 'nowrap'
+            }}
+            aria-label="Create New Issue"
+          >
+            Issue
+          </SharedButton>
+        </SharedTooltip>
+
+        {!isNotStarted && !hasZeroIssues && (
         <SharedTooltip title="Open Audit Report" placement="top">
           <SharedButton
             variant="outline"
@@ -441,9 +444,12 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
         </SharedTooltip>
       )}
 
-      <SharedTooltip title="Open Executive Summary" placement="top">
+      <SharedTooltip
+        title={hasZeroIssues ? "Work on Executive Summary (Zero findings bypass Audit Report)" : "Open Executive Summary"}
+        placement="top"
+      >
         <SharedButton
-          variant="outline"
+          variant={hasZeroIssues ? "primary" : "outline"}
           size="small"
           startIcon={<ExternalLink size={12} style={{ flexShrink: 0 }} />}
           onClick={(e) => {
@@ -452,12 +458,12 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
           }}
           className="audit-queue-action-btn"
           style={{
-            padding: '4px 10px',
+            padding: hasZeroIssues ? '4px 12px' : '4px 10px',
             fontSize: 'var(--type-caption-size, 11.5px)',
             fontWeight: 700,
-            color: '#000099',
-            backgroundColor: '#EFF6FF',
-            borderColor: '#BFDBFE',
+            color: hasZeroIssues ? '#FFFFFF' : '#000099',
+            backgroundColor: hasZeroIssues ? '#000099' : '#EFF6FF',
+            borderColor: hasZeroIssues ? '#000099' : '#BFDBFE',
             borderRadius: '5px',
             minHeight: 'var(--control-min-height-compact, 1.625rem)',
             display: 'inline-flex',
@@ -466,14 +472,19 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
             flexShrink: 0,
             whiteSpace: 'nowrap'
           }}
-          aria-label="Open Executive Summary"
+          aria-label={hasZeroIssues ? "Work on Executive Summary" : "Open Executive Summary"}
         >
-          <span className="audit-queue-btn-label-full">Executive Summary</span>
-          <span className="audit-queue-btn-label-compact">Executive</span>
+          <span className="audit-queue-btn-label-full">
+            {hasZeroIssues ? "Work on Executive Summary" : "Executive Summary"}
+          </span>
+          <span className="audit-queue-btn-label-compact">
+            {hasZeroIssues ? "Work on Exec" : "Executive"}
+          </span>
         </SharedButton>
       </SharedTooltip>
     </div>
   );
+};
 
   return (
     <div className={`audit-queue-card-group ${isExpanded ? 'is-expanded' : ''}`}>

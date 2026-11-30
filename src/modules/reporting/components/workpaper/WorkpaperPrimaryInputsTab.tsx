@@ -1,7 +1,7 @@
 import React from 'react';
 import type { Issue } from '../../../../types/dataverse.types';
 import { SharedSelect } from '../../../../components/shared/inputs/SharedSelect';
-import { SharedTextArea } from '../../../../components/shared/inputs/SharedTextArea';
+import { SharedRichTextInput } from '../../../../components/shared/inputs/SharedRichTextInput';
 
 interface WorkpaperPrimaryInputsTabProps {
   issue: Issue;
@@ -103,16 +103,16 @@ export const WorkpaperPrimaryInputsTab: React.FC<WorkpaperPrimaryInputsTabProps>
         </div>
       </div>
 
-      {/* Row 2: Original Issue */}
+      {/* Row 2: Original Issue (Rich Text) */}
       <div>
-        <SharedTextArea
+        <SharedRichTextInput
           label="Original Issue"
           value={issue.originalIssue || issue.description || issue.title || ''}
           onChange={(val) => onFieldChange('originalIssue', val)}
           placeholder="Detail initial audit observations, test sample exceptions, and discovered control gaps..."
-          rows={4}
           required
           disabled={isFieldDisabled}
+          minHeight={120}
           extraHeaderActions={renderCommentTrigger('originalIssue', 'Original Issue')}
         />
       </div>

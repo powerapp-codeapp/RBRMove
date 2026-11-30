@@ -4,7 +4,7 @@ import type { Issue } from '../../../types/dataverse.types';
 import { SharedButton } from '../../../components/shared/buttons/SharedButton';
 import { SharedTextArea } from '../../../components/shared/inputs/SharedTextArea';
 import { SharedRecipientSelect } from '../../../components/shared/inputs/SharedRecipientSelect';
-import { deriveTargetStatusForRole } from '../../../services/dataverseReportingService';
+import { deriveReevaluationStatusForRole } from '../../../services/dataverseReportingService';
 
 export interface AssignedTeamMember {
   id?: string;
@@ -110,7 +110,7 @@ export const SendToModal: React.FC<SendToModalProps> = ({
           (currentName && uName && (currentName === uName || currentName.includes(uName.split(' ')[0])))
         );
 
-        const targetInfo = deriveTargetStatusForRole(u.roleName || u.roleId);
+        const targetInfo = deriveReevaluationStatusForRole(u.roleName || u.roleId);
 
         return {
           ...u,
@@ -120,6 +120,8 @@ export const SendToModal: React.FC<SendToModalProps> = ({
       })
       .filter((u) => !u.isCurrent);
   }, [assignedUsers, defaultRoster, currentUser]);
+
+  const isDirectorOrVP = (currentUser?.role || '').toLowerCase().includes('director') || (currentUser?.role || '').toLowerCase().includes('vp');
 
   useEffect(() => {
     if (isOpen) {
@@ -251,6 +253,28 @@ export const SendToModal: React.FC<SendToModalProps> = ({
 
         {/* Body */}
         <div className="no-scrollbar" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {isDirectorOrVP && (
+            <div
+              style={{
+                backgroundColor: '#FEF3C7',
+                borderRadius: '6px',
+                border: '1px solid #FCD34D',
+                padding: '10px 12px',
+                fontSize: '12px',
+                color: '#92400E',
+                lineHeight: 1.45,
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '8px',
+              }}
+            >
+              <span style={{ fontSize: '14px' }}>ℹ️</span>
+              <span>
+                <strong>Report Unbundling Notice:</strong> Handing over this finding will route it to the selected recipient and automatically unbundle all other report findings back to the Audit Manager as <strong>Review Completed Manager</strong>.
+              </span>
+            </div>
+          )}
+
           {/* Assigned To Selectable Dropdown */}
           <SharedRecipientSelect
             label="Assigned To"

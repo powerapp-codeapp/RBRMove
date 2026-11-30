@@ -22,13 +22,21 @@ export const Iar_issuesesiar_issuestatus = {
   822500000: 'Pending Staff',
   822500001: 'Pending TC',
   822500002: 'Pending Manager',
-  822500003: 'Manager Completed (Waiting for Other Issues)',
+  822500003: 'Review Completed Manager',
   822500004: 'Ready for Director Submission',
   822500005: 'Pending Director',
-  822500006: 'Pending Business',
+  822500006: 'Pending Business Manager',
   822500007: 'Pending VP',
   822500008: 'Completed',
-  822500009: 'Excluded'
+  822500009: 'Excluded',
+  822500010: 'In progress Staff',
+  822500011: 'In progress TC',
+  822500012: 'In Progress Manager',
+  822500013: 'Re-evaluation Staff',
+  822500014: 'Re-evaluation TC',
+  822500015: 'Re-evaluation Manager',
+  822500016: 'Re-evaluation Director',
+  822500017: 'Re-evaluation VP'
 } as const;
 export type Iar_issuesesiar_issuestatus = keyof typeof Iar_issuesesiar_issuestatus;
 export const Iar_issuesesstatecode = {
@@ -45,21 +53,21 @@ export type Iar_issuesesstatuscode = keyof typeof Iar_issuesesstatuscode;
 export interface Iar_issuesesBase {
   "iar_AccountableFunction@odata.bind"?: string;
   iar_agreedremediationdate?: string;
-  iar_auditorresponse?: string;
+  iar_assignments?: string;
   iar_businessmanagementreason?: string;
   iar_businessmanagementresponse?: string;
   iar_businessresponseby?: Iar_issuesesiar_businessresponseby;
   iar_businessresponseprovidedat?: string;
   iar_businessresponseprovidedby?: string;
-  iar_businessresponsestatus: Iar_issuesesiar_businessresponsestatus;
+  iar_businessresponsestatus?: Iar_issuesesiar_businessresponsestatus;
   "iar_Criticality@odata.bind"?: string;
   "iar_CurrentOwner@odata.bind"?: string;
   iar_description: string;
+  iar_details?: string;
   "iar_EngagementID@odata.bind": string;
   iar_exceptionremedcomments?: string;
   iar_exceptionremeddate?: string;
   iar_function: Iar_issuesesiar_function;
-  iar_ibtusd?: number;
   iar_impact: string;
   "iar_ImpactedMRC@odata.bind"?: string;
   "iar_ImpactedRegion@odata.bind"?: string;
@@ -67,32 +75,29 @@ export interface Iar_issuesesBase {
   "iar_IssueCauseType@odata.bind"?: string;
   iar_issueid: string;
   iar_issuesid: string;
-  "iar_IssueSource@odata.bind"?: string;
   iar_issuestatus?: Iar_issuesesiar_issuestatus;
   iar_issuetitle: string;
-  "iar_IssueType@odata.bind"?: string;
   "iar_ITAssetAccountableSector@odata.bind"?: string;
   "iar_KeyTheme@odata.bind"?: string;
   "iar_LockedBy@odata.bind"?: string;
   iar_lockeddatetime?: string;
   iar_lockstatus?: boolean;
-  iar_mitigatingcontrol?: string;
-  iar_netincomeusd?: number;
   iar_noncompliancereferences: string;
   iar_originalissue: string;
   "iar_PrimaryBusinessOwner@odata.bind"?: string;
   "iar_ProcessArea@odata.bind"?: string;
-  "iar_QuarterImpacted@odata.bind"?: string;
+  iar_properties?: string;
   iar_recommendation: string;
+  iar_recommendationdetails: string;
+  iar_recommendationtitle?: string;
   "iar_RepeatFinding@odata.bind"?: string;
   iar_reportreference?: number;
   iar_rootcause: string;
-  iar_salesusd?: number;
-  iar_soxreportable?: boolean;
+  "iar_SOXReportable@odata.bind"?: string;
   iar_summaryfinding?: string;
   "iar_TestProcedure@odata.bind": string;
   iar_tmstatus?: boolean;
-  iar_totalassetsusd?: number;
+  iar_workflow?: string;
   iar_workflowremarks?: string;
   importsequencenumber?: number;
   overriddencreatedon?: string;
@@ -111,7 +116,6 @@ export interface Iar_issueses extends Iar_issuesesBase {
   iar_functionname?: string;
   iar_issuestatusname?: string;
   iar_lockstatusname?: string;
-  iar_soxreportablename?: string;
   iar_tmstatusname?: string;
   modifiedon?: string;
   ownerid: string;
@@ -138,10 +142,6 @@ export interface Iar_issueses extends Iar_issuesesBase {
   _iar_impactedsector_value?: string;
   iar_issuecausetype?: object;
   _iar_issuecausetype_value?: string;
-  iar_issuesource?: object;
-  _iar_issuesource_value?: string;
-  iar_issuetype?: object;
-  _iar_issuetype_value?: string;
   iar_itassetaccountablesector?: object;
   _iar_itassetaccountablesector_value?: string;
   iar_keytheme?: object;
@@ -152,10 +152,10 @@ export interface Iar_issueses extends Iar_issuesesBase {
   _iar_primarybusinessowner_value?: string;
   iar_processarea?: object;
   _iar_processarea_value?: string;
-  iar_quarterimpacted?: object;
-  _iar_quarterimpacted_value?: string;
   iar_repeatfinding?: object;
   _iar_repeatfinding_value?: string;
+  iar_soxreportable?: object;
+  _iar_soxreportable_value?: string;
   iar_testprocedure?: object;
   _iar_testprocedure_value?: string;
   modifiedby?: object;

@@ -49,6 +49,7 @@ interface FindingWorkpaperCardProps {
   isAiSynthesizing?: boolean;
   onTriggerAiSynthesis?: () => void;
   canEdit: boolean;
+  isCrossFunction?: boolean;
   editRestrictionReason?: string | null;
   onExcludeIssue?: (issueId: string) => void;
   onIncludeIssue?: (issueId: string) => void;
@@ -82,6 +83,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   onAddComment,
   onResolveComment,
   canEdit,
+  isCrossFunction = false,
   editRestrictionReason,
   onExcludeIssue,
   onIncludeIssue,
@@ -104,9 +106,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
 
   const { getOptions: getTaxonomyOpts } = useTaxonomies();
   const criticalityOptions = useMemo(() => getTaxonomyOpts('criticality'), [getTaxonomyOpts]);
-  const issueTypeOptions = useMemo(() => getTaxonomyOpts('issue_type'), [getTaxonomyOpts]);
   const rootCauseTypeOptions = useMemo(() => getTaxonomyOpts('issue_cause_type'), [getTaxonomyOpts]);
-  const issueSourceOptions = useMemo(() => getTaxonomyOpts('issue_source'), [getTaxonomyOpts]);
   const keyThemeOptions = useMemo(() => getTaxonomyOpts('key_theme'), [getTaxonomyOpts]);
   const processAreaOptions = useMemo(() => getTaxonomyOpts('process_area'), [getTaxonomyOpts]);
   const repeatFindingOptions = useMemo(() => getTaxonomyOpts('repeat_finding'), [getTaxonomyOpts]);
@@ -115,7 +115,15 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   const impactedRegionOptions = useMemo(() => getTaxonomyOpts('impacted_region'), [getTaxonomyOpts]);
   const impactedSectorOptions = useMemo(() => getTaxonomyOpts('impacted_sector'), [getTaxonomyOpts]);
   const impactedMrcOptions = useMemo(() => getTaxonomyOpts('impacted_mrc'), [getTaxonomyOpts]);
-  const quarterImpactedOptions = useMemo(() => getTaxonomyOpts('quarter_impacted'), [getTaxonomyOpts]);
+  const soxReportableOptions = useMemo(() => {
+    const opts = getTaxonomyOpts('sox_reportable');
+    if (opts && opts.length > 0) return opts;
+    return [
+      { value: 'Yes', label: 'Yes' },
+      { value: 'No', label: 'No' },
+      { value: 'TBD', label: 'TBD' },
+    ];
+  }, [getTaxonomyOpts]);
 
   const [activeSectionTab, setActiveSectionTab] = useState<SectionTab>('all');
   const [activeCommentField, setActiveCommentField] = useState<string | null>(null);
@@ -860,6 +868,26 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     );
   }
 
+  const handleSaveDraft = () => {
+    let nextDraftStatus = 'In progress Staff';
+    if (userTier === 2) nextDraftStatus = 'In progress TC';
+    else if (userTier === 3) nextDraftStatus = 'In progress Manager';
+    else if (userTier === 4) nextDraftStatus = 'Pending Director';
+    else if (userTier === 5) nextDraftStatus = 'Pending VP';
+    else if (userTier === 99) {
+      const s = (issue.status || '').toLowerCase();
+      if (s.includes('tc')) nextDraftStatus = 'In progress TC';
+      else if (s.includes('manager')) nextDraftStatus = 'In progress Manager';
+      else nextDraftStatus = 'In progress Staff';
+    }
+
+    onUpdateIssue({
+      ...issue,
+      status: nextDraftStatus as any,
+      workflowRemarks: `Saved as draft (${nextDraftStatus}) by ${currentUser?.name || 'Reviewer'}`
+    });
+  };
+
   return (
     <div
       style={{
@@ -880,6 +908,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
         isLocked={isLocked}
         isLockedByCurrentUser={isLockedByCurrentUser}
         canEdit={canEdit}
+        isCrossFunction={isCrossFunction}
         editRestrictionReason={editRestrictionReason}
         isFurtherStage={isFurtherStage}
         userTier={userTier}
@@ -895,6 +924,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
         onToggleLock={onToggleLock}
         onIncludeIssue={onIncludeIssue}
         onAdvanceWorkflow={onAdvanceWorkflow}
+        onSaveDraft={handleSaveDraft}
         onOpenRemarksModal={(cfg) => setRemarksModalConfig(cfg)}
         onOpenCallback={onOpenCallback}
         onOpenSendTo={onOpenSendTo}
@@ -962,15 +992,14 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
           />
         )}
 
-        {/* 3. TAXONOMY & EXTENDED GOVERNANCE FIELDS */}
+        {/* 3. TAXONOMY & EXTENDED GOVERNANCE FIELDS (MASTER SCREENSHOT ORDER) */}
         {(activeSectionTab === 'all' || activeSectionTab === 'taxonomies') && (
           <WorkpaperTaxonomiesTab
             issue={issue}
             isFieldDisabled={isFieldDisabled}
             criticalityOptions={criticalityOptions}
-            issueTypeOptions={issueTypeOptions}
             rootCauseTypeOptions={rootCauseTypeOptions}
-            issueSourceOptions={issueSourceOptions}
+            soxReportableOptions={soxReportableOptions}
             keyThemeOptions={keyThemeOptions}
             processAreaOptions={processAreaOptions}
             repeatFindingOptions={repeatFindingOptions}
@@ -979,10 +1008,11 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
             impactedRegionOptions={impactedRegionOptions}
             impactedSectorOptions={impactedSectorOptions}
             impactedMrcOptions={impactedMrcOptions}
-            quarterImpactedOptions={quarterImpactedOptions}
             systemUsers={systemUsers}
             onFieldChange={handleFieldChange}
             renderCommentTrigger={renderCommentTrigger}
+            canAddBizOnBehalf={canAddBizOnBehalf}
+            onOpenBizOnBehalf={() => handleToggleBizOnBehalf(true)}
           />
         )}
 

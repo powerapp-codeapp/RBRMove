@@ -18,12 +18,14 @@ export * as Iar_engagementsesModel from './models/Iar_engagementsesModel';
 export * as Iar_issuebusinessownersesModel from './models/Iar_issuebusinessownersesModel';
 export * as Iar_issuecommentsesModel from './models/Iar_issuecommentsesModel';
 export * as Iar_issuelogsesModel from './models/Iar_issuelogsesModel';
+export * as Iar_issueownersesModel from './models/Iar_issueownersesModel';
 export * as Iar_issuesesModel from './models/Iar_issuesesModel';
 export * as Iar_proceduresesModel from './models/Iar_proceduresesModel';
 export * as Iar_securityassignmentsesModel from './models/Iar_securityassignmentsesModel';
 export * as Iar_taxonomiesesModel from './models/Iar_taxonomiesesModel';
 export * as Iar_taxonomiesmastersModel from './models/Iar_taxonomiesmastersModel';
 export * as Iar_tmrolesesModel from './models/Iar_tmrolesesModel';
+export * as Iar_usernotificationsesModel from './models/Iar_usernotificationsesModel';
 export * as SystemusersModel from './models/SystemusersModel';
 
 // Services
@@ -40,10 +42,12 @@ export * from './services/Iar_engagementsesService';
 export * from './services/Iar_issuebusinessownersesService';
 export * from './services/Iar_issuecommentsesService';
 export * from './services/Iar_issuelogsesService';
+export * from './services/Iar_issueownersesService';
 export * from './services/Iar_issuesesService';
 export * from './services/Iar_proceduresesService';
 export * from './services/Iar_securityassignmentsesService';
 export * from './services/Iar_taxonomiesesService';
 export * from './services/Iar_taxonomiesmastersService';
 export * from './services/Iar_tmrolesesService';
+export * from './services/Iar_usernotificationsesService';
 export * from './services/SystemusersService';

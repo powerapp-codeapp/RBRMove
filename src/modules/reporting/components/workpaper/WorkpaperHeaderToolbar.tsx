@@ -6,6 +6,7 @@ import {
   PanelLeftClose,
   RotateCcw,
   Send,
+  Save,
   CheckCircle2,
   AlertOctagon,
   History,
@@ -41,6 +42,7 @@ interface WorkpaperHeaderToolbarProps {
   isLocked: boolean;
   isLockedByCurrentUser: boolean;
   canEdit: boolean;
+  isCrossFunction?: boolean;
   editRestrictionReason?: string | null;
   isFurtherStage: boolean;
   userTier: number;
@@ -56,6 +58,7 @@ interface WorkpaperHeaderToolbarProps {
   onToggleLock?: (issueId: string) => void;
   onIncludeIssue?: (issueId: string) => void;
   onAdvanceWorkflow?: (targetStatus: any, remarks?: string) => void;
+  onSaveDraft?: () => void;
   onOpenRemarksModal: (config: {
     isOpen: boolean;
     title: string;
@@ -76,6 +79,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
   isLocked,
   isLockedByCurrentUser,
   canEdit,
+  isCrossFunction = false,
   editRestrictionReason,
   isFurtherStage,
   userTier,
@@ -91,6 +95,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
   onToggleLock,
   onIncludeIssue,
   onAdvanceWorkflow,
+  onSaveDraft,
   onOpenRemarksModal,
   onOpenCallback,
   onOpenSendTo,
@@ -369,6 +374,37 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
               flexWrap: 'wrap',
             }}
           >
+            {/* Dedicated SAVE DRAFT button */}
+            {canEdit && !isFurtherStage && (!isLocked || isLockedByCurrentUser) && onSaveDraft && (
+              <button
+                type="button"
+                onClick={onSaveDraft}
+                title="Save current modifications as draft in your review queue"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  minHeight: '28px',
+                  padding: '0 12px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  color: '#000099',
+                  backgroundColor: '#ffffff',
+                  border: '1px solid #000099',
+                  borderRadius: '4px',
+                  cursor: 'pointer',
+                  boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
+                  transition: 'background-color 0.15s ease'
+                }}
+                onMouseEnter={e => (e.currentTarget.style.backgroundColor = '#f0f4ff')}
+                onMouseLeave={e => (e.currentTarget.style.backgroundColor = '#ffffff')}
+              >
+                <Save size={13} strokeWidth={2} />
+                Save
+              </button>
+            )}
+
+            {/* Workflow SUBMIT button with Gate Validations & Cross-Function checks */}
             {canEdit && !isFurtherStage && (!isLocked || isLockedByCurrentUser) && onAdvanceWorkflow && (() => {
               const statusNorm = (issue.status || '').trim().toLowerCase();
               const isPendingStaff = !statusNorm || statusNorm.includes('staff') || statusNorm.includes('draft') || statusNorm.includes('auditor');
@@ -376,10 +412,79 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
               const isPendingManager = (statusNorm.includes('manager') || statusNorm.includes('mgr')) && !statusNorm.includes('completed') && !statusNorm.includes('waiting');
               const isPendingBusiness = statusNorm.includes('business');
 
-              if (userTier === 3 && (isPendingStaff || isPendingTC || isPendingManager)) {
+              // Cross-function restriction: Peers can edit and save, but cannot submit
+              if (isCrossFunction) {
+                let submitLabel = 'Submit Finding';
+                if (userTier === 1) submitLabel = 'Submit to TC';
+                else if (userTier === 2) submitLabel = 'Submit to Manager';
+                else if (userTier === 3) submitLabel = 'Submit Issue';
+
+                return (
+                  <WorkflowSubmitButton
+                    label={submitLabel}
+                    disabled={true}
+                    title={`Submission is restricted to ${issue.function || 'assigned'} reviewers. As a peer reviewer, you can edit and click Save.`}
+                    onClickDirect={() => {}}
+                    onOpenRemarks={() => {}}
+                  />
+                );
+              }
+
+              // Manager Tier Evaluation (Gate 2 & Gate 3)
+              if (userTier === 3 || (userTier === 99 && isPendingManager)) {
+                const hasBusinessResponse = Boolean(
+                  issue.businessManagementResponse ||
+                  issue.managementResponse ||
+                  (issue as any).businessResponse
+                );
+                const hasPrimaryBusinessOwner = Boolean(
+                  issue.primaryBusinessOwnerId ||
+                  issue.primaryBusinessOwnerName ||
+                  issue.accountableContact ||
+                  issue.businessContactName
+                );
+                const hasAgreedRemediationDate = Boolean(
+                  issue.agreedRemediationDate ||
+                  issue.remediationTargetDate
+                );
+                const hasCriticality = Boolean(issue.criticality);
+
+                // If Business Response NOT yet provided -> Manager's action is "Submit to Business" (Gate 2)
+                if (!hasBusinessResponse) {
+                  const canSubmitToBusiness = hasPrimaryBusinessOwner && hasAgreedRemediationDate;
+                  return (
+                    <WorkflowSubmitButton
+                      label="Submit to Business"
+                      disabled={!canSubmitToBusiness}
+                      title={
+                        !canSubmitToBusiness
+                          ? 'Gate 2 Required: Primary Business Contact and Agreed Remediation Date must be populated before submitting to Business.'
+                          : 'Submit finding to Business Contact for management response'
+                      }
+                      onClickDirect={() => onAdvanceWorkflow('Pending Business Manager')}
+                      onOpenRemarks={() =>
+                        onOpenRemarksModal({
+                          isOpen: true,
+                          title: 'Submit Finding to Business Management',
+                          actionLabel: 'Submit to Business',
+                          targetStatus: 'Pending Business Manager',
+                        })
+                      }
+                    />
+                  );
+                }
+
+                // If Business Response IS provided (direct or on-behalf) -> Manager's action is "Submit Issue" (Gate 3)
+                const canSubmitToDirector = hasPrimaryBusinessOwner && hasAgreedRemediationDate && hasCriticality && hasBusinessResponse;
                 return (
                   <WorkflowSubmitButton
                     label="Submit Issue"
+                    disabled={!canSubmitToDirector}
+                    title={
+                      !canSubmitToDirector
+                        ? 'Gate 3 Required: Criticality, Primary Business Contact, Agreed Remediation Date, and Business Management Response are mandatory before submitting to Director.'
+                        : 'Submit cleared finding for Manager Review Completion & Director clearance'
+                    }
                     onClickDirect={() => onAdvanceWorkflow('Ready for Director Submission' as any)}
                     onOpenRemarks={() =>
                       onOpenRemarksModal({
@@ -393,7 +498,8 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                 );
               }
 
-              if (userTier === 2 && (isPendingStaff || isPendingTC)) {
+              // TC Tier Evaluation
+              if (userTier === 2 || (userTier === 99 && isPendingTC)) {
                 return (
                   <WorkflowSubmitButton
                     label="Submit to Manager"
@@ -410,7 +516,8 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                 );
               }
 
-              if (userTier === 1 && isPendingStaff) {
+              // Staff Tier Evaluation
+              if (userTier === 1 || (userTier === 99 && isPendingStaff)) {
                 return (
                   <WorkflowSubmitButton
                     label="Submit to TC"
@@ -427,6 +534,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                 );
               }
 
+              // Business Response Stage
               if (isPendingBusiness) {
                 return (
                   <WorkflowSubmitButton
@@ -442,57 +550,6 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                     }
                   />
                 );
-              }
-
-              if (userTier === 99) {
-                if (isPendingStaff) {
-                  return (
-                    <WorkflowSubmitButton
-                      label="Submit to TC"
-                      onClickDirect={() => onAdvanceWorkflow('Pending TC')}
-                      onOpenRemarks={() =>
-                        onOpenRemarksModal({
-                          isOpen: true,
-                          title: 'Submit Finding to Team Coordinator',
-                          actionLabel: 'Submit to TC',
-                          targetStatus: 'Pending TC',
-                        })
-                      }
-                    />
-                  );
-                }
-                if (isPendingTC) {
-                  return (
-                    <WorkflowSubmitButton
-                      label="Submit to Manager"
-                      onClickDirect={() => onAdvanceWorkflow('Pending Manager')}
-                      onOpenRemarks={() =>
-                        onOpenRemarksModal({
-                          isOpen: true,
-                          title: 'Submit Finding to Audit Manager',
-                          actionLabel: 'Submit to Manager',
-                          targetStatus: 'Pending Manager',
-                        })
-                      }
-                    />
-                  );
-                }
-                if (isPendingManager) {
-                  return (
-                    <WorkflowSubmitButton
-                      label="Submit Issue"
-                      onClickDirect={() => onAdvanceWorkflow('Ready for Director Submission' as any)}
-                      onOpenRemarks={() =>
-                        onOpenRemarksModal({
-                          isOpen: true,
-                          title: 'Submit Issue for Manager Review Completion',
-                          actionLabel: 'Submit Issue',
-                          targetStatus: 'Ready for Director Submission' as any,
-                        })
-                      }
-                    />
-                  );
-                }
               }
 
               return null;

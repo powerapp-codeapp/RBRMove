@@ -36,6 +36,8 @@ import { WorkflowModal } from '../components/WorkflowModal';
 import { IssueLogsDialog } from '../components/IssueLogsDialog';
 import { FieldCommentPopover, type CommentUser } from '../components/FieldCommentPopover';
 import type { IssueComment, AuditTrailLog } from '../../../types/dataverse.types';
+import { Iar_engagementsesService } from '../../../generated/services/Iar_engagementsesService';
+import { extractCleanGuid } from '../../../services/dataverseReportingService';
 
 export const ExecutiveStudioView: React.FC = () => {
   const { selectedEngagementId, setActiveReportingView, activeEngagement } = useEngagement();
@@ -44,19 +46,19 @@ export const ExecutiveStudioView: React.FC = () => {
 
   const isAssignedToThisEngagement = useMemo(() => {
     if (!activeEngagement) return true;
-    return isUserAssignedToEngagement(activeEngagement, currentUser.email, currentUser.userId);
-  }, [activeEngagement, currentUser.email, currentUser.userId]);
+    return isUserAssignedToEngagement(activeEngagement, currentUser.email, currentUser.userId, currentUser.name);
+  }, [activeEngagement, currentUser.email, currentUser.userId, currentUser.name]);
 
   const isUnassignedAdmin = effectiveIsAdmin && !isAssignedToThisEngagement;
 
   // Dynamically resolve user's role on this active engagement (FRD Section 2.3)
   const userRole = useMemo(() => {
     if (activeEngagement) {
-      const assignedRole = getUserRoleOnEngagement(activeEngagement, currentUser.email, currentUser.userId);
+      const assignedRole = getUserRoleOnEngagement(activeEngagement, currentUser.email, currentUser.userId, currentUser.name);
       if (assignedRole) return assignedRole;
     }
     return currentUser?.role || 'it-manager';
-  }, [activeEngagement, currentUser.email, currentUser.userId, currentUser?.role]);
+  }, [activeEngagement, currentUser.email, currentUser.userId, currentUser.name, currentUser?.role]);
 
   const [execData, setExecData] = useState<ExecutiveSummaryData>(() =>
     generateExecutiveSummaryData(activeEngagement || { id: selectedEngagementId || 'REP-2026-881' })
@@ -486,14 +488,28 @@ export const ExecutiveStudioView: React.FC = () => {
     }, 1000);
   };
 
-  // Submit Handler
-  const handleSubmit = () => {
+  // Submit / Sign-Off Handler
+  const handleSubmit = async () => {
     const isVPUser = roleLower.includes('vp');
     const isDirectorUser = roleLower.includes('director');
+    const canSignOff = isVPUser || (isDirectorUser && !hasCriticalIssues);
+
+    try {
+      const engId = selectedEngagementId || (activeEngagement as any)?.id;
+      const cleanEngId = extractCleanGuid(engId);
+      if (cleanEngId && cleanEngId.includes('-')) {
+        const targetReportStatus = canSignOff ? 822500003 : 822500002;
+        await Iar_engagementsesService.update(cleanEngId, {
+          iar_reportstatus: targetReportStatus as any,
+        });
+      }
+    } catch (err) {
+      console.warn('[ExecutiveStudioView] Notice updating engagement reportstatus:', err);
+    }
 
     setToastMessage({
-      title: isVPUser ? 'Executive Sign-Off Executed' : 'Executive Report Submitted',
-      message: isVPUser
+      title: canSignOff ? 'Executive Sign-Off Executed' : 'Executive Report Submitted',
+      message: canSignOff
         ? 'Executive Summary officially signed off and archived to permanent regulatory repository.'
         : isDirectorUser
         ? 'Executive Summary submitted to Vice President for final sign-off.'

@@ -1232,3 +1232,29 @@ textarea::placeholder,
   background-size: 200% 100%;
   animation: skeletonShimmerWave 1.5s ease-in-out infinite;
 }
+
+
+/* -------------------------------------------------------------------------- */
+/* Field highlight pulse for 1-click notification deep navigation             */
+/* -------------------------------------------------------------------------- */
+.jnj-field-highlight {
+  animation: jnjPulseHighlight 2s ease-in-out;
+}
+
+@keyframes jnjPulseHighlight {
+  0% {
+    outline: 2px solid #000099;
+    box-shadow: 0 0 12px rgba(0, 0, 153, 0.4);
+    background-color: #f0f4ff;
+  }
+  50% {
+    outline: 2px solid #000099;
+    box-shadow: 0 0 16px rgba(0, 0, 153, 0.6);
+    background-color: #e6edff;
+  }
+  100% {
+    outline: none;
+    box-shadow: none;
+    background-color: transparent;
+  }
+}

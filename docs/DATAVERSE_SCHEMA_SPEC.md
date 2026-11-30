@@ -77,6 +77,7 @@ These 9 entities are active in the environment and have models/services in `src/
 | **`systemusers`** | Entra ID / CRM User Directory | **Dataverse System Entity** | `systemuserid` | [`SystemusersModel.ts`](file:///d:/IAR/src/generated/models/SystemusersModel.ts) | [`SystemusersService.ts`](file:///d:/IAR/src/generated/services/SystemusersService.ts) |
 | **`iar_administratorses`** | Application Administrators Directory | **Application-Managed (Loaded)** | `iar_administratorsid` | [`Iar_administratorsesModel.ts`](file:///d:/IAR/src/generated/models/Iar_administratorsesModel.ts) | [`Iar_administratorsesService.ts`](file:///d:/IAR/src/generated/services/Iar_administratorsesService.ts) |
 | **`iar_issueses`** | Audit Issue / Finding Workpaper | **Application-Managed (Loaded)** | `iar_issuesid` | [`Iar_issuesesModel.ts`](file:///d:/IAR/src/generated/models/Iar_issuesesModel.ts) | [`Iar_issuesesService.ts`](file:///d:/IAR/src/generated/services/Iar_issuesesService.ts) |
+| **`iar_usernotificationses`** | Enterprise User Notifications Center | **Application-Managed (Loaded)** | `iar_usernotificationsid` | [`usernotifications.Schema.json`](file:///d:/IAR/.power/schemas/dataverse/usernotifications.Schema.json) | `NotificationService.ts` |
 
 
 
@@ -183,23 +184,28 @@ These 9 entities are active in the environment and have models/services in `src/
   - `"iar_TestProcedure@odata.bind"`: Linked procedure.
   - `"iar_CurrentOwner@odata.bind"`: System user currently responsible for the issue.
   - `"iar_LockedBy@odata.bind"`: User currently holding the soft editing lock.
-  - Taxonomies: `"iar_Criticality@odata.bind"`, `"iar_AccountableFunction@odata.bind"`, `"iar_ImpactedSector@odata.bind"`, `"iar_ImpactedRegion@odata.bind"`, `"iar_ImpactedMRC@odata.bind"`, `"iar_ProcessArea@odata.bind"`, `"iar_IssueType@odata.bind"`, `"iar_IssueCauseType@odata.bind"`, `"iar_IssueSource@odata.bind"`, `"iar_KeyTheme@odata.bind"`, `"iar_RepeatFinding@odata.bind"`, `"iar_QuarterImpacted@odata.bind"`, `"iar_ITAssetAccountableSector@odata.bind"`.
+  - Taxonomies: `"iar_Criticality@odata.bind"`, `"iar_AccountableFunction@odata.bind"`, `"iar_ImpactedSector@odata.bind"`, `"iar_ImpactedRegion@odata.bind"`, `"iar_ImpactedMRC@odata.bind"`, `"iar_ProcessArea@odata.bind"`, `"iar_IssueCauseType@odata.bind"`, `"iar_KeyTheme@odata.bind"`, `"iar_RepeatFinding@odata.bind"`, `"iar_ITAssetAccountableSector@odata.bind"`, `"iar_SOXReportable@odata.bind"`.
 - **Core Narrative Workpaper Fields**:
-  - `iar_issuetitle`: Headline finding title.
-  - `iar_description`: Background and condition narrative.
-  - `iar_originalissue`: Initial unrefined auditor finding note.
-  - `iar_rootcause`: Why the failure occurred.
-  - `iar_impact`: Business, operational, or regulatory risk.
-  - `iar_recommendation`: Remediation guidance for management.
-  - `iar_summaryfinding`: Executive concise synopsis.
-  - `iar_mitigatingcontrol`: Existing compensating controls.
-  - `iar_auditorresponse`: Auditor's rebuttal or commentary.
-  - `iar_reportreference`: Cross-reference code in final report.
-- **Financial Quantification**:
-  - `iar_salesusd`: Impacted sales volume.
-  - `iar_netincomeusd`: Net income financial impact.
-  - `iar_totalassetsusd`: Total asset base involved.
-  - `iar_ibtusd`: Income Before Taxes impact.
+  - `iar_issuetitle`: Headline finding title (StringType 3,000).
+  - `iar_description`: Background and condition narrative (StringType 4,000).
+  - `iar_originalissue`: Initial unrefined auditor finding note (StringType 4,000).
+  - `iar_details`: Detailed finding observation notes from TeamMate (StringType 4,000).
+  - `iar_rootcause`: Why the failure occurred (StringType 4,000).
+  - `iar_impact`: Business, operational, or regulatory risk (StringType 4,000).
+  - `iar_recommendation`: Remediation guidance for management (StringType 4,000).
+  - `iar_recommendationtitle`: Distinct headline for recommendation (StringType 4,000).
+  - `iar_recommendationdetails`: Detailed recommendation guidance (StringType 4,000).
+  - `iar_summaryfinding`: Executive concise synopsis (StringType 4,000).
+  - `iar_properties`: Upstream metadata attributes from TeamMate (StringType 4,000).
+  - `iar_assignments`: Assigned auditor and reviewer notes from TeamMate (StringType 4,000).
+  - `iar_workflow`: Upstream workflow status/progress notes from TeamMate (StringType 4,000).
+  - `iar_workflowremarks`: Contextual remarks for state transitions & banners (StringType 4,000).
+  - `iar_reportreference`: Finding reference index in final report (IntegerType).
+  - `iar_agreedremediationdate`: Initial agreed remediation deadline (DateTimeType).
+  - `iar_revisedremeddate`: Revised remediation deadline if modified (DateTimeType).
+  - `iar_exceptionremedcomments`: Exception remediation commentary (StringType 4,000).
+  - `iar_exceptionremeddate`: Upstream pass-through (Ignored in business logic).
+  - `iar_noncompliancereferences`: Policy citations / compliance JSON (StringType 4,000).
 - **Governance, Business Ownership & Concurrency**:
   - **Strictly No Permanent Deletion**: Findings are **never permanently deleted**; audit trail integrity requires soft exclusion exclusively via `iar_issuestatus: 822500009` (`Excluded`).
   - **Two-Stage Mandatory Fields Progression**:
@@ -345,7 +351,20 @@ These 9 entities are active in the environment and have models/services in `src/
 - **Application Role**:
   - The system supports multiple secondary business owners mapped to an individual finding in addition to the primary owner on `iar_issueses`. This table maintains all secondary auditees and formal delegation history.
 
-#### 11. `iar_aiissuegeneratedlogses` (AI Issue Generation Trigger & Status Logs)
+#### 11. `iar_issueownerses` (Issue / Finding Owners Directory)
+- **Primary Key**: `iar_issueownersid` (string / GUID)
+- **Source & Ingestion**: Application-Managed (Power Apps Dataverse Table).
+- **Lookups / Bindings**:
+  - `"iar_IssueID@odata.bind"`: Foreign Key reference to parent finding `iar_issueses`.
+  - `"iar_OwnerName@odata.bind"`: Finding Owner user lookup to `systemusers`.
+- **Attributes & Observed Columns**:
+  - `iar_ioid`: Auto-numbered Issue Owner record identifier (Primary Name).
+  - `iar_owneremail`: Email address string of the finding owner (`StringType(100)`).
+  - `statecode` / `statuscode`: Active (`statecode: 0`, `statuscode: 1`).
+- **Application Role**:
+  - Supports multiple finding/issue owners assigned to a single audit finding from the J&J user directory, satisfying TeamMate item `q` (*Issue/Finding Owner(s) - multi select from J&J users dropdown*). Enables 1:N relational assignment without cluttering the primary `iar_issueses` table.
+
+#### 12. `iar_aiissuegeneratedlogses` (AI Issue Generation Trigger & Status Logs)
 - **Primary Key**: `iar_aiissuegeneratedlogsid` (string / GUID)
 - **Source & Ingestion**: Application-Managed (Loaded via Power Apps CLI).
 - **Lookups / Bindings**:
@@ -528,7 +547,32 @@ These 9 entities are active in the environment and have models/services in `src/
 - **Application Role**:
   - Provides in-situ contextual collaboration on workpaper fields. Strictly enforces that when a user is tagged via `@mention`, only the tagged user can resolve the thread.
 
-
+#### 18. `iar_usernotificationses` (Enterprise User Notifications Center)
+- **Primary Key**: `iar_usernotificationsid` (Uniqueidentifier)
+- **Primary Name Attribute**: `iar_notificationid` (Single Line of Text, 100)
+- **Source & Ingestion**: Application-Managed (Loaded via Power Apps CLI, schema: `.power/schemas/dataverse/usernotifications.Schema.json`).
+- **Lookups / Bindings**:
+  - `"iar_Recipient@odata.bind"`: Target recipient user lookup (`systemusers`).
+  - `"iar_Sender@odata.bind"`: Originating actor user lookup (`systemusers`).
+  - `"iar_EngagementID@odata.bind"`: Associated engagement lookup (`iar_engagementses`).
+  - `"iar_IssueID@odata.bind"`: Associated finding lookup (`iar_issueses`).
+- **Attributes & OptionSets**:
+  - `iar_title`: Headline (e.g. *"Issue #1 Routed to Your Queue (Pending TC)"*).
+  - `iar_message`: Full notification narrative / preview.
+  - `iar_workflowremarks`: Contextual remarks / justifications provided during workflow action.
+  - `iar_type`: Choice (`822500000`: Queue Transition, `822500001`: Comment Mention, `822500002`: Report Milestone, `822500003`: Security Assignment, `822500004`: Business Response).
+  - `iar_severity`: Choice (`822500000`: Info, `822500001`: Action Required, `822500002`: Critical).
+  - `iar_isread`: Two Options (0: No, 1: Yes).
+  - `iar_readat`: Timestamp when opened / marked read.
+  - `iar_recipientemail`: Target recipient email for direct querying.
+  - `iar_sendername`: Display name and role of originating actor.
+  - `iar_commentid`: Tagged comment reference ID if mention event.
+  - `iar_fieldkey`: Specific finding field key (e.g. `iar_rootcause`) for deep-linking.
+  - `iar_navigationcontext`: JSON string storing `{ engagementId, issueId, tab, fieldKey }`.
+  - `createdon`: Creation timestamp for chronological ordering.
+  - `statecode` / `statuscode`: Active (`statecode: 0`, `statuscode: 1`).
+- **Application Role**:
+  - Native enterprise notification system driving the in-app Header Notification Center drawer (`NotificationDrawer.tsx`), dynamic unread counter badge, and 1-click deep navigation directly into finding workpapers with golden glow field highlight.
 
 ### 3.2 Choice / OptionSet Code Catalogs & Role Master Records
 
@@ -536,8 +580,9 @@ These 9 entities are active in the environment and have models/services in `src/
 | Integer Value | Label | Description / Workflow Role |
 | :--- | :--- | :--- |
 | `822500000` | **Not Started** | Engagement created; audit fieldwork underway. |
-| `822500001` | **Audit Report Inprogress** | Findings and workpapers in review across Staff, TC, and Manager. |
-| `822500002` | **Executive Report Inprogress** | Management responses collected; Executive Summary under Director/VP review. |
+| `822500001` | **Audit Report Inprogress** | Findings and workpapers in active review across Staff, TC, and Manager. |
+| `822500004` | **Audit Report Completed** | Audit Report officially signed off by Director (or VP); Exec Report not yet started. |
+| `822500002` | **Executive Report Inprogress** | Executive Summary drafting/review underway. |
 | `822500003` | **Completed** | Final report signed off and archived. |
 
 #### Issue Review Status (`Iar_issuesesiar_issuestatus`)
@@ -545,14 +590,38 @@ These 9 entities are active in the environment and have models/services in `src/
 | :--- | :--- | :--- |
 | `822500000` | **Pending Staff** | Audit Staff drafting and revising initial workpaper. |
 | `822500001` | **Pending TC** | Team Coordinator reviewing finding clarity and evidence. |
-| `822500002` | **Pending Manager** | Audit Manager performing quality review (also re-entered post-business response). |
-| `822500003` | **Manager Completed (Waiting for Other Issues)** | Approved by Manager; waiting for all sibling findings in engagement. |
-| `822500004` | **Ready for Director Submission** | All issues completed by Manager; submitted as batch to Audit Director. |
-| `822500005` | **Pending Director** | Audit Director executive review; Director evaluates and formally submits to Business Contact. |
-| `822500006` | **Pending Business** | Submitted by Director to Business Contact via Canvas App/SharePoint List; upon response, returns to `Pending Manager`. |
+| `822500002` | **Pending Manager** | Audit Manager performing supervisory review (also re-entered post-business response). |
+| `822500003` | **Review Completed Manager** | Approved by Manager; waiting on siblings or unbundled state after Director recall. |
+| `822500004` | **Ready for Director Submission** | All active issues completed by Manager; ready to bundle as report. |
+| `822500005` | **Pending Director** | Audit Director executive report review. |
+| `822500006` | **Pending Business Manager** | Formally submitted to Business Contact by Audit Manager via Canvas App/SharePoint. |
 | `822500007` | **Pending VP** | Vice President sign-off tier (mandatory for $\ge 1$ Critical issue). |
 | `822500008` | **Completed** | Full sign-off achieved; finding locked and approved. |
-| `822500009` | **Excluded** | Softly excluded from audit report compilation. Clicking "Include Issue in Report" restores finding into **`Pending with [Persona performing include]`** (Staff $\rightarrow$ `Pending Staff`, TC $\rightarrow$ `Pending TC`, Manager $\rightarrow$ `Pending Manager`, Director $\rightarrow$ `Pending Director`). |
+| `822500009` | **Excluded** | Softly excluded from report compilation. All inputs frozen; only "Include Issue" permitted. Restores to `Pending [Caller Role]`. |
+| `822500010` | **In progress Staff** | Staff auditor actively drafting / editing finding. |
+| `822500011` | **In progress TC** | Team Coordinator actively reviewing / editing finding. |
+| `822500012` | **In progress Manager** | Audit Manager actively reviewing / editing finding. |
+| `822500013` | **Re-evaluation Staff** | Recalled by or Sent to Staff for rework. |
+| `822500014` | **Re-evaluation TC** | Recalled by or Sent to TC for technical rework. |
+| `822500015` | **Re-evaluation Manager** | Recalled by or Sent to Manager for supervisory rework. |
+| `822500016` | **Re-evaluation Director** | Recalled by or Sent to Director for report rework. |
+| `822500017` | **Re-evaluation VP** | Recalled by or Sent to VP for executive rework. |
+
+#### Notification Type (`iar_notificationtype` / `iar_type`)
+| Integer Value | Label | Trigger Scenario |
+| :--- | :--- | :--- |
+| `822500000` | **Queue Transition** | Issue entered user's queue via Submit, Send To, Call Back, or Return. |
+| `822500001` | **Comment Mention** | User `@mentioned` in workpaper comment (`iar_issuecommentses`). |
+| `822500002` | **Report Milestone** | Audit Report or Executive Report signed off. |
+| `822500003` | **Security Assignment** | User staffed on an engagement via TeamMate sync. |
+| `822500004` | **Business Response** | Management Response submitted by auditee or recorded on-behalf. |
+
+#### Notification Severity (`iar_notificationseverity` / `iar_severity`)
+| Integer Value | Label | Visual Presentation |
+| :--- | :--- | :--- |
+| `822500000` | **Info** | Standard informational update (Blue dot). |
+| `822500001` | **Action Required** | Action item awaiting user in queue (Amber dot). |
+| `822500002` | **Critical** | Critical issue escalation or executive gate triggered (Red dot). |
 
 #### Team Roles Master Catalog & Logic Key Mapping (`iar_tmroleses`)
 *One-time seeded post-deployment from TeamMate:*

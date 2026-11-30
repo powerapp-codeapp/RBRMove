@@ -218,6 +218,21 @@
           "entitySetName": "iar_issuebusinessownerses",
           "logicalName": "iar_issuebusinessowners",
           "isHidden": false
+        },
+        "usernotifications": {
+          "entitySetName": "iar_usernotificationses",
+          "logicalName": "iar_usernotifications",
+          "isHidden": false
+        },
+        "issueowners": {
+          "entitySetName": "iar_issueownerses",
+          "logicalName": "iar_issueowners",
+          "isHidden": false
+        },
+        "iar_issueownerses": {
+          "entitySetName": "iar_issueownerses",
+          "logicalName": "iar_issueowners",
+          "isHidden": false
         }
       },
       "environmentVariableName": ""

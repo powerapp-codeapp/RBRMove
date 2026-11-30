@@ -74,12 +74,13 @@ class DataverseService implements IDataProvider {
     return releaseIssueLock(issueId, engagementId, user, reason);
   }
 
-  callBackIssue(issueId: string, engagementId?: string, callerUser?: { userId?: string; name?: string; email?: string; role?: string }, reason?: string, targetStatus?: string) {
-    return callBackIssue(issueId, engagementId, callerUser, reason, targetStatus);
+  callBackIssue(issueId: string, engagementId?: string, callerUser?: { userId?: string; name?: string; email?: string; role?: string }, reason?: string, targetStatus?: string, allEngagementIssues?: any[], assignedUsers?: any[]) {
+    return callBackIssue(issueId, engagementId, callerUser, reason, targetStatus, allEngagementIssues, assignedUsers);
   }
 
-  sendToPeer(issueId: string, engagementId?: string, senderUser?: { userId?: string; name?: string; email?: string; role?: string }, recipient?: any, remarks?: string, _targetStatus?: string) {
-    return sendToPeer(issueId, engagementId, senderUser, recipient, remarks);
+  sendToPeer(issueId: string, engagementId?: string, senderUser?: { userId?: string; name?: string; email?: string; role?: string }, recipient?: any, remarks?: string, allEngagementIssuesOrTargetStatus?: any, assignedUsers?: any[]) {
+    const issues = Array.isArray(allEngagementIssuesOrTargetStatus) ? allEngagementIssuesOrTargetStatus : undefined;
+    return sendToPeer(issueId, engagementId, senderUser, recipient, remarks, issues, assignedUsers);
   }
 
   excludeIssue(issueId: string, engagementId?: string, user?: { userId?: string; name?: string; email?: string; role?: string }, reason?: string, newReportRef?: number) {

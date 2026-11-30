@@ -24,6 +24,14 @@ export const ENGAGEMENT_STATUS_CONFIG: Record<string, EngagementStatusOption> = 
     border: '#BFDBFE',
     dotColor: '#000099',
   },
+  AUDIT_COMPLETED: {
+    id: 'Audit Report Completed',
+    label: 'Audit Report Completed',
+    color: '#0F766E',
+    bg: '#F0FDFA',
+    border: '#99F6E4',
+    dotColor: '#0D9488',
+  },
   EXEC_IN_PROGRESS: {
     id: 'Executive Report Inprogress',
     label: 'Executive Report Inprogress',

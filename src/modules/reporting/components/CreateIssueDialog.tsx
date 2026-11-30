@@ -35,11 +35,6 @@ interface CreateIssueDialogProps {
   onSave: (newIssue: Partial<Issue>, statusAction?: 'draft' | 'submit') => Promise<void> | void;
 }
 
-const YES_NO_OPTIONS = [
-  { value: 'No', label: 'No' },
-  { value: 'Yes', label: 'Yes' },
-];
-
 export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   open,
   onClose,
@@ -127,12 +122,13 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   // Dynamic Taxonomies Hook
   const { getOptions: getTaxonomyOpts } = useTaxonomies();
 
-  // Governance & Ownership (Start blank)
+  // Governance & Contacts
   const [primaryBusinessOwner, setPrimaryBusinessOwner] = useState<string>('');
   const [secondaryBusinessOwners, setSecondaryBusinessOwners] = useState<string[]>([]);
+  const [reasonToAddManagementResponse, setReasonToAddManagementResponse] = useState<string>('');
   const [accountableFunction, setAccountableFunction] = useState<string>('');
 
-  // Classifications & Taxonomies (Start blank)
+  // Classifications & Taxonomies
   const [criticality, setCriticality] = useState<CriticalityLevel>('Major');
   const [processArea, setProcessArea] = useState<string>('');
   const [issueType, setIssueType] = useState<string>('');
@@ -140,38 +136,31 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const [issueSource, setIssueSource] = useState<string>('');
   const [keyTheme, setKeyTheme] = useState<string>('');
   const [repeatFinding, setRepeatFinding] = useState<string>('No');
-  const [soxReportable, setSoxReportable] = useState<'No' | 'Yes'>('No');
+  const [soxReportable, setSoxReportable] = useState<string>('No');
 
-  // Enterprise Scope (Start blank)
+  // Enterprise Scope
   const [impactedRegion, setImpactedRegion] = useState<string>('');
   const [impactedSector, setImpactedSector] = useState<string>('');
   const [impactedMrc, setImpactedMrc] = useState<string>('');
   const [itAssetAccountableSector, setItAssetAccountableSector] = useState<string>('');
   const [quarterImpacted, setQuarterImpacted] = useState<string>('');
 
-  // Financial Metrics (USD) (Start blank)
-  const [salesUsd, setSalesUsd] = useState<string>('');
-  const [ibtUsd, setIbtUsd] = useState<string>('');
-  const [netIncomeUsd, setNetIncomeUsd] = useState<string>('');
-  const [totalAssetsUsd, setTotalAssetsUsd] = useState<string>('');
-
-  // Extended Narratives & Exception Remediation (Start blank)
+  // Teammate fields
+  const [details, setDetails] = useState<string>('');
   const [summaryFinding, setSummaryFinding] = useState<string>('');
-  const [mitigatingControl, setMitigatingControl] = useState<string>('');
-  const [auditorResponse, setAuditorResponse] = useState<string>('');
   const [exceptionRemedComments, setExceptionRemedComments] = useState<string>('');
-  const [hasExceptionRemedDate, setHasExceptionRemedDate] = useState<boolean>(false);
-  const [exceptionRemedDate, setExceptionRemedDate] = useState<string>('');
+  const [properties, setProperties] = useState<string>('');
+  const [reportReference, setReportReference] = useState<number | string>(1);
+  const [findingOwners, setFindingOwners] = useState<string[]>([]);
+  const [recommendationTitle, setRecommendationTitle] = useState<string>('');
+  const [recommendationDetails, setRecommendationDetails] = useState<string>('');
+  const [managementResponse, setManagementResponse] = useState<string>('');
+  const [workflow, setWorkflow] = useState<string>('');
+  const [initialAgreedRemediationDate, setInitialAgreedRemediationDate] = useState<string>('');
+  const [revisedRemediationDate, setRevisedRemediationDate] = useState<string>('');
+  const [assignments, setAssignments] = useState<string>('');
 
   // Dynamic Taxonomy Dropdown Options from Dataverse
-  const issueTypeOptions = useMemo(() => {
-    const opts = getTaxonomyOpts('ISSUE_TYPE');
-    if (issueType && !opts.some((o) => o.value === issueType)) {
-      return [{ value: issueType, label: issueType }, ...opts];
-    }
-    return opts;
-  }, [getTaxonomyOpts, issueType]);
-
   const rootCauseTypeOptions = useMemo(() => {
     const opts = getTaxonomyOpts('ISSUE_CAUSE_TYPE');
     if (issueCauseType && !opts.some((o) => o.value === issueCauseType)) {
@@ -187,14 +176,6 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     }
     return opts;
   }, [getTaxonomyOpts, criticality]);
-
-  const issueSourceOptions = useMemo(() => {
-    const opts = getTaxonomyOpts('ISSUE_SOURCE');
-    if (issueSource && !opts.some((o) => o.value === issueSource)) {
-      return [{ value: issueSource, label: issueSource }, ...opts];
-    }
-    return opts;
-  }, [getTaxonomyOpts, issueSource]);
 
   const keyThemeOptions = useMemo(() => {
     const opts = getTaxonomyOpts('KEY_THEME');
@@ -219,6 +200,16 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     }
     return opts;
   }, [getTaxonomyOpts, repeatFinding]);
+
+  const soxReportableOptions = useMemo(() => {
+    const opts = getTaxonomyOpts('SOX_REPORTABLE');
+    if (opts && opts.length > 0) return opts;
+    return [
+      { value: 'Yes', label: 'Yes' },
+      { value: 'No', label: 'No' },
+      { value: 'TBD', label: 'TBD' }
+    ];
+  }, [getTaxonomyOpts]);
 
   const itAssetAccountableSectorOptions = useMemo(() => {
     const opts = getTaxonomyOpts('IT_ASSET_ACCOUNTABLE_SECTOR');
@@ -259,14 +250,6 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     }
     return opts;
   }, [getTaxonomyOpts, impactedMrc]);
-
-  const quarterImpactedOptions = useMemo(() => {
-    const opts = getTaxonomyOpts('QUARTER_IMPACTED');
-    if (quarterImpacted && !opts.some((o) => o.value === quarterImpacted)) {
-      return [{ value: quarterImpacted, label: quarterImpacted }, ...opts];
-    }
-    return opts;
-  }, [getTaxonomyOpts, quarterImpacted]);
 
   // ---------------------------------------------------------------------------
   // AI Generation & Studio Mode State
@@ -370,9 +353,10 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       setSelectedFunction(defaultFunction);
       setIsAdditionalOpen(false);
 
-      // Governance & Ownership blank reset
+      // Governance & Contacts blank reset
       setPrimaryBusinessOwner('');
       setSecondaryBusinessOwners([]);
+      setReasonToAddManagementResponse('');
       setAccountableFunction('');
 
       // Classifications & Taxonomies blank reset
@@ -392,19 +376,20 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       setItAssetAccountableSector('');
       setQuarterImpacted('');
 
-      // Financial Metrics blank reset
-      setSalesUsd('');
-      setIbtUsd('');
-      setNetIncomeUsd('');
-      setTotalAssetsUsd('');
-
-      // Extended Narratives blank reset
+      // Teammate fields reset
+      setDetails('');
       setSummaryFinding('');
-      setMitigatingControl('');
-      setAuditorResponse('');
       setExceptionRemedComments('');
-      setHasExceptionRemedDate(false);
-      setExceptionRemedDate('');
+      setProperties('');
+      setReportReference(1);
+      setFindingOwners([]);
+      setRecommendationTitle('');
+      setRecommendationDetails('');
+      setManagementResponse('');
+      setWorkflow('');
+      setInitialAgreedRemediationDate('');
+      setRevisedRemediationDate('');
+      setAssignments('');
 
       // AI States reset
       setIsAiLoading(false);
@@ -535,15 +520,13 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         iar_additionalinformation: JSON.stringify({
           criticality,
           processArea,
-          issueType,
           issueCauseType,
           soxReportable,
           repeatFinding,
           accountableFunction,
           impactedRegion,
           impactedSector,
-          salesUsd,
-          quarterImpacted,
+          impactedMrc,
         }),
         'iar_EngagementID@odata.bind': cleanEngId.includes('-')
           ? `/iar_engagementses(${cleanEngId})`
@@ -829,22 +812,31 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     setFieldRemarks((prev) => ({ ...prev, [key]: remarkVal }));
   };
 
-  // Resolve creator-driven initial review status per FRD Section 3.2
+  // Resolve creator-driven initial review status per updated requirements
   const resolveTargetStatus = (action: 'draft' | 'submit'): string => {
     const { baseRole } = getRoleDetails(userRole);
     const isTC = baseRole === 'team-coordinator';
     const isManager = baseRole === 'manager';
     const isDirector = baseRole === 'director';
+    const isVP = baseRole === 'vp';
 
     if (action === 'draft') {
-      if (isTC) return 'Pending TC';
-      if (isManager) return 'Pending Manager';
+      if (isTC) return 'In progress TC';
+      if (isManager) return 'In Progress Manager';
       if (isDirector) return 'Pending Director';
-      return 'Pending Staff';
+      if (isVP) return 'Pending VP';
+      return 'In progress Staff';
     } else {
       if (isTC) return 'Pending Manager';
-      if (isManager) return 'Ready for Director Submission';
-      if (isDirector) return 'Pending Business';
+      if (isManager) {
+        // If manager submits, check if other active sibling issues in the engagement are pending
+        const otherIssues = job?.issuesList || [];
+        const hasOtherIncompleteIssues = otherIssues.some(
+          (iss: any) => !iss.isExcluded && iss.status !== 'Completed' && !iss.status?.includes('Director')
+        );
+        return hasOtherIncompleteIssues ? 'Review Completed Manager' : 'Ready for Director Submission';
+      }
+      if (isDirector) return 'Pending Business Manager';
       return 'Pending TC';
     }
   };
@@ -906,6 +898,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
           : undefined,
         businessContactName: primaryOwnerObj?.label || undefined,
         accountableContact: primaryOwnerObj?.label || undefined,
+        businessManagementReason: reasonToAddManagementResponse || undefined,
         repeatFinding,
         soxReportable,
         issueType,
@@ -917,20 +910,34 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         impactedMrc,
         quarterImpacted,
 
-        // Financial Metrics
-        salesUsd: salesUsd ? Number(salesUsd.replace(/[^0-9.]/g, '')) || salesUsd : undefined,
-        ibtUsd: ibtUsd ? Number(ibtUsd.replace(/[^0-9.]/g, '')) || ibtUsd : undefined,
-        netIncomeUsd: netIncomeUsd ? Number(netIncomeUsd.replace(/[^0-9.]/g, '')) || netIncomeUsd : undefined,
-        totalAssetsUsd: totalAssetsUsd ? Number(totalAssetsUsd.replace(/[^0-9.]/g, '')) || totalAssetsUsd : undefined,
-
-        // Workpaper Additional Fields
+        // Teammate fields
+        details: details || undefined,
         summaryFinding: summaryFinding.trim() || undefined,
-        mitigatingControl: mitigatingControl.trim() || undefined,
-        mitigatingControls: mitigatingControl.trim() || undefined,
-        auditorResponse: auditorResponse.trim() || undefined,
         exceptionRemedComments: exceptionRemedComments.trim() || undefined,
-        hasExceptionRemedDate,
-        exceptionRemedDate: hasExceptionRemedDate && exceptionRemedDate ? exceptionRemedDate : undefined,
+        properties: properties || undefined,
+        reportRef: reportReference ? Number(reportReference) : 1,
+        reportReference: reportReference ? Number(reportReference) : 1,
+        findingOwners: findingOwners.map((id) => {
+          const user = systemUsers.find((u) => u.value === id);
+          return {
+            id,
+            ioid: id,
+            issueId: '',
+            ownerId: id,
+            ownerName: user?.label || id,
+            ownerEmail: (user as any)?.email || '',
+          };
+        }),
+        findingOwnerIds: findingOwners.length > 0 ? findingOwners : undefined,
+        recommendationTitle: recommendationTitle || undefined,
+        recommendationDetails: recommendationDetails || aiData.recommendation.trim() || 'Remediate identified control variance.',
+        managementResponse: managementResponse || undefined,
+        businessManagementResponse: managementResponse || undefined,
+        workflow: workflow || undefined,
+        initialAgreedRemediationDate: initialAgreedRemediationDate || undefined,
+        agreedRemediationDate: initialAgreedRemediationDate || undefined,
+        revisedRemediationDate: revisedRemediationDate || undefined,
+        assignments: assignments || undefined,
         workflowRemarks: `Initial creation by ${currentUser?.name || userRole}`,
       },
       action
@@ -972,72 +979,98 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
 
   // Bundled additional fields state for reusable consumption
   const additionalFieldsState: IssueAdditionalFieldsState = {
-    summaryFinding,
-    setSummaryFinding,
-    auditorResponse,
-    setAuditorResponse,
-    mitigatingControl,
-    setMitigatingControl,
-    exceptionRemedComments,
-    setExceptionRemedComments,
-    issueType,
-    setIssueType,
-    issueTypeOptions,
-    issueCauseType,
-    setRootCauseType,
-    rootCauseTypeOptions,
     criticality,
     setCriticality,
     criticalityOptions,
+
+    accountableContact: primaryBusinessOwner,
+    setAccountableContact: setPrimaryBusinessOwner,
+
+    supportingContacts: secondaryBusinessOwners,
+    setSupportingContacts: setSecondaryBusinessOwners,
+
+    reasonToAddManagementResponse,
+    setReasonToAddManagementResponse,
+
+    details,
+    setDetails,
+
+    summaryFinding,
+    setSummaryFinding,
+
+    exceptionRemedComments,
+    setExceptionRemedComments,
+
+    properties,
+    setProperties,
+
+    reportReference,
+    setReportReference,
+
+    issueCauseType,
+    setIssueCauseType: setRootCauseType,
+    issueCauseTypeOptions: rootCauseTypeOptions,
+
     soxReportable,
     setSoxReportable,
-    yesNoOptions: YES_NO_OPTIONS,
-    issueSource,
-    setIssueSource,
-    issueSourceOptions,
+    soxReportableOptions,
+
     keyTheme,
     setKeyTheme,
     keyThemeOptions,
-    processArea,
-    setProcessArea,
-    processAreaOptions,
+
+    area: processArea,
+    setArea: setProcessArea,
+    areaOptions: processAreaOptions,
+
     repeatFinding,
     setRepeatFinding,
     repeatFindingOptions,
+
     itAssetAccountableSector,
     setItAssetAccountableSector,
     itAssetAccountableSectorOptions,
+
     accountableFunction,
     setAccountableFunction,
     accountableFunctionOptions,
+
     impactedRegion,
     setImpactedRegion,
     impactedRegionOptions,
+
     impactedSector,
     setImpactedSector,
     impactedSectorOptions,
+
     impactedMrc,
     setImpactedMrc,
     impactedMrcOptions,
-    quarterImpacted,
-    setQuarterImpacted,
-    quarterImpactedOptions,
-    salesUsd,
-    setSalesUsd,
-    ibtUsd,
-    setIbtUsd,
-    netIncomeUsd,
-    setNetIncomeUsd,
-    totalAssetsUsd,
-    setTotalAssetsUsd,
-    hasExceptionRemedDate,
-    setHasExceptionRemedDate,
-    exceptionRemedDate,
-    setExceptionRemedDate,
-    primaryBusinessOwner,
-    setPrimaryBusinessOwner,
-    secondaryBusinessOwners,
-    setSecondaryBusinessOwners,
+
+    findingOwners,
+    setFindingOwners,
+
+    recommendationTitle,
+    setRecommendationTitle,
+
+    recommendationDetails,
+    setRecommendationDetails,
+
+    managementResponse,
+    setManagementResponse,
+
+    workflow,
+    setWorkflow,
+
+    initialAgreedRemediationDate,
+    setInitialAgreedRemediationDate,
+
+    revisedRemediationDate,
+    setRevisedRemediationDate,
+
+    assignments,
+    setAssignments,
+
     systemUsers,
   };
 
@@ -1069,6 +1102,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
           additionalFieldsState={additionalFieldsState}
           isAiLoading={isAiLoading}
           onGenerateAi={handleGenerateAi}
+          onSaveDraft={() => handleSaveFinding('draft', true)}
         />
 
         <SharedConfirmDialog

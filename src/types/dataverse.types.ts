@@ -3,24 +3,37 @@ export type CriticalityLevel = 'Critical' | 'Major' | 'Moderate' | 'Minor' | 'In
 export type IssueStatus =
   | 'Pending Staff'
   | 'Pending TC'
-  | 'In progress TC'
   | 'Pending Manager'
-  | 'Pending Business'
-  | 'Pending with Business'
-  | 'Manager Completed'
-  | 'Manager Completed (Waiting for Other Issues)'
+  | 'Review Completed Manager'
   | 'Ready for Director Submission'
   | 'Pending Director'
+  | 'Pending Business Manager'
+  | 'Pending Business'
+  | 'Pending with Business'
   | 'Pending VP'
   | 'Completed'
   | 'Signed Off'
   | 'Called Back'
   | 'Excluded'
-  | 'Not My Function Issue';
+  | 'Not My Function Issue'
+  | 'In progress Staff'
+  | 'In progress TC'
+  | 'In Progress Manager'
+  | 'In progress Manager'
+  | 'Re-evaluation Staff'
+  | 'Re-evaluation TC'
+  | 'Re-evaluation Manager'
+  | 'Re-evaluation Director'
+  | 'Re-evaluation VP'
+  | 'Manager Completed'
+  | 'Manager Completed (Waiting for Other Issues)';
 
 export type EngagementStatus =
   | 'Not Started'
+  | 'Audit Report Inprogress'
   | 'Audit Report In Progress'
+  | 'Audit Report Completed'
+  | 'Executive Report Inprogress'
   | 'Executive Report In Progress'
   | 'Completed';
 
@@ -147,6 +160,15 @@ export interface Issue {
   callbackTimestamp?: string | null;
 
   // Additional Finding Narrative & Governance Fields
+  details?: string;
+  recommendationTitle?: string;
+  recommendationDetails?: string;
+  workflow?: string;
+  properties?: string;
+  assignments?: string;
+  initialAgreedRemediationDate?: string;
+  revisedRemediationDate?: string;
+  revisedRemedDate?: string;
   nonComplianceReferences?: string;
   summaryFinding?: string;
   auditorResponse?: string;
@@ -166,6 +188,9 @@ export interface Issue {
   primaryBusinessOwnerName?: string;
   secondaryBusinessOwnerIds?: string[];
   secondaryBusinessOwnerNames?: string;
+  findingOwners?: IssueOwner[];
+  findingOwnerIds?: string[];
+  findingOwnerNames?: string[];
   salesUsd?: number | string;
   ibtUsd?: number | string;
   netIncomeUsd?: number | string;
@@ -232,4 +257,14 @@ export interface AuditTrailLog {
   userRole: string;
   remarks?: string;
   timestamp: string;
+}
+
+export interface IssueOwner {
+  id: string;
+  ioId?: string;
+  issueId: string;
+  ownerId: string;
+  ownerName?: string;
+  ownerEmail: string;
+  avatar?: string;
 }

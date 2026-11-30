@@ -1,50 +1,59 @@
 import React from 'react';
 import {
-  SharedTextArea,
   SharedSelect,
   SharedMultiSelect,
   SharedTextInput,
-  SharedCheckbox,
+  SharedAutocomplete,
 } from '../../../components/shared';
+import { SharedRichTextInput } from '../../../components/shared/inputs/SharedRichTextInput';
 import type { CriticalityLevel } from '../../../types/dataverse.types';
 
 export interface IssueAdditionalFieldsState {
-  summaryFinding: string;
-  setSummaryFinding: (v: string) => void;
-  auditorResponse: string;
-  setAuditorResponse: (v: string) => void;
-  mitigatingControl: string;
-  setMitigatingControl: (v: string) => void;
-  exceptionRemedComments: string;
-  setExceptionRemedComments: (v: string) => void;
-
-  issueType: string;
-  setIssueType: (v: string) => void;
-  issueTypeOptions: Array<{ value: string; label: string }>;
-
-  issueCauseType: string;
-  setRootCauseType: (v: string) => void;
-  rootCauseTypeOptions: Array<{ value: string; label: string }>;
-
+  // Additional Fields
   criticality: CriticalityLevel;
   setCriticality: (v: CriticalityLevel) => void;
   criticalityOptions: Array<{ value: string; label: string }>;
 
-  soxReportable: 'No' | 'Yes';
-  setSoxReportable: (v: 'No' | 'Yes') => void;
-  yesNoOptions: Array<{ value: string; label: string }>;
+  accountableContact: string;
+  setAccountableContact: (v: string) => void;
 
-  issueSource: string;
-  setIssueSource: (v: string) => void;
-  issueSourceOptions: Array<{ value: string; label: string }>;
+  supportingContacts: string[];
+  setSupportingContacts: (v: string[]) => void;
+
+  reasonToAddManagementResponse: string;
+  setReasonToAddManagementResponse: (v: string) => void;
+
+  // Teammate fields
+  details: string;
+  setDetails: (v: string) => void;
+
+  summaryFinding: string;
+  setSummaryFinding: (v: string) => void;
+
+  exceptionRemedComments: string;
+  setExceptionRemedComments: (v: string) => void;
+
+  properties: string;
+  setProperties: (v: string) => void;
+
+  reportReference: number | string;
+  setReportReference: (v: number | string) => void;
+
+  issueCauseType: string;
+  setIssueCauseType: (v: string) => void;
+  issueCauseTypeOptions: Array<{ value: string; label: string }>;
+
+  soxReportable: string;
+  setSoxReportable: (v: string) => void;
+  soxReportableOptions: Array<{ value: string; label: string }>;
 
   keyTheme: string;
   setKeyTheme: (v: string) => void;
   keyThemeOptions: Array<{ value: string; label: string }>;
 
-  processArea: string;
-  setProcessArea: (v: string) => void;
-  processAreaOptions: Array<{ value: string; label: string }>;
+  area: string;
+  setArea: (v: string) => void;
+  areaOptions: Array<{ value: string; label: string }>;
 
   repeatFinding: string;
   setRepeatFinding: (v: string) => void;
@@ -70,29 +79,32 @@ export interface IssueAdditionalFieldsState {
   setImpactedMrc: (v: string) => void;
   impactedMrcOptions: Array<{ value: string; label: string }>;
 
-  quarterImpacted: string;
-  setQuarterImpacted: (v: string) => void;
-  quarterImpactedOptions: Array<{ value: string; label: string }>;
+  findingOwners: string[];
+  setFindingOwners: (v: string[]) => void;
 
-  salesUsd: string;
-  setSalesUsd: (v: string) => void;
-  ibtUsd: string;
-  setIbtUsd: (v: string) => void;
-  netIncomeUsd: string;
-  setNetIncomeUsd: (v: string) => void;
-  totalAssetsUsd: string;
-  setTotalAssetsUsd: (v: string) => void;
+  recommendationTitle: string;
+  setRecommendationTitle: (v: string) => void;
 
-  hasExceptionRemedDate: boolean;
-  setHasExceptionRemedDate: (v: boolean) => void;
-  exceptionRemedDate: string;
-  setExceptionRemedDate: (v: string) => void;
+  recommendationDetails: string;
+  setRecommendationDetails: (v: string) => void;
 
-  primaryBusinessOwner: string;
-  setPrimaryBusinessOwner: (v: string) => void;
-  secondaryBusinessOwners: string[];
-  setSecondaryBusinessOwners: (v: string[]) => void;
-  systemUsers: Array<{ value: string; label: string }>;
+  managementResponse: string;
+  setManagementResponse: (v: string) => void;
+
+  workflow: string;
+  setWorkflow: (v: string) => void;
+
+  initialAgreedRemediationDate: string;
+  setInitialAgreedRemediationDate: (v: string) => void;
+
+  revisedRemediationDate: string;
+  setRevisedRemediationDate: (v: string) => void;
+
+  assignments: string;
+  setAssignments: (v: string) => void;
+
+  // Options & Lookups
+  systemUsers: Array<{ value: string; label: string; email?: string }>;
 }
 
 export interface IssueAdditionalFieldsSectionProps {
@@ -104,6 +116,10 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
   state,
   isNested = false,
 }) => {
+  const selectedAccountableContact = React.useMemo(() => {
+    return state.systemUsers.find((u) => u.value === state.accountableContact) || null;
+  }, [state.systemUsers, state.accountableContact]);
+
   return (
     <div
       style={{
@@ -113,89 +129,109 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
         padding: isNested ? '0' : '16px',
         display: 'flex',
         flexDirection: 'column',
-        gap: '12px',
+        gap: '14px',
         animation: 'fadeIn 0.2s ease',
       }}
     >
-      {/* 1. Summary Finding Executive Summary */}
-      <SharedTextArea
-        label="Summary Finding Executive Summary"
+      {/* 1. Rating/Criticality */}
+      <SharedSelect
+        label="Rating/Criticality"
+        value={state.criticality}
+        onChange={(v) => state.setCriticality(v as CriticalityLevel)}
+        options={state.criticalityOptions}
+        placeholder="Select Rating/Criticality..."
+      />
+
+      {/* 2. Accountable contact */}
+      <SharedAutocomplete
+        label="Accountable contact"
+        value={selectedAccountableContact}
+        onChange={(option) => state.setAccountableContact(option?.value || '')}
+        options={state.systemUsers}
+        getOptionLabel={(option) => option.label || ''}
+        placeholder="Search network ID, email, or name..."
+      />
+
+      {/* 3. Supporting Contact(s) */}
+      <SharedMultiSelect
+        label="Supporting Contact(s)"
+        value={state.supportingContacts}
+        onChange={(vals) => state.setSupportingContacts(vals)}
+        options={state.systemUsers}
+        placeholder="Select Supporting Contact(s)..."
+      />
+
+      {/* 4. Reason to add Management response */}
+      <SharedRichTextInput
+        label="Reason to add Management response"
+        value={state.reasonToAddManagementResponse}
+        onChange={state.setReasonToAddManagementResponse}
+        placeholder="Mandatory only if the response is added/edited by any other persona..."
+        minHeight={80}
+      />
+
+      {/* 5. Details */}
+      <SharedRichTextInput
+        label="Details"
+        value={state.details}
+        onChange={state.setDetails}
+        placeholder="Teammate details..."
+        minHeight={90}
+      />
+
+      {/* 6. Summary finding(Exec Summary) */}
+      <SharedRichTextInput
+        label="Summary finding(Exec Summary)"
         value={state.summaryFinding}
         onChange={state.setSummaryFinding}
-        placeholder="Brief executive summary narrative of finding..."
-        rows={2}
+        placeholder="Summary finding narrative for Executive Summary..."
+        minHeight={90}
       />
 
-      {/* 2. Auditor Response */}
-      <SharedTextArea
-        label="Auditor Response"
-        value={state.auditorResponse}
-        onChange={state.setAuditorResponse}
-        placeholder="Auditor validation or initial assessment notes..."
-        rows={2}
-      />
-
-      {/* 3. Mitigating Control */}
-      <SharedTextArea
-        label="Mitigating Control"
-        value={state.mitigatingControl}
-        onChange={state.setMitigatingControl}
-        placeholder="Existing compensating controls in place..."
-        rows={2}
-      />
-
-      {/* 4. Exception Remediation Comments */}
-      <SharedTextArea
-        label="Exception Remediation Comments"
+      {/* 7. Exception Remed comments */}
+      <SharedRichTextInput
+        label="Exception Remed comments"
         value={state.exceptionRemedComments}
         onChange={state.setExceptionRemedComments}
-        placeholder="Remediation timeline comments..."
-        rows={2}
+        placeholder="Remediation comments..."
+        minHeight={80}
       />
 
-      {/* 5. Issue Type & 6. Issue Cause Type */}
+      {/* 8. Properties */}
+      <SharedRichTextInput
+        label="Properties"
+        value={state.properties}
+        onChange={state.setProperties}
+        placeholder="Teammate properties..."
+        minHeight={80}
+      />
+
+      {/* 9. Report Reference & 10. Issue/ Finding Cause type */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-        <SharedSelect
-          label="Issue Type"
-          value={state.issueType}
-          onChange={state.setIssueType}
-          options={state.issueTypeOptions}
-          placeholder="Select Issue Type..."
+        <SharedTextInput
+          label="Report Reference"
+          type="number"
+          value={state.reportReference === undefined ? '' : String(state.reportReference)}
+          onChange={(val) => state.setReportReference(val ? Number(val) : '')}
+          placeholder="1"
         />
         <SharedSelect
-          label="Issue Cause Type"
+          label="Issue/ Finding Cause type"
           value={state.issueCauseType}
-          onChange={state.setRootCauseType}
-          options={state.rootCauseTypeOptions}
-          placeholder="Select Issue Cause Type..."
+          onChange={state.setIssueCauseType}
+          options={state.issueCauseTypeOptions}
+          placeholder="Select Cause Type..."
         />
       </div>
 
-      {/* 7. Criticality & 8. SOX Reportable */}
+      {/* 11. Sox Reportable & 12. Key Theme */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
         <SharedSelect
-          label="Criticality"
-          value={state.criticality}
-          onChange={(v) => state.setCriticality(v as CriticalityLevel)}
-          options={state.criticalityOptions}
-          placeholder="Select Criticality..."
-        />
-        <SharedSelect
-          label="SOX Reportable"
+          label="Sox Reportable"
           value={state.soxReportable}
-          onChange={(v) => state.setSoxReportable(v as 'No' | 'Yes')}
-          options={state.yesNoOptions}
-        />
-      </div>
-
-      {/* 9. Issue Finding Source & 10. Key Theme */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-        <SharedSelect
-          label="Issue Finding Source"
-          value={state.issueSource}
-          onChange={state.setIssueSource}
-          options={state.issueSourceOptions}
-          placeholder="Select Issue Source..."
+          onChange={(v) => state.setSoxReportable(v as string)}
+          options={state.soxReportableOptions}
+          placeholder="Select SOX Reportable..."
         />
         <SharedSelect
           label="Key Theme"
@@ -206,32 +242,32 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
         />
       </div>
 
-      {/* 11. Area & 12. Repeat Finding */}
+      {/* 13. Area & 14. Repeat Finding */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
         <SharedSelect
           label="Area"
-          value={state.processArea}
-          onChange={state.setProcessArea}
-          options={state.processAreaOptions}
+          value={state.area}
+          onChange={state.setArea}
+          options={state.areaOptions}
           placeholder="Select Area..."
         />
         <SharedSelect
           label="Repeat Finding"
           value={state.repeatFinding}
           onChange={(v) => state.setRepeatFinding(v as string)}
-          options={state.repeatFindingOptions.length > 0 ? state.repeatFindingOptions : state.yesNoOptions}
+          options={state.repeatFindingOptions}
           placeholder="Select Repeat Finding..."
         />
       </div>
 
-      {/* 13. IT Asset Accountable Sector & 14. Accountable Function */}
+      {/* 15. IT asset accountable sector & 16. Accountable Function */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
         <SharedSelect
-          label="IT Asset Accountable Sector"
+          label="IT asset accountable sector"
           value={state.itAssetAccountableSector}
           onChange={state.setItAssetAccountableSector}
           options={state.itAssetAccountableSectorOptions}
-          placeholder="Select Accountable Sector..."
+          placeholder="Select Sector..."
         />
         <SharedSelect
           label="Accountable Function"
@@ -242,7 +278,7 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
         />
       </div>
 
-      {/* 15. Impacted Region & 16. Impacted Sector */}
+      {/* 17. Impacted Region & 18. Impacted Sector */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
         <SharedSelect
           label="Impacted Region"
@@ -260,97 +296,86 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
         />
       </div>
 
-      {/* 17. Impact MRC & 18. Quarter Impacted */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-        <SharedSelect
-          label="Impact MRC"
-          value={state.impactedMrc}
-          onChange={state.setImpactedMrc}
-          options={state.impactedMrcOptions}
-          placeholder="Select Impact MRC..."
-        />
-        <SharedSelect
-          label="Quarter Impacted"
-          value={state.quarterImpacted}
-          onChange={state.setQuarterImpacted}
-          options={state.quarterImpactedOptions}
-          placeholder="Select Quarter..."
-        />
-      </div>
-
-      {/* 19. Sales (USD) & 20. IBT (USD) */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-        <SharedTextInput
-          label="Sales (USD)"
-          value={state.salesUsd}
-          onChange={(val) => state.setSalesUsd(val)}
-          placeholder="$0.00"
-        />
-        <SharedTextInput
-          label="IBT (USD)"
-          value={state.ibtUsd}
-          onChange={(val) => state.setIbtUsd(val)}
-          placeholder="$0.00"
-        />
-      </div>
-
-      {/* 21. Net Income (USD) & 22. Total Assets (USD) */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-        <SharedTextInput
-          label="Net Income (USD)"
-          value={state.netIncomeUsd}
-          onChange={(val) => state.setNetIncomeUsd(val)}
-          placeholder="$0.00"
-        />
-        <SharedTextInput
-          label="Total Assets (USD)"
-          value={state.totalAssetsUsd}
-          onChange={(val) => state.setTotalAssetsUsd(val)}
-          placeholder="$0.00"
-        />
-      </div>
-
-      {/* 23. Exception Remediation Date */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '4px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <SharedCheckbox
-            checked={state.hasExceptionRemedDate}
-            onChange={(checked) => state.setHasExceptionRemedDate(checked)}
-            label="Enable Exception Remediation Date"
-          />
-        </div>
-        {state.hasExceptionRemedDate && (
-          <div style={{ maxWidth: '280px' }}>
-            <SharedTextInput
-              label="Exception Remediation Date"
-              type="date"
-              value={state.exceptionRemedDate}
-              onChange={(val) => state.setExceptionRemedDate(val)}
-            />
-          </div>
-        )}
-      </div>
-
-      {/* 24. Accountable Contact */}
+      {/* 19. Impacted MRC */}
       <SharedSelect
-        label="Accountable Contact"
-        value={state.primaryBusinessOwner}
-        onChange={(v) => state.setPrimaryBusinessOwner(v as string)}
-        options={state.systemUsers}
-        placeholder="Select Accountable Contact..."
+        label="Impacted MRC"
+        value={state.impactedMrc}
+        onChange={state.setImpactedMrc}
+        options={state.impactedMrcOptions}
+        placeholder="Select Impacted MRC..."
       />
 
-      {/* 25. Supporting Business Contact(s) (Multi Select) */}
+      {/* 20. Issue/Finding Owner(s) */}
       <SharedMultiSelect
-        label="Supporting Business Contact(s)"
-        value={state.secondaryBusinessOwners}
-        onChange={(vals) => state.setSecondaryBusinessOwners(vals)}
+        label="Issue/Finding Owner(s)"
+        value={state.findingOwners}
+        onChange={(vals) => state.setFindingOwners(vals)}
         options={state.systemUsers}
-        placeholder="Select Supporting Business Contact(s)..."
+        placeholder="Select Issue/Finding Owner(s)..."
+      />
+
+      {/* 21. Recommendation Title */}
+      <SharedRichTextInput
+        label="Recommendation Title"
+        value={state.recommendationTitle}
+        onChange={state.setRecommendationTitle}
+        placeholder="Recommendation title..."
+        minHeight={80}
+      />
+
+      {/* 22. Recommendation Details */}
+      <SharedRichTextInput
+        label="Recommendation Details"
+        value={state.recommendationDetails}
+        onChange={state.setRecommendationDetails}
+        placeholder="Detailed recommendation narrative..."
+        minHeight={90}
+      />
+
+      {/* 23. Management Response */}
+      <SharedRichTextInput
+        label="Management Response"
+        value={state.managementResponse}
+        onChange={state.setManagementResponse}
+        placeholder="Formal business management response narrative..."
+        minHeight={90}
+      />
+
+      {/* 24. Workflow */}
+      <SharedRichTextInput
+        label="Workflow"
+        value={state.workflow}
+        onChange={state.setWorkflow}
+        placeholder="Workflow instructions or stage notes..."
+        minHeight={80}
+      />
+
+      {/* 25. Initial agreed remediation date & 26. Revised Remediation date */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+        <SharedTextInput
+          label="Initial agreed remediation date"
+          type="date"
+          value={state.initialAgreedRemediationDate}
+          onChange={(val) => state.setInitialAgreedRemediationDate(val)}
+        />
+        <SharedTextInput
+          label="Revised Remediation date"
+          type="date"
+          value={state.revisedRemediationDate}
+          onChange={(val) => state.setRevisedRemediationDate(val)}
+        />
+      </div>
+
+      {/* 27. Assignments */}
+      <SharedRichTextInput
+        label="Assignments"
+        value={state.assignments}
+        onChange={state.setAssignments}
+        placeholder="Staff and review assignments notes..."
+        minHeight={80}
       />
     </div>
   );
 };
 
 export default IssueAdditionalFieldsSection;
-

@@ -106,11 +106,12 @@ The enterprise AI engine is engineered using **FastAPI** microservices deployed 
 
 | Flow Identifier | Triggering Event in UI | Input Payload Summary | Target Output / Action |
 | :--- | :--- | :--- | :--- |
-| **`FLW-IAR-AdvanceWorkflowStage`**| Submit / Approve buttons | `{ issueId, targetStatus, reviewerRemarks }` | Updates issue status in Dataverse; creates immutable audit log; sends notification. |
-| **`FLW-IAR-RouteToBusiness`** | "Send to Business" (Director Only) | `{ issueId, primaryBusinessOwnerId, directorNotes }` | Triggered exclusively by Audit Director upon completing `Pending Director` review; updates status to `Pending Business`; inserts record into SharePoint List `IAR_BusinessOwnerResponses_List`; notifies Business Owner with Canvas App link. |
+| **`FLW-IAR-AdvanceWorkflowStage`**| Submit / Approve buttons | `{ issueId, targetStatus, reviewerRemarks }` | Updates issue status in Dataverse; creates immutable audit log; triggers notification. |
+| **`FLW-IAR-RouteToBusiness`** | "Submit to Business" (Manager Exclusive) | `{ issueId, primaryBusinessOwnerId, managerNotes }` | Triggered exclusively by Audit Manager upon completing supervisory review; updates status to `Pending Business Manager` (`822500006`); inserts record into SharePoint List `IAR_BusinessOwnerResponses_List`; notifies Business Owner with Canvas App link. |
 | **`FLW-IAR-SyncIssueToSharePoint`**| On Create / Edit in Code App | `{ issueId, changedFields, currentStatus }` | Synchronizes finding details to SharePoint List (`IAR_Issues_List`) to power the Business Canvas App. |
 | **`FLW-IAR-SyncBusinessComment`** | On Business / Auditor Comment | `{ issueId, commentText, senderPersona, authorEmail }` | *(On Hold)* Synchronizes two-way conversational dialogue between Business Contacts (Canvas App) and Audit Team (Code App) via Dataverse table **`iar_businesscomments`**. |
-| **`FLW-IAR-IngestBusinessResponse`**| On Submit in Canvas App / SharePoint | `{ issueId, managementResponse, targetDate }` | Triggered when Business Owner submits in `IAR_BusinessOwnerResponses_List`; writes active response directly to **`iar_issueses`** (`iar_businessmanagementresponse`, `iar_agreedremediationdate`, `iar_businessresponsestatus`, `iar_businessresponseby`, `iar_businessresponseprovidedby`, `iar_businessresponseprovidedat`); logs an immutable historical version snapshot in **`iar_issuelogses`** (`iar_logsubtype: 10 Business Response`); automatically advances issue status back to **`Pending Manager`**. |
+| **`FLW-IAR-IngestBusinessResponse`**| On Submit in Canvas App / SharePoint | `{ issueId, managementResponse, targetDate }` | Triggered when Business Owner submits in `IAR_BusinessOwnerResponses_List`; writes active response directly to **`iar_issueses`** (`iar_businessmanagementresponse`, `iar_agreedremediationdate`, `iar_businessresponsestatus: 3 Completed`, `iar_businessresponseby: 1 Business Owner`, `iar_businessresponseprovidedby`, `iar_businessresponseprovidedat`); logs an immutable historical version snapshot in **`iar_issuelogses`** (`iar_logsubtype: 10 Business Response`); automatically advances issue status back to **`Pending Manager`** (`822500002`); dispatches notification to Manager. |
+| **`FLW-IAR-DispatchNotification`** | Queue transition, `@mention`, milestone, or response | `{ recipientEmail, title, message, type, severity, navigationContext }` | Inserts record into Dataverse table **`iar_usernotificationses`** powering the in-app notification center. |
 | **`FLW-IAR-CompileAndExportReport`**| "Complete & Sign-Off" / "Export Report" | `{ engagementId, reportType: 'audit' \| 'exec' }`| Compiles findings, summaries, and audit trail; generates official **PDF Format** document; archives in SharePoint `FinalReports/`; returns download link. |
 
 
@@ -178,7 +179,7 @@ To eliminate enterprise Dataverse Premium licensing for thousands of auditee bus
 
 #### List 2: `IAR_BusinessOwnerResponses_List` (SharePoint Business Owner Response List)
 - **Purpose**: Formal governance queue for auditee Management Responses and agreed remediation deadlines.
-- **Creation Trigger**: When the Audit Director clicks **"Send to Business"** (`Pending Business`), a record is provisioned in this list and the Business Owner is alerted.
+- **Creation Trigger**: When the Audit Manager clicks **"Submit to Business"** (`Pending Business Manager` `822500006`), a record is provisioned in this list and the Business Owner is alerted.
 - **Key Columns**:
   - `Title`: Response Reference ID (`RESP-{issueId}`)
   - `IssueCode`: Parent issue code

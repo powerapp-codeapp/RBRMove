@@ -8,9 +8,9 @@ import {
   SharedSelect,
   SharedFieldLabel,
   SharedButton,
-  SharedTextArea,
   SharedTooltip,
 } from '../../../components/shared';
+import { SharedRichTextInput } from '../../../components/shared/inputs/SharedRichTextInput';
 import {
   IssueAdditionalFieldsSection,
   type IssueAdditionalFieldsState,
@@ -39,6 +39,7 @@ export interface CreateIssueCompactDialogProps {
   additionalFieldsState: IssueAdditionalFieldsState;
   isAiLoading: boolean;
   onGenerateAi: () => void;
+  onSaveDraft?: () => void;
 }
 
 export const CreateIssueCompactDialog: React.FC<CreateIssueCompactDialogProps> = ({
@@ -57,6 +58,7 @@ export const CreateIssueCompactDialog: React.FC<CreateIssueCompactDialogProps> =
   additionalFieldsState,
   isAiLoading,
   onGenerateAi,
+  onSaveDraft,
 }) => {
   return (
     <Dialog
@@ -267,17 +269,15 @@ export const CreateIssueCompactDialog: React.FC<CreateIssueCompactDialogProps> =
               </div>
             </div>
 
-            {/* Stage 1 Row 2: Original Issue (Multiline Textarea) */}
+            {/* Stage 1 Row 2: Original Issue (Rich Text) */}
             <div>
-              <SharedTextArea
+              <SharedRichTextInput
                 label="Original Issue"
                 value={originalIssue}
                 onChange={onOriginalIssueChange}
                 placeholder="Enter observation notes, sampled exceptions, or discovered variance..."
-                rows={4}
                 required
-                showCharCount
-                maxLength={1600}
+                minHeight={120}
               />
             </div>
 
@@ -330,6 +330,23 @@ export const CreateIssueCompactDialog: React.FC<CreateIssueCompactDialogProps> =
           <SharedButton variant="outline" onClick={onClose}>
             Cancel
           </SharedButton>
+
+          {onSaveDraft && (
+            <SharedTooltip
+              title="Save finding as draft in your queue without generating AI narrative"
+              placement="top"
+            >
+              <span>
+                <SharedButton
+                  variant="outline"
+                  onClick={onSaveDraft}
+                  disabled={!originalIssue.trim() || !testProcedure || isAiLoading}
+                >
+                  Save Draft
+                </SharedButton>
+              </span>
+            </SharedTooltip>
+          )}
 
           <SharedTooltip
             title="Uses generative AI to automatically synthesize the finding title, detailed description, root cause, impact, recommendations, and compliance references from the selected test procedure and original issue notes."
