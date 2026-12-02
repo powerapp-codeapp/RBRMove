@@ -66,7 +66,6 @@ export const AIInput: React.FC<AIInputProps> = ({
   const [pendingProposal, setPendingProposal] = useState<PendingAiProposal | null>(null);
   const [isFieldLoading, setIsFieldLoading] = useState(false);
   const [selectionLoading, setSelectionLoading] = useState<{ start: number; end: number; text: string } | null>(null);
-  const [isFocused, setIsFocused] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
 
   // Text selection tracking inside textarea
@@ -877,12 +876,10 @@ export const AIInput: React.FC<AIInputProps> = ({
               borderRadius: '4px',
               border: disabled
                 ? '1px solid #CBD5E1'
-                : isFocused
-                ? '1px solid #2563EB'
                 : isHovered
                 ? '1px solid #94A3B8'
                 : '1px solid #CBD5E1',
-              boxShadow: isFocused ? '0 0 0 2px #DBEAFE' : 'none',
+              boxShadow: 'none',
               outline: 'none',
               fontFamily: '"jj-circular", Arial, Helvetica, sans-serif',
               color: '#1E293B',
@@ -899,11 +896,9 @@ export const AIInput: React.FC<AIInputProps> = ({
             }}
             onMouseLeave={() => setIsHovered(false)}
             onFocus={() => {
-              setIsFocused(true);
               adjustHeight();
             }}
             onBlur={() => {
-              setIsFocused(false);
               setTimeout(() => {
                 if (!selectionAnchorEl) {
                   setSelectedRange(null);

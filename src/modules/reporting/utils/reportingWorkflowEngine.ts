@@ -272,7 +272,7 @@ export const getEngagementWorkflowState = (job: any) => {
 
   const isAllDirector = engIssues.length > 0 && engIssues.every((iss: any) => {
     const s = (iss.status || '').toLowerCase();
-    return s.includes('pending director') || s.includes('ready for director') || (s.includes('director') && !s.includes('ready'));
+    return s.includes('pending director') || (s.includes('director') && !s.includes('ready'));
   });
   if (isAllDirector) {
     return {
@@ -302,7 +302,7 @@ export const getEngagementWorkflowState = (job: any) => {
       activeRolesSet.add('Business Contact');
       const contact = iss.accountableContact || iss.primaryContact;
       if (contact) bizContactNames.push(contact);
-    } else if (s.includes('manager') || s.includes('mgr')) {
+    } else if (s.includes('ready for director') || s.includes('manager') || s.includes('mgr')) {
       activeRolesSet.add('Manager');
     } else if (s.includes('tc') || s.includes('team coordinator') || s.includes('coordinator')) {
       activeRolesSet.add('Team Coordinator');
@@ -507,8 +507,7 @@ export const isIssueNeedingUserAction = (iss: any, role?: string): boolean => {
   if (baseRole === 'director') {
     return (
       targetRole === 'director' ||
-      levelLower.includes('director') ||
-      statusLower.includes('director') ||
+      (!statusLower.includes('ready for director') && (levelLower.includes('director') || statusLower.includes('director'))) ||
       statusLower.includes('in executive review')
     );
   }

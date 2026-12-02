@@ -105,16 +105,19 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
     };
 
     if (s.includes('vp') || lvl.includes('vp')) {
-      return findByRole('vp') || currentJob?.leadOwner || 'VP Reviewer';
+      return findByRole('vp') || 'VP Reviewer';
+    }
+    if (s.includes('ready for director') || lvl.includes('ready for director')) {
+      return findByRole('manager') || 'Audit Manager';
     }
     if (s.includes('director') || lvl.includes('director')) {
-      return findByRole('director') || currentJob?.leadOwner || 'Director Reviewer';
+      return findByRole('director') || 'Director Reviewer';
     }
     if (s.includes('business') || lvl.includes('business')) {
       return iss.primaryContact || iss.accountableContact || 'Business Owner';
     }
     if (s.includes('manager') || lvl.includes('manager')) {
-      return findByRole('manager') || iss.lastEditedBy || currentJob?.leadOwner || 'Audit Manager';
+      return findByRole('manager') || 'Audit Manager';
     }
     if (s.includes('tc') || lvl.includes('tc') || lvl.includes('coordinator')) {
       return findByRole('team-coordinator') || 'Team Coordinator';

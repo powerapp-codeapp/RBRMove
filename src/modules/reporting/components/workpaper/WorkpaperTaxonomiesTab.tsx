@@ -95,14 +95,14 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
         flexShrink: 0,
       }}
     >
-      {/* 1. Rating/Criticality */}
+      {/* 1. Rating */}
       <SharedSelect
-        label="Rating/Criticality"
+        label="Rating"
         value={issue.criticality || ''}
         onChange={(val) => onFieldChange('criticality', val as CriticalityLevel)}
         options={criticalityOptions}
         disabled={isFieldDisabled}
-        extraHeaderActions={renderCommentTrigger('criticality', 'Rating/Criticality')}
+        extraHeaderActions={renderCommentTrigger('criticality', 'Rating')}
       />
 
       {/* 2. Accountable contact */}
@@ -251,6 +251,7 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
           value={issue.reportRef === undefined ? '' : String(issue.reportRef)}
           onChange={(val) => onFieldChange('reportRef', val ? Number(val) : 1)}
           disabled={isFieldDisabled}
+          readOnly
           placeholder="1"
           extraHeaderActions={renderCommentTrigger('reportRef', 'Report Reference')}
         />
@@ -272,10 +273,11 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
         <SharedSelect
           label="Sox Reportable"
-          value={issue.soxReportable || 'No'}
+          value={issue.soxReportable || ''}
           onChange={(val) => onFieldChange('soxReportable', val)}
           options={soxReportableOptions}
           disabled={isFieldDisabled}
+          placeholder="Select SOX Reportable..."
           extraHeaderActions={renderCommentTrigger('soxReportable', 'Sox Reportable')}
         />
         <SharedSelect
@@ -305,7 +307,7 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
         />
         <SharedSelect
           label="Repeat Finding"
-          value={issue.repeatFinding || 'No'}
+          value={issue.repeatFinding || ''}
           onChange={(val) => onFieldChange('repeatFinding', val)}
           options={repeatFindingOptions.length > 0 ? repeatFindingOptions : [{ value: 'No', label: 'No' }, { value: 'Yes', label: 'Yes' }]}
           disabled={isFieldDisabled}

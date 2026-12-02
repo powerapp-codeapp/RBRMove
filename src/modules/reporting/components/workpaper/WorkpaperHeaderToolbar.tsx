@@ -13,7 +13,7 @@ import {
   GitBranch,
 } from 'lucide-react';
 import type { Issue } from '../../../../types/dataverse.types';
-import { SharedListBoxFilter, type ListBoxFilterOption } from '../../../../components/shared';
+import { SharedListBoxFilter, SharedTooltip, type ListBoxFilterOption } from '../../../../components/shared';
 import { SharedSelectButton } from '../../../../components/shared/buttons/SharedSelectButton';
 import { WorkflowSubmitButton } from '../WorkflowSubmitButton';
 
@@ -45,6 +45,9 @@ interface WorkpaperHeaderToolbarProps {
   isCrossFunction?: boolean;
   editRestrictionReason?: string | null;
   isFurtherStage: boolean;
+  isStageEditable?: boolean;
+  canSaveDraft?: boolean;
+  saveTooltip?: string;
   userTier: number;
   userRole?: string;
   canCallBack: boolean;
@@ -82,6 +85,9 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
   isCrossFunction = false,
   editRestrictionReason,
   isFurtherStage,
+  isStageEditable,
+  canSaveDraft = false,
+  saveTooltip,
   userTier,
   userRole,
   canCallBack,
@@ -208,7 +214,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
         </div>
       )}
 
-      {!isExcluded && !isLocked && canEdit && isFurtherStage && (
+      {!isExcluded && !isLocked && canEdit && !(isStageEditable ?? !isFurtherStage) && (
         <div
           style={{
             padding: '5px 12px',
@@ -226,7 +232,10 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
         >
           <Eye style={{ width: '13px', height: '13px', color: '#64748B', flexShrink: 0 }} />
           <span>
-            <strong style={{ color: '#1E293B' }}>Read Only:</strong> In {issue.status} &mdash; Call back to edit
+            <strong style={{ color: '#1E293B' }}>Read Only:</strong>{' '}
+            {isFurtherStage
+              ? `In ${issue.status} — Call back to edit`
+              : `In ${issue.status || 'current stage'} — Not editable in your active review stage`}
           </span>
         </div>
       )}
@@ -374,38 +383,54 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
               flexWrap: 'wrap',
             }}
           >
-            {/* Dedicated SAVE DRAFT button */}
-            {canEdit && !isFurtherStage && (!isLocked || isLockedByCurrentUser) && onSaveDraft && (
-              <button
-                type="button"
-                onClick={onSaveDraft}
-                title="Save current modifications as draft in your review queue"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  minHeight: '28px',
-                  padding: '0 12px',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  color: '#000099',
-                  backgroundColor: '#ffffff',
-                  border: '1px solid #000099',
-                  borderRadius: '4px',
-                  cursor: 'pointer',
-                  boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-                  transition: 'background-color 0.15s ease'
-                }}
-                onMouseEnter={e => (e.currentTarget.style.backgroundColor = '#f0f4ff')}
-                onMouseLeave={e => (e.currentTarget.style.backgroundColor = '#ffffff')}
+            {/* Dedicated SAVE button (enabled/disabled strictly per workflow stage & Option A dirty state) */}
+            {!isExcluded && onSaveDraft && (
+              <SharedTooltip
+                title={
+                  saveTooltip ||
+                  (canSaveDraft
+                    ? 'Save current modifications in your review queue'
+                    : 'Save is disabled for the current workflow stage')
+                }
               >
-                <Save size={13} strokeWidth={2} />
-                Save
-              </button>
+                <span style={{ display: 'inline-flex' }}>
+                  <button
+                    type="button"
+                    disabled={!canSaveDraft}
+                    onClick={canSaveDraft ? onSaveDraft : undefined}
+                    aria-disabled={!canSaveDraft}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      minHeight: '28px',
+                      padding: '0 12px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      color: canSaveDraft ? '#000099' : '#94A3B8',
+                      backgroundColor: canSaveDraft ? '#ffffff' : '#F8FAFC',
+                      border: `1px solid ${canSaveDraft ? '#000099' : '#CBD5E1'}`,
+                      borderRadius: '4px',
+                      cursor: canSaveDraft ? 'pointer' : 'not-allowed',
+                      boxShadow: canSaveDraft ? '0 1px 2px rgba(0,0,0,0.05)' : 'none',
+                      transition: 'background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease',
+                    }}
+                    onMouseEnter={(e) => {
+                      if (canSaveDraft) e.currentTarget.style.backgroundColor = '#f0f4ff';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = canSaveDraft ? '#ffffff' : '#F8FAFC';
+                    }}
+                  >
+                    <Save size={13} strokeWidth={2} />
+                    Save
+                  </button>
+                </span>
+              </SharedTooltip>
             )}
 
             {/* Workflow SUBMIT button with Gate Validations & Cross-Function checks */}
-            {canEdit && !isFurtherStage && (!isLocked || isLockedByCurrentUser) && onAdvanceWorkflow && (() => {
+            {canEdit && (isStageEditable ?? !isFurtherStage) && (!isLocked || isLockedByCurrentUser) && onAdvanceWorkflow && (() => {
               const statusNorm = (issue.status || '').trim().toLowerCase();
               const isPendingStaff = !statusNorm || statusNorm.includes('staff') || statusNorm.includes('draft') || statusNorm.includes('auditor');
               const isPendingTC = (statusNorm.includes('tc') || statusNorm.includes('coordinator')) && !statusNorm.includes('manager');

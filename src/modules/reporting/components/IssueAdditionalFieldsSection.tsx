@@ -133,13 +133,13 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
         animation: 'fadeIn 0.2s ease',
       }}
     >
-      {/* 1. Rating/Criticality */}
+      {/* 1. Rating */}
       <SharedSelect
-        label="Rating/Criticality"
+        label="Rating"
         value={state.criticality}
         onChange={(v) => state.setCriticality(v as CriticalityLevel)}
         options={state.criticalityOptions}
-        placeholder="Select Rating/Criticality..."
+        placeholder="Select Rating..."
       />
 
       {/* 2. Accountable contact */}
@@ -213,6 +213,7 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
           type="number"
           value={state.reportReference === undefined ? '' : String(state.reportReference)}
           onChange={(val) => state.setReportReference(val ? Number(val) : '')}
+          readOnly
           placeholder="1"
         />
         <SharedSelect

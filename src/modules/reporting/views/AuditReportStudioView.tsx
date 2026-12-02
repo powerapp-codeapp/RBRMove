@@ -317,7 +317,40 @@ export const AuditReportStudioView: React.FC = () => {
     dataverseService.syncIssueReportReferences(sequenced, engId).catch(() => { });
   };
 
+  const AUTO_SAVE_DELAY_MS = 2 * 60 * 1000; // 2 minutes
   const fieldSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingIssueUpdateRef = useRef<{ issue: Issue; engId?: string } | null>(null);
+  const [persistedSaveTick, setPersistedSaveTick] = useState(0);
+
+  const flushPendingIssueSave = useCallback(async (overrideIssue?: Issue, includeStatus = false) => {
+    if (fieldSaveTimeoutRef.current) {
+      clearTimeout(fieldSaveTimeoutRef.current);
+      fieldSaveTimeoutRef.current = null;
+    }
+    const target = overrideIssue
+      ? { issue: overrideIssue, engId: selectedEngagementId || (activeEngagement as any)?.id }
+      : pendingIssueUpdateRef.current;
+    pendingIssueUpdateRef.current = null;
+    if (target?.issue) {
+      await updateDataverseIssueFields(target.issue, target.engId, { includeStatus }).catch(() => { });
+      setPersistedSaveTick((t) => t + 1);
+    }
+  }, [selectedEngagementId, activeEngagement]);
+
+  // Flush any buffered edits on unmount or engagement change
+  useEffect(() => {
+    return () => {
+      if (fieldSaveTimeoutRef.current) {
+        clearTimeout(fieldSaveTimeoutRef.current);
+        fieldSaveTimeoutRef.current = null;
+      }
+      const pending = pendingIssueUpdateRef.current;
+      pendingIssueUpdateRef.current = null;
+      if (pending?.issue) {
+        updateDataverseIssueFields(pending.issue, pending.engId).catch(() => { });
+      }
+    };
+  }, [selectedEngagementId]);
 
   const handleUpdateIssue = (updated: Issue) => {
     const prevIssue = issues.find((i) => i.id === updated.id);
@@ -325,14 +358,41 @@ export const AuditReportStudioView: React.FC = () => {
     if (prevIssue && updated.criticality !== prevIssue.criticality && updated.criticality) {
       updateIssueCriticalityInDataverse(updated.id, updated.criticality, engId).catch(() => { });
     }
+    pendingIssueUpdateRef.current = { issue: updated, engId };
     if (fieldSaveTimeoutRef.current) {
       clearTimeout(fieldSaveTimeoutRef.current);
     }
     fieldSaveTimeoutRef.current = setTimeout(() => {
-      updateDataverseIssueFields(updated, engId).catch(() => { });
-    }, 600);
+      const pending = pendingIssueUpdateRef.current;
+      pendingIssueUpdateRef.current = null;
+      fieldSaveTimeoutRef.current = null;
+      if (pending?.issue) {
+        updateDataverseIssueFields(pending.issue, pending.engId)
+          .then(() => setPersistedSaveTick((t) => t + 1))
+          .catch(() => { });
+      }
+    }, AUTO_SAVE_DELAY_MS);
     setIssues((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
   };
+
+  const handleSaveWorkpaperDraft = async (updated: Issue) => {
+    setIssues((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+    await flushPendingIssueSave(updated, true);
+    setToastMessage({
+      message: `Finding saved (${updated.status}).`,
+      severity: 'success',
+    });
+  };
+
+  const handleSelectIssueWithFlush = useCallback(
+    (issueId: string | null) => {
+      if (issueId !== selectedIssueId && pendingIssueUpdateRef.current) {
+        flushPendingIssueSave();
+      }
+      setSelectedIssueId(issueId);
+    },
+    [selectedIssueId, flushPendingIssueSave]
+  );
 
   // Reorder Handler with priority change detection
   const handleReorderIssues = (
@@ -850,6 +910,12 @@ export const AuditReportStudioView: React.FC = () => {
 
   const handleAdvanceWorkflow = async (targetStatus: IssueStatus, remarks?: string) => {
     if (!selectedIssue) return;
+    // Cancel any pending 2-min auto-save before submitting so stale edits don't overwrite status
+    if (fieldSaveTimeoutRef.current) {
+      clearTimeout(fieldSaveTimeoutRef.current);
+      fieldSaveTimeoutRef.current = null;
+    }
+    pendingIssueUpdateRef.current = null;
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
     const roleDetails = getRoleDetails(currentRole);
     const isMgr = roleDetails.baseRole === 'manager' || effectiveIsAdmin;
@@ -1022,20 +1088,29 @@ export const AuditReportStudioView: React.FC = () => {
       );
 
       const targetStatus = (newIssueData.status as any) || (statusAction === 'submit' ? 'Pending TC' : 'Pending Staff');
+      const rawFn = String(newIssueData.function || 'IT').toUpperCase();
+      const targetDomain = rawFn.includes('FIN') ? 'FinOps' : 'IT';
       const resolveRoleOwner = (roleType: string) => {
-        const match = assignedUsers.find((u: any) => {
-          const { baseRole } = getRoleDetails(u.roleId || u.roleName);
-          return baseRole === roleType;
-        });
+        const match =
+          assignedUsers.find((u: any) => {
+            const { baseRole, domain } = getRoleDetails(u.roleId || u.roleName);
+            return baseRole === roleType && domain === targetDomain;
+          }) ||
+          assignedUsers.find((u: any) => {
+            const { baseRole } = getRoleDetails(u.roleId || u.roleName);
+            return baseRole === roleType;
+          });
         return match?.displayName || match?.name;
       };
       const fallbackOwner =
+        (targetStatus.includes('Business') && ((newIssueData as any).primaryBusinessOwnerName || (newIssueData as any).accountableContact || 'Business Contact')) ||
+        (targetStatus.includes('Ready for Director') && resolveRoleOwner('manager')) ||
         (targetStatus.includes('TC') && resolveRoleOwner('team-coordinator')) ||
         (targetStatus.includes('Manager') && resolveRoleOwner('manager')) ||
         (targetStatus.includes('Director') && resolveRoleOwner('director')) ||
         (targetStatus.includes('VP') && resolveRoleOwner('vp')) ||
-        currentUser?.name ||
-        'Assigned Auditor';
+        resolveRoleOwner('auditor') ||
+        'Unassigned';
 
       const issueToAdd: Issue = created?.issue || {
         id: created?.iar_issuesid || `ISSUE-${Date.now().toString().slice(-4)}`,
@@ -1064,7 +1139,22 @@ export const AuditReportStudioView: React.FC = () => {
         ...newIssueData,
       };
 
-      const newIssues = [...currentActiveIssues, issueToAdd, ...currentExcludedIssues];
+      const syncedCurrentActive =
+        issueToAdd.status === ('Ready for Director Submission' as any)
+          ? currentActiveIssues.map((sib) =>
+              sib.status === ('Review Completed Manager' as any) ||
+              sib.status === ('Manager Completed (Waiting for Other Issues)' as any)
+                ? {
+                    ...sib,
+                    status: 'Ready for Director Submission' as any,
+                    currentLevel: 'Ready for Director Submission',
+                    currentOwner: resolveRoleOwner('manager') || sib.currentOwner,
+                  }
+                : sib
+            )
+          : currentActiveIssues;
+
+      const newIssues = [...syncedCurrentActive, issueToAdd, ...currentExcludedIssues];
       updateIssuesAndSync(newIssues);
       setSelectedIssueId(issueToAdd.id);
 
@@ -1607,7 +1697,7 @@ export const AuditReportStudioView: React.FC = () => {
           <FindingNavigator
             issues={issues}
             selectedIssueId={selectedIssueId}
-            onSelectIssue={setSelectedIssueId}
+            onSelectIssue={handleSelectIssueWithFlush}
             onReorderIssues={handleReorderIssues}
             onOpenCreateDialog={() => {
               if (isUnassignedAdmin) {
@@ -1661,6 +1751,8 @@ export const AuditReportStudioView: React.FC = () => {
               <FindingWorkpaperCard
                 issue={selectedIssue}
                 onUpdateIssue={handleUpdateIssue}
+                onSaveWorkpaper={handleSaveWorkpaperDraft}
+                persistedSaveTick={persistedSaveTick}
                 onOpenAiCompare={() => setIsAiCompareOpen(true)}
                 onOpenLogs={() => {
                   setLogsScope('issue');

@@ -858,9 +858,11 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
                 const targetDomain = isIT ? 'IT' : 'FinOps';
                 const matchesRoleLevel = (u: any) => {
                   const { baseRole } = getRoleDetails(u.roleId || u.roleName);
+                  if (sLower.includes('ready for director') || sLower.includes('manager') || sLower.includes('mgr')) {
+                    return baseRole === 'manager';
+                  }
                   if (sLower.includes('staff') || sLower.includes('draft')) return baseRole === 'auditor';
                   if (sLower.includes('tc') || sLower.includes('coordinator')) return baseRole === 'team-coordinator';
-                  if (sLower.includes('manager')) return baseRole === 'manager';
                   if (sLower.includes('director')) return baseRole === 'director';
                   if (sLower.includes('vp')) return baseRole === 'vp';
                   return false;
@@ -870,17 +872,9 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
                     const { domain } = getRoleDetails(u.roleId || u.roleName);
                     return matchesRoleLevel(u) && domain === targetDomain;
                   }) || assignedUsersList.find(matchesRoleLevel);
-                resolvedIssueOwner = matchedAssignee?.displayName || matchedAssignee?.name;
-                if (!resolvedIssueOwner) {
-                  // Fallback to role archetype if not directly matched in assignment list
-                  if (sLower.includes('vp')) resolvedIssueOwner = 'Elena Rostova';
-                  else if (sLower.includes('director') || sLower.includes('ready for director')) resolvedIssueOwner = 'Marcus Vance';
-                  else if (sLower.includes('manager') || sLower.includes('mgr')) resolvedIssueOwner = 'Amanda Palmer';
-                  else if (sLower.includes('tc') || sLower.includes('coordinator')) resolvedIssueOwner = 'Gowri P';
-                  else resolvedIssueOwner = creatorUser?.fullname || assignedUsersList[0]?.displayName || 'Assigned Auditor';
-                }
+                resolvedIssueOwner = matchedAssignee?.displayName || matchedAssignee?.name || 'Unassigned';
               } else {
-                resolvedIssueOwner = creatorUser?.fullname || 'Assigned Auditor';
+                resolvedIssueOwner = 'Unassigned';
               }
             }
 
@@ -1000,7 +994,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
               ibtUsd: iss.iar_ibtusd,
               netIncomeUsd: iss.iar_netincomeusd,
               totalAssetsUsd: iss.iar_totalassetsusd,
-              soxReportable: resolveTaxonomyValue(iss._iar_soxreportable_value || iss.iar_soxreportable, iss.iar_soxreportablename) || (iss.iar_soxreportable ? 'Yes' : 'No'),
+              soxReportable: resolveTaxonomyValue(iss._iar_soxreportable_value || iss.iar_soxreportable, iss.iar_soxreportablename),
               primaryBusinessOwnerId: pboId,
               primaryBusinessOwnerName: pboName,
               businessContactName: pboName,
@@ -1011,7 +1005,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
               issueType: resolveTaxonomyValue(iss._iar_issuetype_value || iss.iar_issuetype, iss.iar_issuetypename),
               issueSource: resolveTaxonomyValue(iss._iar_issuesource_value || iss.iar_issuesource, iss.iar_issuesourcename),
               keyTheme: resolveTaxonomyValue(iss._iar_keytheme_value || iss.iar_keytheme, iss.iar_keythemename),
-              repeatFinding: resolveTaxonomyValue(iss._iar_repeatfinding_value || iss.iar_repeatfinding, iss.iar_repeatfindingname) || 'No',
+              repeatFinding: resolveTaxonomyValue(iss._iar_repeatfinding_value || iss.iar_repeatfinding, iss.iar_repeatfindingname),
               impactedRegion: resolveTaxonomyValue(iss._iar_impactedregion_value || iss.iar_impactedregion, iss.iar_impactedregionname),
               impactedSector: resolveTaxonomyValue(iss._iar_impactedsector_value || iss.iar_impactedsector, iss.iar_impactedsectorname),
               impactedMrc: resolveTaxonomyValue(iss._iar_impactedmrc_value || iss.iar_impactedmrc, iss.iar_impactedmrcname),
@@ -1373,7 +1367,7 @@ export async function resolveTargetOwnerForStatusAsync(
   targetStatusText: string,
   assignedUsers?: any[],
   issue?: Partial<Issue>,
-  currentUser?: { name?: string; userId?: string; email?: string; role?: string }
+  _currentUser?: { name?: string; userId?: string; email?: string; role?: string }
 ): Promise<{ ownerName: string; ownerGuid: string; ownerEmail?: string }> {
   const s = (targetStatusText || '').toLowerCase().trim();
 
@@ -1383,10 +1377,10 @@ export async function resolveTargetOwnerForStatusAsync(
       issue?.primaryBusinessOwnerName ||
       issue?.accountableContact ||
       issue?.businessContactName ||
-      'Vinay Narasimha';
+      'Unassigned';
     const rawBizGuid = issue?.primaryBusinessOwnerId ? extractCleanGuid(issue.primaryBusinessOwnerId) : '';
     let finalGuid = isGuid(rawBizGuid) ? rawBizGuid : '';
-    if (!finalGuid && bizName) {
+    if (!finalGuid && bizName && bizName !== 'Unassigned') {
       finalGuid = await resolveUserGuid({ name: bizName });
     }
     const bizEmail = (issue as any)?.primaryBusinessOwnerEmail || (issue as any)?.businessContactEmail || (issue as any)?.businessEmail;
@@ -1405,25 +1399,21 @@ export async function resolveTargetOwnerForStatusAsync(
     };
   }
 
-  // 3. Review Tiers (VP, Director, Manager, TC, Staff)
+  // 3. Review Tiers (VP, Director, Manager, TC, Staff) — uniform engagement assignment matching (no creator fallback)
   let targetRoleKey = 'staff';
-  let fallbackName = 'Tamilselvan Natarajan';
 
   if (s.includes('vp')) {
     targetRoleKey = 'vp';
-    fallbackName = 'Elena Rostova';
-  } else if (s.includes('director') || s.includes('ready for director')) {
+  } else if (s.includes('ready for director')) {
+    targetRoleKey = 'manager';
+  } else if (s.includes('director')) {
     targetRoleKey = 'director';
-    fallbackName = 'Marcus Vance';
   } else if (s.includes('manager') || s.includes('mgr')) {
     targetRoleKey = 'manager';
-    fallbackName = 'Amanda Palmer';
   } else if (s.includes('tc') || s.includes('coordinator')) {
     targetRoleKey = 'team-coordinator';
-    fallbackName = 'Gowri P';
   } else {
     targetRoleKey = 'staff';
-    fallbackName = currentUser?.name || 'Tamilselvan Natarajan';
   }
 
   // Look for matching user in engagement assignments (preferring matching function domain IT vs FinOps)
@@ -1447,20 +1437,15 @@ export async function resolveTargetOwnerForStatusAsync(
       }) || assignedUsers.find(matchesBaseRole);
   }
 
-  const resolvedName = matchedUser?.displayName || matchedUser?.name || fallbackName;
+  const resolvedName = matchedUser?.displayName || matchedUser?.name || 'Unassigned';
   const resolvedEmail = matchedUser?.email || '';
   let resolvedGuid = matchedUser?.systemUserId && isGuid(extractCleanGuid(matchedUser.systemUserId))
     ? extractCleanGuid(matchedUser.systemUserId)
     : '';
 
-  // Fallback to resolveUserGuid from Dataverse systemusers by name/email to ensure genuine systemuserid
-  if (!resolvedGuid && (resolvedEmail || resolvedName)) {
+  // Resolve systemuserid from Dataverse systemusers only for the matched engagement assignee
+  if (matchedUser && !resolvedGuid && (resolvedEmail || (resolvedName && resolvedName !== 'Unassigned'))) {
     resolvedGuid = await resolveUserGuid({ name: resolvedName, email: resolvedEmail });
-  }
-
-  // If targeting staff and no matched user was found in assignments, fallback to currentUser's GUID if staff
-  if (!resolvedGuid && targetRoleKey === 'staff' && currentUser?.userId && isGuid(extractCleanGuid(currentUser.userId))) {
-    resolvedGuid = extractCleanGuid(currentUser.userId);
   }
 
   return {
@@ -1519,6 +1504,22 @@ export async function createDataverseIssue(
 
   if (input.agreedRemediationDate || input.initialAgreedRemediationDate) {
     newIssueRecord.iar_agreedremediationdate = input.agreedRemediationDate || input.initialAgreedRemediationDate;
+  }
+
+  // Business management response tracking
+  const hasBizRespText = Boolean(
+    (input.businessManagementResponse || input.managementResponse || '')
+      .replace(/<[^>]*>/g, '')
+      .replace(/&nbsp;/gi, ' ')
+      .trim()
+  );
+  if (hasBizRespText) {
+    newIssueRecord.iar_businessresponsestatus = 3; // Completed
+    newIssueRecord.iar_businessresponseby = 2; // Audit Team
+    newIssueRecord.iar_businessresponseprovidedby = currentUser?.name || 'Audit Team';
+    newIssueRecord.iar_businessresponseprovidedat = new Date().toISOString();
+  } else if (statusCode === 822500006) {
+    newIssueRecord.iar_businessresponsestatus = 2; // Pending with Business
   }
 
   // Bind current owner if valid GUID resolved
@@ -1651,6 +1652,37 @@ export async function createDataverseIssue(
         await Iar_engagementsesService.update(cleanEngId, {
           iar_reportstatus: 822500001 as any
         });
+      }
+
+      // If this newly created issue reaches Ready for Director Submission (822500004),
+      // transition any waiting sibling issues in Review Completed Manager (822500003) to Ready for Director Submission as well
+      if (statusCode === 822500004) {
+        const issuesRes: any = await Iar_issuesesService.getAll({
+          filter: `_iar_engagementid_value eq '${cleanEngId}' and statecode eq 0`
+        });
+        const siblingList = extractDataverseArray(issuesRes as any);
+        for (const sib of siblingList) {
+          const sibId = sib.iar_issuesid || sib.id;
+          if (sibId && sibId !== createdId && sib.iar_issuestatus === 822500003) {
+            const sibFn = sib.iar_function === 822500001 ? 'FinOps' : 'IT';
+            const sibMgrOwner = await resolveTargetOwnerForStatusAsync(
+              'Ready for Director Submission',
+              assignedUsers,
+              { function: sibFn } as any,
+              currentUser
+            );
+            const sibPatch: any = {
+              iar_issuestatus: 822500004 as any,
+              iar_workflowremarks: 'Batch updated to Ready for Director Submission'
+            };
+            if (sibMgrOwner?.ownerGuid && isGuid(sibMgrOwner.ownerGuid)) {
+              sibPatch['iar_CurrentOwner@odata.bind'] = `/systemusers(${sibMgrOwner.ownerGuid})`;
+            }
+            await Iar_issuesesService.update(sibId, sibPatch).catch((e) =>
+              console.warn(`Notice advancing sibling issue ${sibId} to Ready for Director Submission:`, e)
+            );
+          }
+        }
       }
 
       // Universal Late-Added Finding Unbundling:
@@ -1824,12 +1856,22 @@ export async function updateIssueCriticalityInDataverse(issueId: string, critica
 /**
  * Persists edited workpaper fields from the center pane onto iar_issueses in Dataverse.
  */
-export async function updateDataverseIssueFields(issue: Issue, engagementId?: string): Promise<void> {
+export async function updateDataverseIssueFields(
+  issue: Issue,
+  engagementId?: string,
+  options?: { includeStatus?: boolean }
+): Promise<void> {
   const { cleanIssueGuid } = await resolveIssueGuidAndEngagementGuid(issue.id, engagementId || issue.engagementId);
   if (!isGuid(cleanIssueGuid)) return;
 
   try {
     const payload: any = {};
+    if (options?.includeStatus && issue.status && ISSUE_STATUS_TO_DATAVERSE_CODE[issue.status] !== undefined) {
+      payload.iar_issuestatus = ISSUE_STATUS_TO_DATAVERSE_CODE[issue.status];
+    }
+    if (options?.includeStatus && issue.workflowRemarks !== undefined) {
+      payload.iar_workflowremarks = issue.workflowRemarks;
+    }
     if (issue.title) payload.iar_issuetitle = issue.title;
     if (issue.description || issue.issueNarrative) {
       payload.iar_description = issue.description || issue.issueNarrative;

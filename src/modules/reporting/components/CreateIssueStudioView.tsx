@@ -330,9 +330,9 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
                   minHeight={70}
                 />
 
-                {/* Field 2: Issue/Finding-- Description */}
+                {/* Field 2: Issue/Finding */}
                 <SharedAiRichTextInput
-                  label="Issue/Finding-- Description"
+                  label="Issue/Finding"
                   value={aiData.description}
                   onChange={(v) => onAiFieldChange('description', v)}
                   remark={fieldRemarks.description}

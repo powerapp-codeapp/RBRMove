@@ -197,7 +197,7 @@ export const AuditQueueView: React.FC = () => {
           id: created?.iar_issuesid || `ISSUE-${Date.now().toString().slice(-4)}`,
           title: newIssueData.title || 'New Finding',
           header: newIssueData.title || 'New Finding',
-          criticality: newIssueData.criticality || 'Major',
+          criticality: newIssueData.criticality || '',
           status: newIssueData.status || (statusAction === 'submit' ? 'Pending TC' : 'Pending Staff'),
           currentLevel: newIssueData.status || (statusAction === 'submit' ? 'Pending TC' : 'Pending Staff'),
           createdBy: currentUser?.name || activeRole?.label || 'Auditor',
@@ -210,7 +210,21 @@ export const AuditQueueView: React.FC = () => {
         setJobs(prev =>
           prev.map(j => {
             if (j.id === selectedJobForIssue.id) {
-              const updatedIssues = [...(j.issuesList || []), newIssue];
+              const existingList = j.issuesList || [];
+              const syncedSiblings =
+                newIssue.status === 'Ready for Director Submission'
+                  ? existingList.map((sib: any) =>
+                      sib.status === 'Review Completed Manager' ||
+                      sib.status === 'Manager Completed (Waiting for Other Issues)'
+                        ? {
+                            ...sib,
+                            status: 'Ready for Director Submission',
+                            currentLevel: 'Ready for Director Submission',
+                          }
+                        : sib
+                    )
+                  : existingList;
+              const updatedIssues = [...syncedSiblings, newIssue];
               return {
                 ...j,
                 status: j.status === 'Not Started' ? 'In Progress' : j.status,

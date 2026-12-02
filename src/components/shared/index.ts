@@ -2,8 +2,13 @@
 export { SharedTextInput } from './inputs/SharedTextInput';
 export type { SharedTextInputProps } from './inputs/SharedTextInput';
 
-export { SharedRichTextInput } from './inputs/SharedRichTextInput';
-export type { SharedRichTextInputProps } from './inputs/SharedRichTextInput';
+export { SharedRichTextInput, RichTextToolbar } from './inputs/SharedRichTextInput';
+export type {
+  SharedRichTextInputProps,
+  RichTextToolbarProps,
+  RichTextToolbarOptions,
+  FontSizeOption,
+} from './inputs/SharedRichTextInput';
 
 export { SharedAiRichTextInput } from './inputs/SharedAiRichTextInput';
 export type { SharedAiRichTextInputProps } from './inputs/SharedAiRichTextInput';

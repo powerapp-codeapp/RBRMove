@@ -1,8 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { GuidelinesDrawer } from './GuidelinesDrawer';
-import { getRoleDetails } from '../utils/reportingWorkflowEngine';
+import { getRoleDetails, getUserRoleOnEngagement } from '../utils/reportingWorkflowEngine';
 import type { CriticalityLevel, Issue } from '../../../types/dataverse.types';
-import { SharedConfirmDialog } from '../../../components/shared';
+import { SharedConfirmDialog, SharedToast } from '../../../components/shared';
 
 // Dataverse SDK Services & AI Flows
 import { AIIssueGenerationService } from '../../../generated/services/AIIssueGenerationService';
@@ -62,11 +62,31 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       return job.testProcedures.map((tp: any) => ({
         value: tp.code || tp.id,
         label: tp.name ? `${tp.code || tp.id}: ${tp.name}` : (tp.fullName || tp.code || tp.id),
-        function: tp.function || 'IT',
+        function: tp.function || '',
         id: tp.id,
       }));
     }
     return [];
+  }, [job]);
+
+  // Resolve default Function (IT vs FinOps) strictly from user's assigned role on this engagement
+  const resolvedDefaultFunction: 'IT' | 'FinOps' = useMemo(() => {
+    const engRole = job
+      ? getUserRoleOnEngagement(job, currentUser?.email, currentUser?.userId, currentUser?.name) || userRole
+      : userRole;
+    const roleDomain = getRoleDetails(engRole).domain;
+    if (roleDomain === 'FinOps') return 'FinOps';
+    if (roleDomain === 'IT') return 'IT';
+    return defaultFunction;
+  }, [job, currentUser, userRole, defaultFunction]);
+
+  // Auto-calculate sequential Report Reference as active engagement issues count + 1
+  const nextReportRefNumber = useMemo(() => {
+    const existingList = Array.isArray(job?.issuesList) ? job.issuesList : [];
+    const activeList = existingList.filter(
+      (iss: any) => !iss.isExcluded && iss.status !== 'Excluded' && iss.status !== 822500009
+    );
+    return activeList.length + 1;
   }, [job]);
 
   // Live System Users for Primary Business Owner (no hardcoded fallback names)
@@ -112,7 +132,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   // ---------------------------------------------------------------------------
   const [testProcedure, setTestProcedure] = useState<string>('');
   const [originalIssue, setOriginalIssue] = useState<string>('');
-  const [selectedFunction, setSelectedFunction] = useState<'IT' | 'FinOps'>(defaultFunction);
+  const [selectedFunction, setSelectedFunction] = useState<'IT' | 'FinOps'>(resolvedDefaultFunction);
 
   // ---------------------------------------------------------------------------
   // Stage 2 Extended & Additional Fields State
@@ -129,14 +149,14 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const [accountableFunction, setAccountableFunction] = useState<string>('');
 
   // Classifications & Taxonomies
-  const [criticality, setCriticality] = useState<CriticalityLevel>('Major');
+  const [criticality, setCriticality] = useState<CriticalityLevel>('' as CriticalityLevel);
   const [processArea, setProcessArea] = useState<string>('');
   const [issueType, setIssueType] = useState<string>('');
   const [issueCauseType, setRootCauseType] = useState<string>('');
   const [issueSource, setIssueSource] = useState<string>('');
   const [keyTheme, setKeyTheme] = useState<string>('');
-  const [repeatFinding, setRepeatFinding] = useState<string>('No');
-  const [soxReportable, setSoxReportable] = useState<string>('No');
+  const [repeatFinding, setRepeatFinding] = useState<string>('');
+  const [soxReportable, setSoxReportable] = useState<string>('');
 
   // Enterprise Scope
   const [impactedRegion, setImpactedRegion] = useState<string>('');
@@ -150,7 +170,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const [summaryFinding, setSummaryFinding] = useState<string>('');
   const [exceptionRemedComments, setExceptionRemedComments] = useState<string>('');
   const [properties, setProperties] = useState<string>('');
-  const [reportReference, setReportReference] = useState<number | string>(1);
+  const [reportReference, setReportReference] = useState<number | string>(nextReportRefNumber);
   const [findingOwners, setFindingOwners] = useState<string[]>([]);
   const [recommendationTitle, setRecommendationTitle] = useState<string>('');
   const [recommendationDetails, setRecommendationDetails] = useState<string>('');
@@ -291,6 +311,13 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   // Guidelines left drawer state
   const [isGuidelinesDrawerOpen, setIsGuidelinesDrawerOpen] = useState<boolean>(false);
 
+  // Validation toast state
+  const [validationToast, setValidationToast] = useState<{
+    title: string;
+    description: string;
+    severity?: 'warning' | 'error' | 'info' | 'success';
+  } | null>(null);
+
   // Field selection for comparison / hybrid merge: 'candidate' | 'previous'
   const [selectedComparisonVersions, setSelectedComparisonVersions] = useState<
     Record<keyof AiFields, 'candidate' | 'previous'>
@@ -313,13 +340,13 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     nonComplianceReferences: '',
   });
 
-  // Automatically adjust default function when a test procedure is picked
+  // Automatically adjust default function when a test procedure explicitly specifies one
   const handleTestProcedureChange = (val: string) => {
     setTestProcedure(val);
     setIsBannerDismissed(false);
     const found = testProcedureOptions.find((o) => o.value === val);
-    if (found?.function) {
-      setSelectedFunction(found.function as 'IT' | 'FinOps');
+    if (found?.function === 'IT' || found?.function === 'FinOps') {
+      setSelectedFunction(found.function);
     }
   };
 
@@ -350,7 +377,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     if (open) {
       setTestProcedure(testProcedureOptions[0]?.value || '');
       setOriginalIssue('');
-      setSelectedFunction(defaultFunction);
+      setSelectedFunction(resolvedDefaultFunction);
       setIsAdditionalOpen(false);
 
       // Governance & Contacts blank reset
@@ -360,14 +387,14 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       setAccountableFunction('');
 
       // Classifications & Taxonomies blank reset
-      setCriticality('Major');
+      setCriticality('' as CriticalityLevel);
       setProcessArea('');
       setIssueType('');
       setRootCauseType('');
       setIssueSource('');
       setKeyTheme('');
-      setRepeatFinding('No');
-      setSoxReportable('No');
+      setRepeatFinding('');
+      setSoxReportable('');
 
       // Scope blank reset
       setImpactedRegion('');
@@ -381,7 +408,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       setSummaryFinding('');
       setExceptionRemedComments('');
       setProperties('');
-      setReportReference(1);
+      setReportReference(nextReportRefNumber);
       setFindingOwners([]);
       setRecommendationTitle('');
       setRecommendationDetails('');
@@ -420,7 +447,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         nonComplianceReferences: '',
       });
     }
-  }, [open, testProcedureOptions, defaultFunction]);
+  }, [open, testProcedureOptions, resolvedDefaultFunction, nextReportRefNumber]);
 
   // Corporate Synthesis Generator (Local Fallback for Resilience)
   const synthesizeLocalDraft = (
@@ -432,7 +459,12 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   ): AiFields => {
     const selectedProc = testProcedureOptions.find((p) => p.value === procCode);
     const procTitle = selectedProc ? selectedProc.label.replace(/^TP-\d+:\s*/, '') : 'Audit Review';
-    const textLower = (issueText || '').toLowerCase();
+    const cleanIssueText = String(issueText || '')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const textLower = cleanIssueText.toLowerCase();
 
     let citation = 'Standard S-15: Security Architecture & Operational Governance';
     let stdCode = 'STD-IAPP-S15';
@@ -458,7 +490,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
 
     return {
       updatedIssueHeader: `${procCode ? `${procCode}: ` : ''}Inadequate Controls over ${procTitle}${headerRemark}`,
-      description: `During field audit testing of ${procTitle} for the ${resolvedEngagementName} environment, audit identified that ${issueText.trim()}.\n\nApplicable Standard Citation: Under Johnson & Johnson ${citation} (${stdCode}), operational environments must maintain continuous verifiable evidence of compliance.${descRemark}`,
+      description: `During field audit testing of ${procTitle} for the ${resolvedEngagementName} environment, audit identified that ${cleanIssueText}.\n\nApplicable Standard Citation: Under Johnson & Johnson ${citation} (${stdCode}), operational environments must maintain continuous verifiable evidence of compliance.${descRemark}`,
       rootCause: `Systemic governance and automated synchronization gaps${processArea ? ` in ${processArea}` : ''}. Root cause analysis indicates lack of scheduled exception monitoring feeds and absence of secondary verification protocols under the ${func} operating model.${rootRemark}`,
       impact: `Criticality rated as ${criticality}. Uncontrolled variance exposes the operational environment to potential compliance citations, unauthorized data modification, and SOX/GxP regulatory escalation.${impactRemark}`,
       recommendation: `1. Implement automated real-time exception alerting and scheduled synchronization for ${procTitle}.\n2. Establish mandatory dual-custody authorization for configuration overrides within ${func} operations.\n3. Conduct retrospective audit reconciliations on a quarterly basis.${recRemark}`,
@@ -812,6 +844,59 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     setFieldRemarks((prev) => ({ ...prev, [key]: remarkVal }));
   };
 
+  // Helper to detect meaningful non-empty content inside HTML or plain text
+  const hasRichText = (val?: string | null): boolean => {
+    if (!val) return false;
+    const stripped = String(val)
+      .replace(/<[^>]*>/g, '')
+      .replace(/&nbsp;/gi, ' ')
+      .trim();
+    return stripped.length > 0;
+  };
+
+  // Validate mandatory stage-gate fields before saving or submitting
+  const validateBeforeSaveOrSubmit = (action: 'draft' | 'submit'): string | null => {
+    if (!testProcedure) {
+      return 'Please select a Test Procedure.';
+    }
+    if (!hasRichText(originalIssue)) {
+      return 'Please enter the Original Issue narrative.';
+    }
+    if (action !== 'submit') {
+      return null;
+    }
+
+    const { baseRole } = getRoleDetails(userRole);
+    const hasBizResponse = hasRichText(managementResponse);
+
+    // Manager submitting WITHOUT Business Management Response -> Pending Business Manager
+    if (baseRole === 'manager' && !hasBizResponse) {
+      const missing: string[] = [];
+      if (!primaryBusinessOwner) missing.push('Accountable contact');
+      if (!initialAgreedRemediationDate) missing.push('Initial agreed remediation date');
+      if (missing.length > 0) {
+        setIsAdditionalOpen(true);
+        return `Before submitting to Business, please fill in: ${missing.join(', ')}.`;
+      }
+      return null;
+    }
+
+    // Manager / Director / VP submitting WITH Business Management Response -> Manager Review Completion / Director / VP
+    if ((baseRole === 'manager' || baseRole === 'director' || baseRole === 'vp') && hasBizResponse) {
+      const missing: string[] = [];
+      if (!criticality) missing.push('Rating');
+      if (!primaryBusinessOwner) missing.push('Accountable contact');
+      if (!initialAgreedRemediationDate) missing.push('Initial agreed remediation date');
+      if (!reasonToAddManagementResponse.trim()) missing.push('Reason to add Management Response');
+      if (missing.length > 0) {
+        setIsAdditionalOpen(true);
+        return `Before completing review submission with a Management Response, please fill in: ${missing.join(', ')}.`;
+      }
+    }
+
+    return null;
+  };
+
   // Resolve creator-driven initial review status per updated requirements
   const resolveTargetStatus = (action: 'draft' | 'submit'): string => {
     const { baseRole } = getRoleDetails(userRole);
@@ -820,29 +905,83 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     const isDirector = baseRole === 'director';
     const isVP = baseRole === 'vp';
 
+    const activeSiblings = (job?.issuesList || []).filter(
+      (iss: any) => !iss.isExcluded && iss.status !== 'Excluded' && iss.status !== 822500009
+    );
+    const hasBizResponse = hasRichText(managementResponse);
+
     if (action === 'draft') {
       if (isTC) return 'In progress TC';
       if (isManager) return 'In Progress Manager';
-      if (isDirector) return 'Pending Director';
-      if (isVP) return 'Pending VP';
+      if (isDirector) {
+        const allSiblingsAtDirector = activeSiblings.every(
+          (iss: any) => iss.status === 'Pending Director'
+        );
+        return allSiblingsAtDirector ? 'Pending Director' : 'Pending Manager';
+      }
+      if (isVP) {
+        const allSiblingsAtVP = activeSiblings.every(
+          (iss: any) => iss.status === 'Pending VP'
+        );
+        return allSiblingsAtVP ? 'Pending VP' : 'Pending Manager';
+      }
       return 'In progress Staff';
     } else {
       if (isTC) return 'Pending Manager';
+
       if (isManager) {
-        // If manager submits, check if other active sibling issues in the engagement are pending
-        const otherIssues = job?.issuesList || [];
-        const hasOtherIncompleteIssues = otherIssues.some(
-          (iss: any) => !iss.isExcluded && iss.status !== 'Completed' && !iss.status?.includes('Director')
+        if (!hasBizResponse) {
+          return 'Pending Business Manager';
+        }
+        const hasOtherIncompleteIssues = activeSiblings.some(
+          (iss: any) =>
+            iss.status !== 'Review Completed Manager' &&
+            iss.status !== 'Manager Completed (Waiting for Other Issues)' &&
+            iss.status !== 'Ready for Director Submission' &&
+            iss.status !== 'Pending Director' &&
+            iss.status !== 'Pending VP' &&
+            iss.status !== 'Completed' &&
+            iss.status !== 'Signed Off'
         );
         return hasOtherIncompleteIssues ? 'Review Completed Manager' : 'Ready for Director Submission';
       }
-      if (isDirector) return 'Pending Business Manager';
+
+      if (isDirector) {
+        if (!hasBizResponse) {
+          return 'Pending Manager';
+        }
+        const allSiblingsAtDirector = activeSiblings.every(
+          (iss: any) => iss.status === 'Pending Director'
+        );
+        return allSiblingsAtDirector ? 'Pending Director' : 'Review Completed Manager';
+      }
+
+      if (isVP) {
+        if (!hasBizResponse) {
+          return 'Pending Manager';
+        }
+        const allSiblingsAtVP = activeSiblings.every(
+          (iss: any) => iss.status === 'Pending VP'
+        );
+        return allSiblingsAtVP ? 'Pending VP' : 'Review Completed Manager';
+      }
+
       return 'Pending TC';
     }
   };
 
   // Save Finding (either as draft or submit)
   const handleSaveFinding = async (action: 'draft' | 'submit' = 'draft', isManualDraft = false) => {
+    const validationErr = validateBeforeSaveOrSubmit(action);
+    if (validationErr) {
+      setValidationToast({
+        title: 'Mandatory Fields Required',
+        description: validationErr,
+        severity: 'warning',
+      });
+      return;
+    }
+
     const selectedProc = testProcedureOptions.find((p) => p.value === testProcedure);
     const procTitle = selectedProc ? selectedProc.label.replace(/^TP-\d+:\s*/, '') : 'Audit Review';
 
@@ -881,7 +1020,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         originalIssue: originalIssue.trim(),
         rootCause: aiData.rootCause.trim() || `${issueCauseType || 'Variance'} identified during fieldwork.`,
         rootCauseType: issueCauseType,
-        impact: aiData.impact.trim() || `Operational criticality categorized as ${criticality}.`,
+        impact: aiData.impact.trim() || `Operational criticality categorized as ${criticality || 'Pending'}.`,
         recommendation: aiData.recommendation.trim() || 'Remediate identified control variance.',
         nonComplianceReferences: aiData.nonComplianceReferences.trim(),
         activeAiVersionNumber: isAiGenerated ? currentVersionNumber : 1,
@@ -899,8 +1038,8 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         businessContactName: primaryOwnerObj?.label || undefined,
         accountableContact: primaryOwnerObj?.label || undefined,
         businessManagementReason: reasonToAddManagementResponse || undefined,
-        repeatFinding,
-        soxReportable,
+        repeatFinding: repeatFinding || undefined,
+        soxReportable: soxReportable || undefined,
         issueType,
         issueSource,
         keyTheme,
@@ -915,8 +1054,8 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         summaryFinding: summaryFinding.trim() || undefined,
         exceptionRemedComments: exceptionRemedComments.trim() || undefined,
         properties: properties || undefined,
-        reportRef: reportReference ? Number(reportReference) : 1,
-        reportReference: reportReference ? Number(reportReference) : 1,
+        reportRef: reportReference ? Number(reportReference) : nextReportRefNumber,
+        reportReference: reportReference ? Number(reportReference) : nextReportRefNumber,
         findingOwners: findingOwners.map((id) => {
           const user = systemUsers.find((u) => u.value === id);
           return {
@@ -967,6 +1106,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     }
 
     setIsConfirmDialogOpen(false);
+    setValidationToast(null);
     setIsFullScreen(false);
     setIsAiGenerated(false);
     setIsAiLoading(false);
@@ -1102,7 +1242,6 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
           additionalFieldsState={additionalFieldsState}
           isAiLoading={isAiLoading}
           onGenerateAi={handleGenerateAi}
-          onSaveDraft={() => handleSaveFinding('draft', true)}
         />
 
         <SharedConfirmDialog
@@ -1188,6 +1327,16 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       <GuidelinesDrawer
         open={isGuidelinesDrawerOpen}
         onClose={() => setIsGuidelinesDrawerOpen(false)}
+      />
+
+      <SharedToast
+        open={!!validationToast}
+        onClose={() => setValidationToast(null)}
+        title={validationToast?.title}
+        description={validationToast?.description}
+        severity={validationToast?.severity || 'warning'}
+        position="top-right"
+        duration={5000}
       />
     </>
   );

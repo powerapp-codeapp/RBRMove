@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import type { Issue, AuditTrailLog } from '../../../types/dataverse.types';
 import { WorkflowModal } from './WorkflowModal';
-import { AiVersionCompareDialog } from './AiVersionCompareDialog';
+import { AiVersionCompareModal, type AiFields } from './AiVersionCompareModal';
+import { synthesizeAiDraft } from '../utils/aiSynthesisHelper';
 import { CreateIssueDialog } from './CreateIssueDialog';
 import { IssueLogsDialog } from './IssueLogsDialog';
 import { CallbackModal } from './CallbackModal';
@@ -124,6 +125,57 @@ export const StudioDialogContainer: React.FC<StudioDialogContainerProps> = ({
     resolvedEngagementId ||
     'Audit Report';
 
+  const [previousAiData, setPreviousAiData] = useState<AiFields | null>(null);
+  const [candidateAiData, setCandidateAiData] = useState<AiFields | null>(null);
+  const [selectedComparisonVersions, setSelectedComparisonVersions] = useState<
+    Record<keyof AiFields, 'candidate' | 'previous'>
+  >({
+    updatedIssueHeader: 'candidate',
+    description: 'candidate',
+    rootCause: 'candidate',
+    impact: 'candidate',
+    recommendation: 'candidate',
+    nonComplianceReferences: 'candidate',
+  });
+
+  useEffect(() => {
+    if (isAiCompareOpen && selectedIssue) {
+      const prev: AiFields = {
+        updatedIssueHeader: selectedIssue.title || '',
+        description: selectedIssue.issueNarrative || selectedIssue.description || selectedIssue.issue || '',
+        rootCause: selectedIssue.rootCause || '',
+        impact: selectedIssue.impact || '',
+        recommendation: selectedIssue.recommendation || '',
+        nonComplianceReferences: selectedIssue.nonComplianceReferences || '',
+      };
+      setPreviousAiData(prev);
+
+      const funcTrack: 'IT' | 'FinOps' =
+        String(selectedIssue.function || selectedIssue.tech || '').toUpperCase().includes('FIN')
+          ? 'FinOps'
+          : 'IT';
+      const synthesized = synthesizeAiDraft(
+        selectedIssue.testProcedureCode || '',
+        selectedIssue.originalIssue || prev.description || prev.updatedIssueHeader,
+        funcTrack,
+        {},
+        (selectedIssue.activeAiVersionNumber || 1) + 1,
+        selectedIssue.processArea || 'Access Control & IAM',
+        selectedIssue.criticality || 'Major',
+        resolvedEngagementId || 'REP-2026-001'
+      );
+      setCandidateAiData(synthesized);
+      setSelectedComparisonVersions({
+        updatedIssueHeader: 'candidate',
+        description: 'candidate',
+        rootCause: 'candidate',
+        impact: 'candidate',
+        recommendation: 'candidate',
+        nonComplianceReferences: 'candidate',
+      });
+    }
+  }, [isAiCompareOpen, selectedIssue, resolvedEngagementId]);
+
   return (
     <>
       {/* Workflow Modal */}
@@ -137,13 +189,55 @@ export const StudioDialogContainer: React.FC<StudioDialogContainerProps> = ({
         type="audit"
       />
 
-      {/* AI Version Comparison & Merge Dialog */}
+      {/* AI Version Comparison & Merge Modal (Unified Rich Text Compare Dialog) */}
       {selectedIssue && (
-        <AiVersionCompareDialog
+        <AiVersionCompareModal
           open={isAiCompareOpen}
-          onClose={onCloseAiCompare}
-          currentIssue={selectedIssue}
-          onApplyMerge={onApplyAiMerge}
+          currentVersionNumber={selectedIssue.activeAiVersionNumber || 1}
+          previousAiData={previousAiData}
+          candidateAiData={candidateAiData}
+          selectedComparisonVersions={selectedComparisonVersions}
+          onSelectVersion={(field, ver) =>
+            setSelectedComparisonVersions((prev) => ({ ...prev, [field]: ver }))
+          }
+          onEditPreviousField={(field, val) =>
+            setPreviousAiData((prev) => (prev ? { ...prev, [field]: val } : null))
+          }
+          onEditCandidateField={(field, val) =>
+            setCandidateAiData((prev) => (prev ? { ...prev, [field]: val } : null))
+          }
+          onKeepPrevious={() => {
+            if (previousAiData) {
+              onApplyAiMerge({
+                title: previousAiData.updatedIssueHeader,
+                issueNarrative: previousAiData.description,
+                description: previousAiData.description,
+                rootCause: previousAiData.rootCause,
+                impact: previousAiData.impact,
+                recommendation: previousAiData.recommendation,
+                nonComplianceReferences: previousAiData.nonComplianceReferences,
+              });
+            }
+            onCloseAiCompare();
+          }}
+          onKeepSelected={() => {
+            if (previousAiData && candidateAiData) {
+              const pick = (k: keyof AiFields) =>
+                selectedComparisonVersions[k] === 'candidate' ? candidateAiData[k] : previousAiData[k];
+              const desc = pick('description');
+              onApplyAiMerge({
+                title: pick('updatedIssueHeader'),
+                issueNarrative: desc,
+                description: desc,
+                rootCause: pick('rootCause'),
+                impact: pick('impact'),
+                recommendation: pick('recommendation'),
+                nonComplianceReferences: pick('nonComplianceReferences'),
+              });
+            }
+            onCloseAiCompare();
+          }}
+          onDiscard={onCloseAiCompare}
         />
       )}
 

@@ -5,7 +5,8 @@ import { SharedTooltip } from '../../../components/shared';
 import { MessageSquare, PanelLeftOpen } from 'lucide-react';
 import { synthesizeAiDraft } from '../utils/aiSynthesisHelper';
 import { getRoleDetails, isITIssue } from '../utils/reportingWorkflowEngine';
-import { AiVersionCompareDialog, type AiCompareFieldData } from './AiVersionCompareDialog';
+import { AiVersionCompareModal, type AiFields } from './AiVersionCompareModal';
+import { AIIssueGenerationService } from '../../../generated/services/AIIssueGenerationService';
 import { GuidelinesDrawer } from './GuidelinesDrawer';
 import {
   BusinessOwnerCommentsDrawer,
@@ -38,6 +39,8 @@ import {
 interface FindingWorkpaperCardProps {
   issue: Issue;
   onUpdateIssue: (updated: Issue) => void;
+  onSaveWorkpaper?: (updated: Issue) => Promise<void> | void;
+  persistedSaveTick?: number;
   onOpenAiCompare?: () => void;
   onOpenLogs: () => void;
   onOpenWorkflow?: () => void;
@@ -76,6 +79,8 @@ interface FindingWorkpaperCardProps {
 export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   issue,
   onUpdateIssue,
+  onSaveWorkpaper,
+  persistedSaveTick = 0,
   onOpenAiCompare: _onOpenAiCompare,
   onOpenLogs,
   onOpenWorkflow,
@@ -134,20 +139,27 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     actionLabel: string;
     targetStatus: IssueStatus;
   } | null>(null);
+  const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
+
+  useEffect(() => {
+    setHasUnsavedEdits(false);
+  }, [issue.id, persistedSaveTick]);
 
   const getStatusTier = (status?: string): number => {
     const s = (status || '').toLowerCase().trim();
     if (!s || s.includes('staff') || s.includes('draft') || s.includes('auditor')) return 1;
-    if (s.includes('tc') || s.includes('coordinator')) return 2;
-    if (s.includes('manager') || s.includes('mgr') || s.includes('waiting for other issues')) return 3;
-    if (s.includes('ready for director') || s.includes('pending director')) return 4;
-    if (s.includes('business')) return 4.5;
+    if ((s.includes('tc') || s.includes('coordinator')) && !s.includes('manager')) return 2;
+    if (s.includes('business')) return 3.5;
+    if (s.includes('ready for director') || s.includes('manager') || s.includes('mgr') || s.includes('waiting for other issues')) return 3;
+    if (s.includes('director')) return 4;
     if (s.includes('vp')) return 5;
     if (s.includes('completed') || s.includes('signed off')) return 6;
     return 1;
   };
 
   const getUserTier = (roleStr?: string): number => {
+    const rLower = (roleStr || '').trim().toLowerCase();
+    if (rLower.includes('admin')) return 99;
     const roleDetails = getRoleDetails(roleStr);
     const base = roleDetails.baseRole;
     if (base === 'admin') return 99;
@@ -155,13 +167,120 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     if (base === 'director') return 4;
     if (base === 'manager') return 3;
     if (base === 'team-coordinator') return 2;
+    if (base === 'primary-business-contact') return 0;
     return 1;
   };
 
+  const statusNorm = (issue.status || '').toLowerCase().trim();
   const issueTier = getStatusTier(issue.status);
   const userTier = getUserTier(userRole || currentUser?.role);
   const isUserAdmin = Boolean(currentUser?.isAdmin || isAdmin || userTier === 99);
   const isFurtherStage = !isUserAdmin && issueTier > userTier;
+
+  const isExcludedStatus = isExcluded || statusNorm === 'excluded';
+  const isCompletedStatus = statusNorm === 'completed' || statusNorm === 'signed off';
+  const isBusinessStage = statusNorm.includes('business');
+  const isReviewCompletedManager = statusNorm.includes('review completed manager');
+  const isReadyForDirector = statusNorm.includes('ready for director');
+  const isWaitingForOtherIssues = statusNorm.includes('waiting for other issues');
+
+  const isStaffActiveStage =
+    !statusNorm ||
+    statusNorm === 'draft' ||
+    statusNorm === 'drafting' ||
+    statusNorm === 'pending staff' ||
+    statusNorm === 'in progress staff' ||
+    statusNorm === 're-evaluation staff' ||
+    ((statusNorm.includes('staff') || statusNorm.includes('auditor')) &&
+      !isReviewCompletedManager &&
+      !isReadyForDirector &&
+      !isBusinessStage);
+
+  const isTcActiveStage =
+    statusNorm === 'pending tc' ||
+    statusNorm === 'in progress tc' ||
+    statusNorm === 're-evaluation tc' ||
+    ((statusNorm.includes('tc') || statusNorm.includes('coordinator')) &&
+      !statusNorm.includes('manager') &&
+      !isReviewCompletedManager &&
+      !isReadyForDirector &&
+      !isBusinessStage);
+
+  const isManagerActiveStage =
+    !isReviewCompletedManager &&
+    !isReadyForDirector &&
+    !isBusinessStage &&
+    !isWaitingForOtherIssues &&
+    (statusNorm === 'pending manager' ||
+      statusNorm === 'in progress manager' ||
+      statusNorm === 're-evaluation manager' ||
+      statusNorm.includes('manager') ||
+      statusNorm.includes('mgr'));
+
+  const isDirectorActiveStage =
+    !isReadyForDirector &&
+    !isBusinessStage &&
+    (statusNorm === 'pending director' ||
+      statusNorm === 're-evaluation director' ||
+      statusNorm.includes('director'));
+
+  const isVpActiveStage =
+    statusNorm === 'pending vp' ||
+    statusNorm === 're-evaluation vp' ||
+    statusNorm.includes('vp');
+
+  const isStageEditable = useMemo(() => {
+    if (
+      isExcludedStatus ||
+      isCompletedStatus ||
+      isBusinessStage ||
+      isReviewCompletedManager ||
+      isReadyForDirector ||
+      isWaitingForOtherIssues
+    ) {
+      return false;
+    }
+    if (userTier === 0) return false;
+    if (userTier === 99) return true;
+    if (userTier === 1) return isStaffActiveStage;
+    if (userTier === 2) return isTcActiveStage;
+    if (userTier === 3) return isManagerActiveStage;
+    if (userTier === 4) return isDirectorActiveStage;
+    if (userTier === 5) return isVpActiveStage;
+    return false;
+  }, [
+    isExcludedStatus,
+    isCompletedStatus,
+    isBusinessStage,
+    isReviewCompletedManager,
+    isReadyForDirector,
+    isWaitingForOtherIssues,
+    userTier,
+    isStaffActiveStage,
+    isTcActiveStage,
+    isManagerActiveStage,
+    isDirectorActiveStage,
+    isVpActiveStage,
+  ]);
+
+  const isAlreadyInProgressState = useMemo(() => {
+    if (!isStageEditable) return false;
+    if (userTier === 1) return statusNorm === 'in progress staff';
+    if (userTier === 2) return statusNorm === 'in progress tc';
+    if (userTier === 3) return statusNorm === 'in progress manager';
+    if (userTier === 4) return statusNorm === 'pending director';
+    if (userTier === 5) return statusNorm === 'pending vp';
+    if (userTier === 99) {
+      return (
+        statusNorm === 'in progress staff' ||
+        statusNorm === 'in progress tc' ||
+        statusNorm === 'in progress manager' ||
+        statusNorm === 'pending director' ||
+        statusNorm === 'pending vp'
+      );
+    }
+    return false;
+  }, [isStageEditable, userTier, statusNorm]);
 
   const isLocked = Boolean(issue.isLocked);
   const currentUserId = (currentUser?.userId || '').trim().toLowerCase();
@@ -210,7 +329,64 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     (!isLocked || isLockedByCurrentUser) &&
     (!isFurtherStage || isUserAdmin);
 
-  const isFieldDisabled = !canEdit || isExcluded || isFurtherStage || (isLocked && !isLockedByCurrentUser);
+  const isFieldDisabled = !canEdit || isExcluded || !isStageEditable || (isLocked && !isLockedByCurrentUser);
+
+  const canSaveDraft =
+    Boolean(onSaveWorkpaper || onUpdateIssue) &&
+    canEdit &&
+    !isExcluded &&
+    (!isLocked || isLockedByCurrentUser) &&
+    isStageEditable &&
+    (!isAlreadyInProgressState || hasUnsavedEdits);
+
+  const saveTooltip = useMemo(() => {
+    if (!canEdit) {
+      return editRestrictionReason || 'Read-only oversight mode: editing and saving are disabled.';
+    }
+    if (isLocked && !isLockedByCurrentUser) {
+      return `Locked by ${issue.lockedBy?.name || 'another reviewer'}. Cannot save modifications.`;
+    }
+    if (!isStageEditable) {
+      if (isFurtherStage) {
+        return `Read-only: Finding is currently in ${issue.status || 'a higher stage'}. Call back to edit.`;
+      }
+      return `Save is disabled while finding status is "${issue.status || 'current stage'}".`;
+    }
+    if (isAlreadyInProgressState && !hasUnsavedEdits) {
+      return 'All changes saved. Edit any field to enable Save.';
+    }
+    if (hasUnsavedEdits) {
+      return 'Save unsaved changes immediately';
+    }
+    let nextLabel = 'In progress Staff';
+    if (userTier === 2) nextLabel = 'In progress TC';
+    else if (userTier === 3) nextLabel = 'In Progress Manager';
+    else if (userTier === 4) nextLabel = 'Pending Director';
+    else if (userTier === 5) nextLabel = 'Pending VP';
+    else if (userTier === 99) {
+      if (isTcActiveStage) nextLabel = 'In progress TC';
+      else if (isManagerActiveStage) nextLabel = 'In Progress Manager';
+      else if (isDirectorActiveStage) nextLabel = 'Pending Director';
+      else if (isVpActiveStage) nextLabel = 'Pending VP';
+    }
+    return `Save and mark issue as ${nextLabel}`;
+  }, [
+    canEdit,
+    editRestrictionReason,
+    isLocked,
+    isLockedByCurrentUser,
+    issue.lockedBy?.name,
+    isStageEditable,
+    isFurtherStage,
+    issue.status,
+    isAlreadyInProgressState,
+    hasUnsavedEdits,
+    userTier,
+    isTcActiveStage,
+    isManagerActiveStage,
+    isDirectorActiveStage,
+    isVpActiveStage,
+  ]);
 
   const canExclude =
     canEdit &&
@@ -495,8 +671,18 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     }));
   };
 
-  const [previousAiData, setPreviousAiData] = useState<AiCompareFieldData | null>(null);
-  const [candidateAiData, setCandidateAiData] = useState<AiCompareFieldData | null>(null);
+  const [previousAiData, setPreviousAiData] = useState<AiFields | null>(null);
+  const [candidateAiData, setCandidateAiData] = useState<AiFields | null>(null);
+  const [selectedComparisonVersions, setSelectedComparisonVersions] = useState<
+    Record<keyof AiFields, 'candidate' | 'previous'>
+  >({
+    updatedIssueHeader: 'candidate',
+    description: 'candidate',
+    rootCause: 'candidate',
+    impact: 'candidate',
+    recommendation: 'candidate',
+    nonComplianceReferences: 'candidate',
+  });
   const [fieldRemarks, setFieldRemarks] = useState<FieldRemarksState>({
     title: '',
     issueNarrative: '',
@@ -635,8 +821,8 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     if (isFieldDisabled) return;
     setIsAiLoadingLocal(true);
 
-    const prev: AiCompareFieldData = {
-      title: issue.title || '',
+    const prev: AiFields = {
+      updatedIssueHeader: issue.title || '',
       description: issue.issueNarrative || issue.description || issue.issue || '',
       rootCause: issue.rootCause || '',
       impact: issue.impact || '',
@@ -645,41 +831,156 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     };
     setPreviousAiData(prev);
 
-    await new Promise((res) => setTimeout(res, 800));
-
     const nextVer = (issue.activeAiVersionNumber || 1) + 1;
-    const synthesized = synthesizeAiDraft(
-      issue.testProcedureCode || '',
-      currentOriginalIssue,
-      currentFunction,
-      {
-        updatedIssueHeader: fieldRemarks.title,
-        description: fieldRemarks.issueNarrative,
-        rootCause: fieldRemarks.rootCause,
-        impact: fieldRemarks.impact,
-        recommendation: fieldRemarks.recommendation,
-      },
-      nextVer
-    );
+    let candidate: AiFields | null = null;
 
-    const candidate: AiCompareFieldData = {
-      title: synthesized.updatedIssueHeader,
-      description: synthesized.description,
-      rootCause: synthesized.rootCause,
-      impact: synthesized.impact,
-      recommendation: synthesized.recommendation,
-      nonComplianceReferences: synthesized.nonComplianceReferences || issue.nonComplianceReferences || '',
-    };
+    try {
+      const cleanOrig = currentOriginalIssue
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      const flowRes: any = await AIIssueGenerationService.Run({
+        text: issue.engagementId || issue.jobId || 'Engagement',
+        text_1: issue.engagementId || issue.jobId || '',
+        text_2: `${issue.engagementId || issue.jobId || 'ENG'}_${Date.now()}`,
+        text_3: issue.id || `GEN-${Date.now().toString().slice(-6)}`,
+        boolean: currentFunction === 'IT',
+        text_4: cleanOrig,
+        text_5: 'Regeneration',
+        text_7: JSON.stringify({
+          criticality: issue.criticality,
+          processArea: issue.processArea,
+          remarks: fieldRemarks,
+        }),
+      });
+
+      if (flowRes?.data?.generateoutput) {
+        const rawOutput = flowRes.data.generateoutput;
+        const parsed = typeof rawOutput === 'string' ? JSON.parse(rawOutput) : rawOutput;
+        const resp = parsed?.response || parsed;
+        if (resp && (resp.issue_header || resp.rectified_issue)) {
+          candidate = {
+            updatedIssueHeader: resp.issue_header || '',
+            description: resp.rectified_issue || '',
+            rootCause: resp.root_cause || '',
+            impact: resp.impact || '',
+            recommendation: resp.recommendations || '',
+            nonComplianceReferences:
+              typeof resp.non_compliance_references === 'string'
+                ? resp.non_compliance_references
+                : JSON.stringify(resp.non_compliance_references || issue.nonComplianceReferences || ''),
+          };
+        }
+      }
+    } catch {
+      // Fallback to local synthesizer when flow is unavailable
+    }
+
+    if (!candidate) {
+      await new Promise((res) => setTimeout(res, 800));
+      const synthesized = synthesizeAiDraft(
+        issue.testProcedureCode || '',
+        currentOriginalIssue,
+        currentFunction,
+        {
+          updatedIssueHeader: fieldRemarks.title,
+          description: fieldRemarks.issueNarrative,
+          rootCause: fieldRemarks.rootCause,
+          impact: fieldRemarks.impact,
+          recommendation: fieldRemarks.recommendation,
+        },
+        nextVer,
+        issue.processArea || 'Access Control & IAM',
+        issue.criticality || 'Major',
+        issue.engagementId || issue.jobId || 'REP-2026-001'
+      );
+
+      candidate = {
+        updatedIssueHeader: synthesized.updatedIssueHeader,
+        description: synthesized.description,
+        rootCause: synthesized.rootCause,
+        impact: synthesized.impact,
+        recommendation: synthesized.recommendation,
+        nonComplianceReferences: synthesized.nonComplianceReferences || issue.nonComplianceReferences || '',
+      };
+    }
+
     setCandidateAiData(candidate);
+    setSelectedComparisonVersions({
+      updatedIssueHeader: 'candidate',
+      description: 'candidate',
+      rootCause: 'candidate',
+      impact: 'candidate',
+      recommendation: 'candidate',
+      nonComplianceReferences: 'candidate',
+    });
 
     setIsAiLoadingLocal(false);
     setIsCompareOpen(true);
   };
 
-  const handleApplyAiMerge = (merged: AiCompareFieldData) => {
+  const handleKeepPreviousVersion = () => {
+    if (previousAiData) {
+      setHasUnsavedEdits(true);
+      onUpdateIssue({
+        ...issue,
+        title: previousAiData.updatedIssueHeader,
+        issueNarrative: previousAiData.description,
+        description: previousAiData.description,
+        rootCause: previousAiData.rootCause,
+        impact: previousAiData.impact,
+        recommendation: previousAiData.recommendation,
+        nonComplianceReferences: previousAiData.nonComplianceReferences ?? issue.nonComplianceReferences,
+      });
+    }
+    setLastGeneratedParams({
+      originalIssue: currentOriginalIssue,
+      function: currentFunction,
+      testProcedureCode: currentTestProc,
+    });
+    setIsBannerDismissed(true);
+    setIsCompareOpen(false);
+  };
+
+  const handleApplyAiMerge = () => {
+    if (!previousAiData || !candidateAiData) {
+      setIsCompareOpen(false);
+      return;
+    }
+
+    const merged: AiFields = {
+      updatedIssueHeader:
+        selectedComparisonVersions.updatedIssueHeader === 'candidate'
+          ? candidateAiData.updatedIssueHeader
+          : previousAiData.updatedIssueHeader,
+      description:
+        selectedComparisonVersions.description === 'candidate'
+          ? candidateAiData.description
+          : previousAiData.description,
+      rootCause:
+        selectedComparisonVersions.rootCause === 'candidate'
+          ? candidateAiData.rootCause
+          : previousAiData.rootCause,
+      impact:
+        selectedComparisonVersions.impact === 'candidate'
+          ? candidateAiData.impact
+          : previousAiData.impact,
+      recommendation:
+        selectedComparisonVersions.recommendation === 'candidate'
+          ? candidateAiData.recommendation
+          : previousAiData.recommendation,
+      nonComplianceReferences:
+        selectedComparisonVersions.nonComplianceReferences === 'candidate'
+          ? candidateAiData.nonComplianceReferences
+          : previousAiData.nonComplianceReferences,
+    };
+
+    setHasUnsavedEdits(true);
     onUpdateIssue({
       ...issue,
-      title: merged.title,
+      title: merged.updatedIssueHeader,
       issueNarrative: merged.description,
       description: merged.description,
       rootCause: merged.rootCause,
@@ -697,8 +998,19 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     setIsCompareOpen(false);
   };
 
+  const handleDiscardCompare = () => {
+    setLastGeneratedParams({
+      originalIssue: currentOriginalIssue,
+      function: currentFunction,
+      testProcedureCode: currentTestProc,
+    });
+    setIsBannerDismissed(true);
+    setIsCompareOpen(false);
+  };
+
   const handleFieldChange = (field: keyof Issue, value: any) => {
     if (isFieldDisabled) return;
+    setHasUnsavedEdits(true);
     onUpdateIssue({
       ...issue,
       [field]: value,
@@ -869,23 +1181,33 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   }
 
   const handleSaveDraft = () => {
+    if (!canSaveDraft) return;
+
     let nextDraftStatus = 'In progress Staff';
     if (userTier === 2) nextDraftStatus = 'In progress TC';
-    else if (userTier === 3) nextDraftStatus = 'In progress Manager';
+    else if (userTier === 3) nextDraftStatus = 'In Progress Manager';
     else if (userTier === 4) nextDraftStatus = 'Pending Director';
     else if (userTier === 5) nextDraftStatus = 'Pending VP';
     else if (userTier === 99) {
-      const s = (issue.status || '').toLowerCase();
-      if (s.includes('tc')) nextDraftStatus = 'In progress TC';
-      else if (s.includes('manager')) nextDraftStatus = 'In progress Manager';
+      if (isTcActiveStage) nextDraftStatus = 'In progress TC';
+      else if (isManagerActiveStage) nextDraftStatus = 'In Progress Manager';
+      else if (isDirectorActiveStage) nextDraftStatus = 'Pending Director';
+      else if (isVpActiveStage) nextDraftStatus = 'Pending VP';
       else nextDraftStatus = 'In progress Staff';
     }
 
-    onUpdateIssue({
+    setHasUnsavedEdits(false);
+    const updatedIssue: Issue = {
       ...issue,
-      status: nextDraftStatus as any,
-      workflowRemarks: `Saved as draft (${nextDraftStatus}) by ${currentUser?.name || 'Reviewer'}`
-    });
+      status: nextDraftStatus as IssueStatus,
+      workflowRemarks: `Saved as draft (${nextDraftStatus}) by ${currentUser?.name || 'Reviewer'}`,
+    };
+
+    if (onSaveWorkpaper) {
+      void onSaveWorkpaper(updatedIssue);
+    } else {
+      onUpdateIssue(updatedIssue);
+    }
   };
 
   return (
@@ -911,6 +1233,9 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
         isCrossFunction={isCrossFunction}
         editRestrictionReason={editRestrictionReason}
         isFurtherStage={isFurtherStage}
+        isStageEditable={isStageEditable}
+        canSaveDraft={canSaveDraft}
+        saveTooltip={saveTooltip}
         userTier={userTier}
         userRole={userRole}
         canCallBack={canCallBack}
@@ -1044,14 +1369,25 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
         onSave={handleSaveBizOnBehalf}
       />
 
-      {/* AI Version Compare Modal */}
-      <AiVersionCompareDialog
+      {/* AI Version Compare Modal (Same Rich Text Compare Dialog as Draft Issues) */}
+      <AiVersionCompareModal
         open={isCompareOpen}
-        onClose={() => setIsCompareOpen(false)}
-        previousData={previousAiData || undefined}
-        candidateData={candidateAiData || undefined}
-        currentIssue={issue}
-        onApplyMerge={handleApplyAiMerge}
+        currentVersionNumber={issue.activeAiVersionNumber || 1}
+        previousAiData={previousAiData}
+        candidateAiData={candidateAiData}
+        selectedComparisonVersions={selectedComparisonVersions}
+        onSelectVersion={(field, ver) =>
+          setSelectedComparisonVersions((prev) => ({ ...prev, [field]: ver }))
+        }
+        onEditPreviousField={(field, val) =>
+          setPreviousAiData((prev) => (prev ? { ...prev, [field]: val } : null))
+        }
+        onEditCandidateField={(field, val) =>
+          setCandidateAiData((prev) => (prev ? { ...prev, [field]: val } : null))
+        }
+        onKeepPrevious={handleKeepPreviousVersion}
+        onKeepSelected={handleApplyAiMerge}
+        onDiscard={handleDiscardCompare}
       />
 
       {/* Workflow Transition with Remarks Modal */}

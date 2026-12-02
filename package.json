@@ -15,6 +15,11 @@
     "@microsoft/power-apps": "^1.2.5",
     "@mui/icons-material": "^9.4.0",
     "@mui/material": "^9.4.0",
+    "@tiptap/extension-text-style": "^3.35.1",
+    "@tiptap/extensions": "^3.35.1",
+    "@tiptap/pm": "^3.35.1",
+    "@tiptap/react": "^3.35.1",
+    "@tiptap/starter-kit": "^3.35.1",
     "lucide-react": "^1.48.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"

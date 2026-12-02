@@ -195,9 +195,9 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
           extraHeaderActions={renderCommentTrigger('title', 'Issue Title')}
         />
 
-        {/* 2. Issue/Finding-- Description */}
+        {/* 2. Issue/Finding */}
         <SharedAiRichTextInput
-          label="Issue/Finding-- Description"
+          label="Issue/Finding"
           value={issue.issueNarrative || issue.description || issue.issue || ''}
           onChange={(val) => onFieldChange('issueNarrative', val)}
           remark={fieldRemarks.issueNarrative}
@@ -214,7 +214,7 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
           isAiLoading={isAiLoadingLocal}
           placeholder="AI synthesized condition narrative & standard citations..."
           minHeight={140}
-          extraHeaderActions={renderCommentTrigger('issueNarrative', 'Issue/Finding-- Description')}
+          extraHeaderActions={renderCommentTrigger('issueNarrative', 'Issue/Finding')}
         />
 
         {/* 3. Root Cause */}

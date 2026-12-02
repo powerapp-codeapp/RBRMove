@@ -22,7 +22,12 @@ export const synthesizeAiDraft = (
   criticality: string = 'Major',
   engagementId: string = 'REP-2026-001'
 ): AiSynthesizedFields => {
-  const textLower = (issueText || '').toLowerCase();
+  const cleanIssueText = String(issueText || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const textLower = cleanIssueText.toLowerCase();
 
   // Contextual Citation based on keywords
   let citation = 'Standard S-15: Security Architecture & Operational Governance';
@@ -72,7 +77,7 @@ export const synthesizeAiDraft = (
 
   return {
     updatedIssueHeader: `${procCode || 'TP-101'}: Inadequate Controls over ${procTitle}${headerRemark}`,
-    description: `During field audit testing of ${procTitle} for the ${engagementId} environment, audit identified that ${issueText.trim()}.\n\nApplicable Standard Citation: Under Johnson & Johnson ${citation} (${stdCode}), operational environments must maintain continuous verifiable evidence of compliance.${descRemark}`,
+    description: `During field audit testing of ${procTitle} for the ${engagementId} environment, audit identified that ${cleanIssueText}.\n\nApplicable Standard Citation: Under Johnson & Johnson ${citation} (${stdCode}), operational environments must maintain continuous verifiable evidence of compliance.${descRemark}`,
     rootCause: `Systemic governance and automated synchronization gaps in ${processArea}. Root cause analysis indicates lack of scheduled exception monitoring feeds and absence of secondary verification protocols under the ${func} operating model.${rootRemark}`,
     impact: `Criticality rated as ${criticality}. Uncontrolled variance exposes the operational environment to potential compliance citations, unauthorized data modification, and SOX/GxP regulatory escalation.${impactRemark}`,
     recommendation: `1. Implement automated real-time exception alerting and scheduled synchronization for ${procTitle}.\n2. Establish mandatory dual-custody authorization for configuration overrides within ${func} operations.\n3. Conduct retrospective audit reconciliations on a quarterly basis.${recRemark}`,

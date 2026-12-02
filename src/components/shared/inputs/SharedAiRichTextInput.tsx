@@ -1,21 +1,28 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import { useEditor, EditorContent, type Editor } from '@tiptap/react';
+import StarterKit from '@tiptap/starter-kit';
+import { TextStyle, FontSize } from '@tiptap/extension-text-style';
+import { Placeholder } from '@tiptap/extensions';
 import {
   Sparkles,
-  Bold,
-  Italic,
-  Underline,
-  List,
-  ListOrdered,
   X,
   Check,
   Loader2,
   FileText,
   ShieldCheck,
-  Minimize2
+  Minimize2,
+  Plus,
 } from 'lucide-react';
 import { SharedFieldLabel } from '../common/SharedFieldLabel';
 import { SharedTooltip } from '../feedback/SharedTooltip';
 import { SharedPopover, SharedPopoverItem } from '../common/SharedPopover';
+import {
+  RichTextToolbar,
+  DEFAULT_FONT_SIZES,
+  normalizeToRichHtml,
+  type RichTextToolbarOptions,
+  type FontSizeOption,
+} from './SharedRichTextInput';
 
 export interface SharedAiRichTextInputProps {
   label: string;
@@ -25,24 +32,35 @@ export interface SharedAiRichTextInputProps {
   placeholder?: string;
   rows?: number;
   minHeight?: number | string;
+  maxHeight?: number | string;
   remark?: string;
   onRemarkChange?: (remark: string) => void;
-  onAiRewrite?: (action: 'rewrite' | 'tone' | 'detailed' | 'shorter', selectedText?: string) => void | string | Promise<void | string>;
+  onAiRewrite?: (
+    action: 'rewrite' | 'tone' | 'detailed' | 'shorter',
+    selectedText?: string
+  ) => void | string | Promise<void | string>;
   isAiLoading?: boolean;
   helperText?: string;
+  error?: string;
   disabled?: boolean;
+  readOnly?: boolean;
   versionBadge?: string;
   className?: string;
   style?: React.CSSProperties;
   extraHeaderActions?: React.ReactNode;
+  toolbarOptions?: RichTextToolbarOptions;
+  fontSizes?: FontSizeOption[];
+  toolbarPosition?: 'top' | 'bottom';
+  resizable?: boolean;
 }
 
-const FONT_SIZES = [
-  { label: '12px', value: '12px' },
-  { label: '14px', value: '14px' },
-  { label: '16px', value: '16px' },
-  { label: '18px', value: '18px' },
-];
+interface PendingRichProposal {
+  html: string;
+  isSelection: boolean;
+  from?: number;
+  to?: number;
+  originalSelectionText?: string;
+}
 
 export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
   label,
@@ -52,109 +70,154 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
   placeholder = 'AI synthesized content will appear here...',
   rows = 3,
   minHeight,
+  maxHeight,
   remark = '',
   onRemarkChange,
   onAiRewrite,
   isAiLoading = false,
   helperText,
+  error,
   disabled = false,
+  readOnly = false,
   versionBadge,
   className = '',
   style,
   extraHeaderActions,
+  toolbarOptions,
+  fontSizes = DEFAULT_FONT_SIZES,
+  toolbarPosition = 'top',
+  resizable = false,
 }) => {
-  const editorRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<Editor | null>(null);
+  const lastEmittedRef = useRef<string>(value || '');
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
   const [wandAnchorEl, setWandAnchorEl] = useState<HTMLElement | null>(null);
+  const [selectionAnchorEl, setSelectionAnchorEl] = useState<HTMLElement | null>(null);
+  const [selectedRange, setSelectedRange] = useState<{ from: number; to: number; text: string } | null>(null);
+
   const [isRemarkOpen, setIsRemarkOpen] = useState(false);
   const [localRemark, setLocalRemark] = useState(remark);
-  const [pendingProposal, setPendingProposal] = useState<string | null>(null);
+  const [pendingProposal, setPendingProposal] = useState<PendingRichProposal | null>(null);
   const [isFieldLoading, setIsFieldLoading] = useState(false);
-  const [isFocused, setIsFocused] = useState(false);
-  const [currentFontSize, setCurrentFontSize] = useState('14px');
-  const [activeFormats, setActiveFormats] = useState({
-    bold: false,
-    italic: false,
-    underline: false,
-    bulletList: false,
-    orderedList: false,
-  });
+  const [isHovered, setIsHovered] = useState(false);
 
-  const computedMinHeight = minHeight || `${Math.max(64, rows * 22 + 20)}px`;
+  const isEditable = !disabled && !readOnly;
+  const effectiveLoading = isAiLoading || isFieldLoading;
+  const isAiDisabled = !isEditable || effectiveLoading || pendingProposal !== null;
+
+  const computedMinHeight =
+    minHeight !== undefined
+      ? typeof minHeight === 'number'
+        ? `${minHeight}px`
+        : minHeight
+      : `${Math.max(76, rows * 24 + 18)}px`;
+
+  const computedMaxHeight =
+    maxHeight !== undefined
+      ? typeof maxHeight === 'number'
+        ? `${maxHeight}px`
+        : maxHeight
+      : undefined;
 
   // Sync external remark
   useEffect(() => {
     setLocalRemark(remark || '');
   }, [remark]);
 
-  // Sync HTML value from outside
-  useEffect(() => {
-    if (editorRef.current) {
-      const currentHtml = editorRef.current.innerHTML;
-      if (value !== currentHtml && (value || '') !== (currentHtml === '<br>' ? '' : currentHtml)) {
-        editorRef.current.innerHTML = value || '';
-      }
-    }
-  }, [value]);
-
-  const updateActiveStates = useCallback(() => {
-    if (typeof document === 'undefined') return;
-    try {
-      setActiveFormats({
-        bold: document.queryCommandState('bold'),
-        italic: document.queryCommandState('italic'),
-        underline: document.queryCommandState('underline'),
-        bulletList: document.queryCommandState('insertUnorderedList'),
-        orderedList: document.queryCommandState('insertOrderedList'),
-      });
-    } catch {
-      // Safe ignore
-    }
-  }, []);
-
-  const executeCommand = (command: string, val: string | null = null) => {
-    if (disabled || !editorRef.current) return;
-    editorRef.current.focus();
-    document.execCommand(command, false, val || undefined);
-    updateActiveStates();
-    handleInput();
-  };
-
-  const handleFontSizeChange = (size: string) => {
-    if (disabled || !editorRef.current) return;
-    editorRef.current.focus();
-    setCurrentFontSize(size);
-
-    const selection = window.getSelection();
-    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
-      document.execCommand('fontSize', false, '7');
-      const fontElements = editorRef.current.getElementsByTagName('font');
-      for (let i = 0; i < fontElements.length; i++) {
-        const el = fontElements[i];
-        if (el.getAttribute('size') === '7') {
-          el.removeAttribute('size');
-          el.style.fontSize = size;
+  const editor = useEditor({
+    extensions: [
+      StarterKit.configure({
+        heading: false,
+        blockquote: false,
+        code: false,
+        codeBlock: false,
+        horizontalRule: false,
+        link: false,
+        strike: false,
+      }),
+      TextStyle,
+      FontSize,
+      Placeholder.configure({
+        placeholder,
+        showOnlyWhenEditable: true,
+      }),
+    ],
+    content: normalizeToRichHtml(value),
+    editable: isEditable && !effectiveLoading,
+    editorProps: {
+      attributes: {
+        class: 'iar-rich-text-editor',
+        spellcheck: 'true',
+      },
+      handleKeyDown: (_view, event) => {
+        const currentEditor = editorRef.current;
+        if (event.key === 'Tab' && currentEditor) {
+          if (currentEditor.isActive('bulletList') || currentEditor.isActive('orderedList')) {
+            event.preventDefault();
+            if (event.shiftKey) {
+              currentEditor.chain().focus().liftListItem('listItem').run();
+            } else {
+              currentEditor.chain().focus().sinkListItem('listItem').run();
+            }
+            return true;
+          }
+        }
+        return false;
+      },
+      transformPastedHTML(html) {
+        return html
+          .replace(/background(-color)?\s*:[^;"']*;?/gi, '')
+          .replace(/font-family\s*:[^;"']*;?/gi, '')
+          .replace(/color\s*:[^;"']*;?/gi, '');
+      },
+    },
+    onUpdate: ({ editor: ed }) => {
+      const nextHtml = ed.isEmpty ? '' : ed.getHTML();
+      lastEmittedRef.current = nextHtml;
+      onChangeRef.current(nextHtml);
+    },
+    onSelectionUpdate: ({ editor: ed }) => {
+      const { from, to, empty } = ed.state.selection;
+      if (empty) {
+        setSelectedRange(null);
+      } else {
+        const text = ed.state.doc.textBetween(from, to, ' ').trim();
+        if (text.length > 0) {
+          setSelectedRange({ from, to, text });
+        } else {
+          setSelectedRange(null);
         }
       }
-    } else {
-      const range = selection.getRangeAt(0);
-      const span = document.createElement('span');
-      span.style.fontSize = size;
-      span.appendChild(range.extractContents());
-      range.insertNode(span);
-    }
-    handleInput();
-  };
+    },
+  });
 
-  const handleInput = () => {
-    if (!editorRef.current) return;
-    let html = editorRef.current.innerHTML;
-    if (html === '<br>' || html === '<div><br></div>' || html === '<p><br></p>') {
-      html = '';
-    }
-    onChange(html);
-  };
+  editorRef.current = editor;
 
-  // AI Rewrite trigger
+  // Sync editable state dynamically
+  useEffect(() => {
+    const canEdit = isEditable && !effectiveLoading;
+    if (editor && editor.isEditable !== canEdit) {
+      editor.setEditable(canEdit);
+    }
+  }, [editor, isEditable, effectiveLoading]);
+
+  // Sync external HTML value changes without resetting cursor while typing
+  useEffect(() => {
+    if (!editor) return;
+    const incoming = value || '';
+    if (incoming === lastEmittedRef.current) return;
+
+    const currentHtml = editor.isEmpty ? '' : editor.getHTML();
+    const normalizedIncoming = normalizeToRichHtml(incoming);
+    if (normalizedIncoming !== currentHtml) {
+      lastEmittedRef.current = incoming;
+      editor.commands.setContent(normalizedIncoming, { emitUpdate: false });
+    }
+  }, [editor, value]);
+
+  // Full-field AI Rewrite trigger
   const handleTriggerAction = async (action: 'rewrite' | 'tone' | 'detailed' | 'shorter') => {
     setWandAnchorEl(null);
     setIsFieldLoading(true);
@@ -163,24 +226,72 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
       if (onAiRewrite) {
         const rewritten = await onAiRewrite(action);
         if (rewritten && typeof rewritten === 'string') {
-          setPendingProposal(rewritten);
+          setPendingProposal({
+            html: normalizeToRichHtml(rewritten),
+            isSelection: false,
+          });
         }
       } else {
-        // Built-in synthetic fallback
         await new Promise((res) => setTimeout(res, 500));
         const clean = value.replace(/<[^>]*>/g, '').trim();
         let result = value;
         if (action === 'rewrite') {
-          result = clean ? `<p>${clean} (Optimized & Verified by GxP AI)</p>` : '<p>Verified compliance narrative adhering to mandatory operational controls.</p>';
+          result = clean
+            ? `<p>${clean} (Optimized &amp; Verified by GxP AI)</p>`
+            : '<p>Verified compliance narrative adhering to mandatory operational controls.</p>';
         } else if (action === 'tone') {
           result = `<p><strong>Corporate Audit Finding:</strong> ${clean}</p>`;
         } else if (action === 'detailed') {
-          result = `${value}<p><em>Detailed Evidence: Operational sampling across 72 hours confirmed deviation from approved SLA standards.</em></p>`;
+          result = `${normalizeToRichHtml(value)}<p><em>Detailed Evidence: Operational sampling across 72 hours confirmed deviation from approved SLA standards.</em></p>`;
         } else if (action === 'shorter') {
           const firstSentence = clean.split('.')[0];
           result = `<p>${firstSentence ? firstSentence.trim() + '.' : clean}</p>`;
         }
-        setPendingProposal(result);
+        setPendingProposal({
+          html: result,
+          isSelection: false,
+        });
+      }
+    } finally {
+      setIsFieldLoading(false);
+    }
+  };
+
+  // Selection-based AI Rewrite trigger
+  const handleTriggerSelectionAction = async (action: 'rewrite' | 'tone' | 'detailed' | 'shorter') => {
+    if (!selectedRange) return;
+    const targetSelection = { ...selectedRange };
+    setSelectionAnchorEl(null);
+    setIsFieldLoading(true);
+
+    try {
+      if (onAiRewrite) {
+        const rewritten = await onAiRewrite(action, targetSelection.text);
+        if (rewritten && typeof rewritten === 'string') {
+          setPendingProposal({
+            html: rewritten,
+            isSelection: true,
+            from: targetSelection.from,
+            to: targetSelection.to,
+            originalSelectionText: targetSelection.text,
+          });
+        }
+      } else {
+        await new Promise((res) => setTimeout(res, 450));
+        const snippet = targetSelection.text;
+        let result = snippet;
+        if (action === 'rewrite') result = `${snippet} (Refined for audit clarity)`;
+        else if (action === 'tone') result = `Formal assessment indicates ${snippet.toLowerCase()}`;
+        else if (action === 'detailed') result = `${snippet}, substantiated through controlled testing evidence`;
+        else if (action === 'shorter') result = snippet.split(',')[0].trim();
+
+        setPendingProposal({
+          html: result,
+          isSelection: true,
+          from: targetSelection.from,
+          to: targetSelection.to,
+          originalSelectionText: targetSelection.text,
+        });
       }
     } finally {
       setIsFieldLoading(false);
@@ -188,13 +299,33 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
   };
 
   const handleAcceptProposal = () => {
-    if (pendingProposal !== null) {
-      onChange(pendingProposal);
-      if (editorRef.current) {
-        editorRef.current.innerHTML = pendingProposal;
-      }
-      setPendingProposal(null);
+    if (!pendingProposal || !editor) return;
+
+    if (
+      pendingProposal.isSelection &&
+      pendingProposal.from !== undefined &&
+      pendingProposal.to !== undefined
+    ) {
+      editor
+        .chain()
+        .focus()
+        .insertContentAt(
+          { from: pendingProposal.from, to: pendingProposal.to },
+          pendingProposal.html
+        )
+        .run();
+      const updated = editor.isEmpty ? '' : editor.getHTML();
+      lastEmittedRef.current = updated;
+      onChange(updated);
+    } else {
+      const normalized = normalizeToRichHtml(pendingProposal.html);
+      lastEmittedRef.current = normalized;
+      editor.commands.setContent(normalized, { emitUpdate: false });
+      onChange(normalized);
     }
+
+    setPendingProposal(null);
+    setSelectedRange(null);
   };
 
   const handleDiscardProposal = () => {
@@ -203,13 +334,27 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
 
   const handleSaveRemark = () => {
     if (onRemarkChange) {
-      onRemarkChange(localRemark);
+      onRemarkChange(localRemark.trim());
     }
     setIsRemarkOpen(false);
   };
 
-  const effectiveLoading = isAiLoading || isFieldLoading;
-  const isBlank = !value || value === '<br>' || value.trim() === '';
+  const handleClearRemark = () => {
+    setLocalRemark('');
+    if (onRemarkChange) {
+      onRemarkChange('');
+    }
+    setIsRemarkOpen(false);
+  };
+
+  // Neutral border without blue focus border/ring
+  const borderColor = error
+    ? '#EF4444'
+    : !isEditable
+    ? '#E2E8F0'
+    : isHovered
+    ? '#94A3B8'
+    : '#CBD5E1';
 
   return (
     <div
@@ -221,31 +366,101 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
         ...style,
       }}
     >
-      {/* Header: Label with Sparkles, Version Badge, and Action Buttons */}
+      {/* Header: AI Wand before Label (matching AIInput) + Version Badge + Feedback & Extra Actions */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          marginBottom: '4px',
+          marginBottom: '5px',
           flexWrap: 'wrap',
           gap: '8px',
         }}
       >
-        {/* Left: Label with AI Sparkles */}
+        {/* Left: AI Magic Wand BEFORE Label */}
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-          <Sparkles size={14} color="#000099" style={{ flexShrink: 0 }} />
-          <SharedFieldLabel label={label} required={required} />
+          {isEditable && (
+            <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+              <SharedTooltip
+                title={
+                  pendingProposal !== null
+                    ? 'Accept or discard current AI generation to rewrite again'
+                    : 'AI Writing & Rewrite Options'
+                }
+                placement="top"
+              >
+                <button
+                  type="button"
+                  onClick={(e) => !isAiDisabled && setWandAnchorEl(wandAnchorEl ? null : e.currentTarget)}
+                  disabled={isAiDisabled}
+                  style={{
+                    background: Boolean(wandAnchorEl) ? '#EFF6FF' : 'transparent',
+                    border: 'none',
+                    padding: '0 2px',
+                    height: '18px',
+                    borderRadius: '3px',
+                    cursor: isAiDisabled ? 'not-allowed' : 'pointer',
+                    opacity: isAiDisabled ? 0.45 : 1,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: '#000099',
+                    transition: 'all 0.15s ease',
+                    lineHeight: 1,
+                  }}
+                >
+                  {effectiveLoading ? (
+                    <Loader2 size={13} className="animate-spin" style={{ color: '#000099' }} />
+                  ) : (
+                    <Sparkles size={13} style={{ color: '#000099' }} />
+                  )}
+                </button>
+              </SharedTooltip>
+
+              <SharedPopover
+                open={Boolean(wandAnchorEl)}
+                anchorEl={wandAnchorEl}
+                onClose={() => setWandAnchorEl(null)}
+                menuWidth={210}
+              >
+                {[
+                  { action: 'rewrite', label: 'Auto-rewrite with AI', icon: Sparkles },
+                  { action: 'tone', label: 'Adjust tone professionally', icon: ShieldCheck },
+                  { action: 'detailed', label: 'Make it more detailed', icon: FileText },
+                  { action: 'shorter', label: 'Make it concise / shorter', icon: Minimize2 },
+                ].map((item) => (
+                  <SharedPopoverItem
+                    key={item.action}
+                    icon={item.icon}
+                    label={item.label}
+                    onClick={() => {
+                      setWandAnchorEl(null);
+                      handleTriggerAction(item.action as 'rewrite' | 'tone' | 'detailed' | 'shorter');
+                    }}
+                  />
+                ))}
+              </SharedPopover>
+            </div>
+          )}
+
+          <SharedFieldLabel
+            label={label}
+            required={required}
+            error={Boolean(error)}
+            disabled={disabled}
+            style={{ marginBottom: 0 }}
+          />
+
           {versionBadge && (
             <span
               style={{
-                fontSize: '10.5px',
-                fontWeight: 600,
+                fontSize: '10px',
+                fontWeight: 700,
                 color: '#000099',
                 backgroundColor: '#EFF6FF',
                 border: '1px solid #BFDBFE',
                 borderRadius: '4px',
-                padding: '1px 5px',
+                padding: '1px 6px',
               }}
             >
               {versionBadge}
@@ -253,383 +468,178 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
           )}
         </div>
 
-        {/* Right: AI Wand, Remark/Feedback, Extra Actions */}
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+        {/* Right: Extra Header Actions + Feedback Option */}
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
           {extraHeaderActions}
 
-          {/* AI Rewrite / Adjust Button */}
-          {!disabled && (
-            <SharedTooltip title="Need adjustments? Ask AI to rewrite or refine text">
+          {localRemark ? (
+            <SharedTooltip
+              title={`Feedback: "${localRemark}"${!isEditable ? '' : ' (Click to edit)'}`}
+              placement="top"
+            >
               <button
                 type="button"
-                onClick={(e) => setWandAnchorEl(e.currentTarget)}
-                disabled={effectiveLoading}
+                onClick={() => isEditable && setIsRemarkOpen((prev) => !prev)}
+                disabled={!isEditable}
                 style={{
+                  background: '#EFF6FF',
+                  border: '1px solid #BFDBFE',
+                  borderRadius: '10px',
+                  padding: '0 7px',
+                  height: '18px',
+                  lineHeight: '16px',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  color: '#1D4ED8',
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '4px',
-                  padding: '3px 8px',
-                  borderRadius: '4px',
-                  backgroundColor: '#EFF6FF',
-                  border: '1px solid #BFDBFE',
-                  color: '#000099',
-                  fontSize: '11.5px',
-                  fontWeight: 600,
-                  cursor: effectiveLoading ? 'not-allowed' : 'pointer',
-                  opacity: effectiveLoading ? 0.6 : 1,
+                  cursor: !isEditable ? 'default' : 'pointer',
                   fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
                 }}
               >
-                {effectiveLoading ? (
-                  <Loader2 size={12} className="animate-spin" />
-                ) : (
-                  <Sparkles size={12} color="#000099" />
-                )}
-                <span>Adjust with AI</span>
+                <Plus size={11} style={{ color: '#1D4ED8' }} />
+                <span>Feedback Added</span>
               </button>
             </SharedTooltip>
-          )}
-
-          {/* Remark / Feedback Button */}
-          <SharedTooltip title={localRemark ? `Feedback remark: ${localRemark}` : 'Add feedback remark for AI training'}>
-            <button
-              type="button"
-              onClick={() => setIsRemarkOpen((prev) => !prev)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                padding: '3px 8px',
-                borderRadius: '4px',
-                backgroundColor: localRemark ? '#FEF3C7' : '#F8FAFC',
-                border: `1px solid ${localRemark ? '#FCD34D' : '#E2E8F0'}`,
-                color: localRemark ? '#92400E' : '#475569',
-                fontSize: '11.5px',
-                fontWeight: 600,
-                cursor: 'pointer',
-                fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
-              }}
+          ) : isEditable ? (
+            <SharedTooltip
+              title={isRemarkOpen ? 'Hide feedback' : 'Add feedback for AI'}
+              placement="top"
             >
-              <FileText size={12} color={localRemark ? '#B45309' : '#64748B'} />
-              <span>{localRemark ? 'Remark Added' : 'Remark'}</span>
-            </button>
-          </SharedTooltip>
+              <button
+                type="button"
+                onClick={() => setIsRemarkOpen((prev) => !prev)}
+                style={{
+                  background: isRemarkOpen ? '#EFF6FF' : 'transparent',
+                  border: isRemarkOpen ? '1px solid #BFDBFE' : 'none',
+                  cursor: 'pointer',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  color: isRemarkOpen ? '#000099' : '#64748B',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '0 5px',
+                  height: '18px',
+                  lineHeight: '16px',
+                  borderRadius: '3px',
+                  fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
+                }}
+              >
+                <Plus size={11} style={{ color: isRemarkOpen ? '#000099' : '#64748B' }} />
+                <span>{isRemarkOpen ? 'Hide Feedback' : 'Add Feedback'}</span>
+              </button>
+            </SharedTooltip>
+          ) : null}
         </div>
       </div>
 
-      {/* AI Rewrite Popover Menu */}
-      <SharedPopover
-        open={Boolean(wandAnchorEl)}
-        anchorEl={wandAnchorEl}
-        onClose={() => setWandAnchorEl(null)}
-        menuWidth={210}
-      >
-        {[
-          { action: 'rewrite', label: 'Auto-rewrite with AI', icon: Sparkles },
-          { action: 'tone', label: 'Adjust tone professionally', icon: ShieldCheck },
-          { action: 'detailed', label: 'Make it more detailed', icon: FileText },
-          { action: 'shorter', label: 'Make it concise / shorter', icon: Minimize2 },
-        ].map((item) => (
-          <SharedPopoverItem
-            key={item.action}
-            icon={item.icon}
-            label={item.label}
-            onClick={() => {
-              setWandAnchorEl(null);
-              handleTriggerAction(item.action as any);
-            }}
-          />
-        ))}
-      </SharedPopover>
-
-      {/* Inline Feedback Drawer / Remark Input Popover */}
-      {isRemarkOpen && (
-        <div
-          style={{
-            marginBottom: '6px',
-            padding: '8px 12px',
-            borderRadius: '6px',
-            backgroundColor: '#FFFBEB',
-            border: '1px solid #FCD34D',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '12px', fontWeight: 600, color: '#92400E' }}>
-              Feedback Remark for AI Field Log
-            </span>
-            <button
-              type="button"
-              onClick={() => setIsRemarkOpen(false)}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#92400E' }}
-            >
-              <X size={13} />
-            </button>
-          </div>
-          <input
-            type="text"
-            value={localRemark}
-            onChange={(e) => setLocalRemark(e.target.value)}
-            placeholder="e.g. Tone too informal; need explicit ISO 27001 citation..."
-            style={{
-              padding: '6px 10px',
-              fontSize: '12px',
-              border: '1px solid #FBBF24',
-              borderRadius: '4px',
-              backgroundColor: '#FFFFFF',
-              outline: 'none',
-              fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
-            }}
-          />
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
-            <button
-              type="button"
-              onClick={handleSaveRemark}
-              style={{
-                padding: '4px 10px',
-                fontSize: '11px',
-                fontWeight: 600,
-                backgroundColor: '#B45309',
-                color: '#FFFFFF',
-                borderRadius: '4px',
-                border: 'none',
-                cursor: 'pointer',
-              }}
-            >
-              Save Remark
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Editor Box */}
+      {/* Editor Container — Clean Neutral Border (No Blue Focus Border/Ring) */}
       <div
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
         style={{
           position: 'relative',
           display: 'flex',
           flexDirection: 'column',
           width: '100%',
-          border: `1px solid ${isFocused ? '#000099' : '#D8D8D8'}`,
+          border: `1px solid ${borderColor}`,
           borderRadius: '6px',
-          backgroundColor: disabled ? '#F8FAFC' : '#FFFFFF',
-          transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
-          boxShadow: isFocused ? '0 0 0 1px #000099' : 'none',
-          overflow: 'hidden',
+          backgroundColor: !isEditable ? '#FAFAFA' : '#FFFFFF',
+          transition: 'border-color 0.15s ease',
+          boxShadow: 'none',
+          outline: 'none',
+          overflow: 'visible',
         }}
       >
-        {/* Formatting Toolbar */}
-        {!disabled && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: '4px',
-              padding: '4px 8px',
-              backgroundColor: '#F8FAFC',
-              borderBottom: '1px solid #E2E8F0',
-              userSelect: 'none',
-            }}
-          >
-            <button
-              type="button"
-              title="Bold"
-              aria-label="Bold"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                executeCommand('bold');
-              }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: '26px',
-                height: '26px',
-                borderRadius: '4px',
-                border: activeFormats.bold ? '1px solid #BFDBFE' : '1px solid transparent',
-                backgroundColor: activeFormats.bold ? '#EFF6FF' : 'transparent',
-                color: activeFormats.bold ? '#000099' : '#475569',
-                cursor: 'pointer',
-              }}
-            >
-              <Bold size={13} strokeWidth={2.5} />
-            </button>
+        {/* Top Formatting Toolbar with Contextual Selection AI Button */}
+        {toolbarPosition === 'top' && (
+          <RichTextToolbar
+            editor={editor}
+            options={toolbarOptions}
+            fontSizes={fontSizes}
+            position="top"
+            disabled={!isEditable}
+            rightSlot={
+              selectedRange && !isAiDisabled ? (
+                <div style={{ position: 'relative', display: 'inline-flex' }}>
+                  <SharedTooltip title="AI options for selected text" placement="top">
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectionAnchorEl(selectionAnchorEl ? null : e.currentTarget);
+                      }}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '2px 8px',
+                        height: '24px',
+                        borderRadius: '4px',
+                        backgroundColor: '#FFFFFF',
+                        border: '1px solid #BFDBFE',
+                        color: '#000099',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Sparkles size={11.5} style={{ color: '#000099' }} />
+                      <span>Refine Selection</span>
+                    </button>
+                  </SharedTooltip>
 
-            <button
-              type="button"
-              title="Italic"
-              aria-label="Italic"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                executeCommand('italic');
-              }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: '26px',
-                height: '26px',
-                borderRadius: '4px',
-                border: activeFormats.italic ? '1px solid #BFDBFE' : '1px solid transparent',
-                backgroundColor: activeFormats.italic ? '#EFF6FF' : 'transparent',
-                color: activeFormats.italic ? '#000099' : '#475569',
-                cursor: 'pointer',
-              }}
-            >
-              <Italic size={13} strokeWidth={2.5} />
-            </button>
-
-            <button
-              type="button"
-              title="Underline"
-              aria-label="Underline"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                executeCommand('underline');
-              }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: '26px',
-                height: '26px',
-                borderRadius: '4px',
-                border: activeFormats.underline ? '1px solid #BFDBFE' : '1px solid transparent',
-                backgroundColor: activeFormats.underline ? '#EFF6FF' : 'transparent',
-                color: activeFormats.underline ? '#000099' : '#475569',
-                cursor: 'pointer',
-              }}
-            >
-              <Underline size={13} strokeWidth={2.5} />
-            </button>
-
-            <div style={{ width: '1px', height: '16px', backgroundColor: '#CBD5E1', margin: '0 3px' }} />
-
-            <select
-              title="Font Size"
-              aria-label="Font Size"
-              value={currentFontSize}
-              onChange={(e) => handleFontSizeChange(e.target.value)}
-              style={{
-                height: '24px',
-                fontSize: '11px',
-                color: '#334155',
-                border: '1px solid #CBD5E1',
-                borderRadius: '4px',
-                backgroundColor: '#FFFFFF',
-                padding: '0 4px',
-                cursor: 'pointer',
-                fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
-              }}
-            >
-              {FONT_SIZES.map((sz) => (
-                <option key={sz.value} value={sz.value}>
-                  {sz.label}
-                </option>
-              ))}
-            </select>
-
-            <div style={{ width: '1px', height: '16px', backgroundColor: '#CBD5E1', margin: '0 3px' }} />
-
-            <button
-              type="button"
-              title="Bulleted List"
-              aria-label="Bulleted List"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                executeCommand('insertUnorderedList');
-              }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: '26px',
-                height: '26px',
-                borderRadius: '4px',
-                border: activeFormats.bulletList ? '1px solid #BFDBFE' : '1px solid transparent',
-                backgroundColor: activeFormats.bulletList ? '#EFF6FF' : 'transparent',
-                color: activeFormats.bulletList ? '#000099' : '#475569',
-                cursor: 'pointer',
-              }}
-            >
-              <List size={13} strokeWidth={2.5} />
-            </button>
-
-            <button
-              type="button"
-              title="Numbered List"
-              aria-label="Numbered List"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                executeCommand('insertOrderedList');
-              }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: '26px',
-                height: '26px',
-                borderRadius: '4px',
-                border: activeFormats.orderedList ? '1px solid #BFDBFE' : '1px solid transparent',
-                backgroundColor: activeFormats.orderedList ? '#EFF6FF' : 'transparent',
-                color: activeFormats.orderedList ? '#000099' : '#475569',
-                cursor: 'pointer',
-              }}
-            >
-              <ListOrdered size={13} strokeWidth={2.5} />
-            </button>
-          </div>
+                  <SharedPopover
+                    open={Boolean(selectionAnchorEl)}
+                    anchorEl={selectionAnchorEl}
+                    onClose={() => setSelectionAnchorEl(null)}
+                    menuWidth={210}
+                  >
+                    {[
+                      { action: 'rewrite', label: 'Auto-rewrite selection', icon: Sparkles },
+                      { action: 'tone', label: 'Adjust tone professionally', icon: ShieldCheck },
+                      { action: 'detailed', label: 'Make it more detailed', icon: FileText },
+                      { action: 'shorter', label: 'Make it concise / shorter', icon: Minimize2 },
+                    ].map((item) => (
+                      <SharedPopoverItem
+                        key={item.action}
+                        icon={item.icon}
+                        label={item.label}
+                        onClick={() =>
+                          handleTriggerSelectionAction(
+                            item.action as 'rewrite' | 'tone' | 'detailed' | 'shorter'
+                          )
+                        }
+                      />
+                    ))}
+                  </SharedPopover>
+                </div>
+              ) : undefined
+            }
+          />
         )}
 
-        {/* Contenteditable Canvas */}
-        <div style={{ position: 'relative', width: '100%', flex: 1 }}>
-          <div
-            ref={editorRef}
-            contentEditable={!disabled}
-            onInput={handleInput}
-            onFocus={() => {
-              setIsFocused(true);
-              updateActiveStates();
-            }}
-            onBlur={() => {
-              setIsFocused(false);
-              updateActiveStates();
-            }}
-            onKeyUp={updateActiveStates}
-            onMouseUp={updateActiveStates}
-            style={{
-              minHeight: computedMinHeight,
-              padding: '8px 12px',
-              outline: 'none',
-              fontSize: '13.5px',
-              lineHeight: 1.5,
-              color: '#212121',
-              fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
-              wordBreak: 'break-word',
-              overflowY: 'auto',
-            }}
-          />
-
-          {isBlank && !isFocused && (
-            <div
-              onClick={() => editorRef.current?.focus()}
-              style={{
-                position: 'absolute',
-                top: '8px',
-                left: '12px',
-                right: '12px',
-                color: '#94A3B8',
-                fontSize: '13.5px',
-                lineHeight: 1.5,
-                pointerEvents: 'none',
-                fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
-              }}
-            >
-              {placeholder}
-            </div>
-          )}
+        {/* Editable Canvas */}
+        <div
+          onClick={() => {
+            if (isEditable && editor && !editor.isFocused) {
+              editor.commands.focus();
+            }
+          }}
+          style={{
+            position: 'relative',
+            width: '100%',
+            minHeight: computedMinHeight,
+            maxHeight: computedMaxHeight,
+            overflowY: computedMaxHeight || resizable ? 'auto' : 'visible',
+            resize: resizable && isEditable ? 'vertical' : 'none',
+            cursor: isEditable ? 'text' : 'default',
+          }}
+        >
+          <EditorContent editor={editor} />
 
           {/* Loading Overlay */}
           {effectiveLoading && (
@@ -637,7 +647,7 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
               style={{
                 position: 'absolute',
                 inset: 0,
-                backgroundColor: 'rgba(255, 255, 255, 0.75)',
+                backgroundColor: 'rgba(255, 255, 255, 0.78)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -646,6 +656,7 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
                 fontWeight: 600,
                 color: '#000099',
                 zIndex: 5,
+                borderRadius: '0 0 5px 5px',
               }}
             >
               <Loader2 size={16} className="animate-spin" color="#000099" />
@@ -654,44 +665,48 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
           )}
         </div>
 
-        {/* Pending AI Proposal Box with Accept / Discard */}
+        {/* Bottom Formatting Toolbar (if configured) */}
+        {toolbarPosition === 'bottom' && (
+          <RichTextToolbar
+            editor={editor}
+            options={toolbarOptions}
+            fontSizes={fontSizes}
+            position="bottom"
+            disabled={!isEditable}
+          />
+        )}
+
+        {/* Pending AI Proposal Box Rendered Inside Component with Accept / Discard */}
         {pendingProposal !== null && (
           <div
             style={{
               padding: '10px 12px',
-              backgroundColor: '#EFF6FF',
-              borderTop: '1px solid #BFDBFE',
+              backgroundColor: '#F8FAFC',
+              borderTop: '1px solid #CBD5E1',
+              borderBottomLeftRadius: '5px',
+              borderBottomRightRadius: '5px',
               display: 'flex',
               flexDirection: 'column',
               gap: '6px',
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, color: '#1E40AF', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <Sparkles size={12} color="#1E40AF" />
-                Proposed AI Refinement:
+              <span
+                style={{
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  color: '#000099',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                }}
+              >
+                <Sparkles size={12} color="#000099" />
+                {pendingProposal.isSelection
+                  ? 'Proposed AI Selection Refinement'
+                  : 'Proposed AI Refinement'}
               </span>
               <div style={{ display: 'flex', gap: '6px' }}>
-                <button
-                  type="button"
-                  onClick={handleAcceptProposal}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    padding: '3px 8px',
-                    fontSize: '11px',
-                    fontWeight: 600,
-                    backgroundColor: '#1E40AF',
-                    color: '#FFFFFF',
-                    borderRadius: '4px',
-                    border: 'none',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <Check size={12} />
-                  <span>Accept</span>
-                </button>
                 <button
                   type="button"
                   onClick={handleDiscardProposal}
@@ -709,19 +724,40 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
                     cursor: 'pointer',
                   }}
                 >
-                  <X size={12} />
+                  <X size={11.5} />
                   <span>Discard</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAcceptProposal}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '3px 10px',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    backgroundColor: '#000099',
+                    color: '#FFFFFF',
+                    borderRadius: '4px',
+                    border: 'none',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Check size={11.5} />
+                  <span>Accept</span>
                 </button>
               </div>
             </div>
             <div
-              dangerouslySetInnerHTML={{ __html: pendingProposal }}
+              className="iar-rich-text-content"
+              dangerouslySetInnerHTML={{ __html: pendingProposal.html }}
               style={{
-                fontSize: '12.5px',
-                color: '#1E3A8A',
-                lineHeight: 1.45,
-                backgroundColor: '#DBEAFE',
-                padding: '6px 10px',
+                fontSize: '13px',
+                color: '#1E293B',
+                lineHeight: 1.5,
+                backgroundColor: '#FFFFFF',
+                padding: '8px 10px',
                 borderRadius: '4px',
                 border: '1px solid #BFDBFE',
               }}
@@ -730,18 +766,111 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
         )}
       </div>
 
-      {helperText && (
+      {/* Collapsible Feedback Panel (Bottom of Input Box, Light Blue Theme) */}
+      {isRemarkOpen && (
+        <div
+          style={{
+            marginTop: '6px',
+            padding: '8px 12px',
+            borderRadius: '6px',
+            backgroundColor: '#EFF6FF',
+            border: '1px solid #BFDBFE',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+            animation: 'fadeIn 0.15s ease',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#1E40AF' }}>
+              Feedback to AI
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsRemarkOpen(false)}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#1D4ED8', padding: '1px' }}
+              aria-label="Close feedback"
+            >
+              <X size={13} />
+            </button>
+          </div>
+          <input
+            type="text"
+            value={localRemark}
+            onChange={(e) => setLocalRemark(e.target.value)}
+            placeholder="Enter feedback or fine-tuning instructions for AI..."
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleSaveRemark();
+              }
+            }}
+            style={{
+              width: '100%',
+              boxSizing: 'border-box',
+              padding: '6px 10px',
+              fontSize: '12px',
+              border: '1px solid #93C5FD',
+              borderRadius: '4px',
+              backgroundColor: '#FFFFFF',
+              color: '#1E293B',
+              outline: 'none',
+              fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
+            }}
+          />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
+            {remark && (
+              <button
+                type="button"
+                onClick={handleClearRemark}
+                style={{
+                  padding: '3px 9px',
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  backgroundColor: '#FFFFFF',
+                  color: '#475569',
+                  borderRadius: '4px',
+                  border: '1px solid #BFDBFE',
+                  cursor: 'pointer',
+                }}
+              >
+                Clear
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleSaveRemark}
+              style={{
+                padding: '4px 10px',
+                fontSize: '11px',
+                fontWeight: 600,
+                backgroundColor: '#1D4ED8',
+                color: '#FFFFFF',
+                borderRadius: '4px',
+                border: 'none',
+                cursor: 'pointer',
+              }}
+            >
+              Save Feedback
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(error || helperText) && (
         <span
           style={{
             marginTop: '4px',
             fontSize: '11px',
-            color: '#64748B',
+            color: error ? '#DC2626' : '#64748B',
             fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
           }}
         >
-          {helperText}
+          {error || helperText}
         </span>
       )}
     </div>
   );
 };
+
+export default SharedAiRichTextInput;
