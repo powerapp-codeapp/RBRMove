@@ -1,3 +1,5 @@
+import { stripHtmlToText } from '../../../utils/richTextUtils';
+
 // ==============================================================================
 // Audit Workflow Engine & Data Resolver
 // Johnson & Johnson Internal Audit Reporting (IAR)
@@ -426,7 +428,7 @@ export const isITIssue = (iss: any): boolean => {
   if (acct.includes('FINOPS') || acct.includes('FINANCE')) return false;
   if (acct.includes('IT')) return true;
 
-  const title = (iss.title || iss.header || '').toLowerCase();
+  const title = stripHtmlToText(iss.title || iss.header || '').toLowerCase();
   return (
     title.includes('firmware') ||
     title.includes('software') ||

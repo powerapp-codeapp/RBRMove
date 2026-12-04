@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { Issue } from '../../../types/dataverse.types';
 import { useUserSession } from '../../../context/UserSessionContext';
+import { stripHtmlToText } from '../../../utils/richTextUtils';
 import {
   GripHorizontal,
   ArrowUp,
@@ -104,14 +105,15 @@ export const IssueNavCard: React.FC<IssueNavCardProps> = ({
     (issue as any).leadAuditor ||
     'Unassigned';
 
-  // Helper to format issue title so it is not in all capital letters
+  // Helper to format issue title so HTML tags are stripped and it is not in all capital letters
   const formatCardTitle = (rawTitle: string): string => {
-    if (!rawTitle) return '';
-    const hasLetters = /[a-zA-Z]/.test(rawTitle);
-    if (hasLetters && rawTitle === rawTitle.toUpperCase()) {
-      return rawTitle.charAt(0).toUpperCase() + rawTitle.slice(1).toLowerCase();
+    const cleanTitle = stripHtmlToText(rawTitle);
+    if (!cleanTitle) return '';
+    const hasLetters = /[a-zA-Z]/.test(cleanTitle);
+    if (hasLetters && cleanTitle === cleanTitle.toUpperCase()) {
+      return cleanTitle.charAt(0).toUpperCase() + cleanTitle.slice(1).toLowerCase();
     }
-    return rawTitle;
+    return cleanTitle;
   };
 
   // Render Criticality Badge directly from the Dataverse table value as-is
@@ -252,19 +254,26 @@ export const IssueNavCard: React.FC<IssueNavCardProps> = ({
         {/* Left Side: Drag handle and Up/Down arrows */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
           <span
-            title="Drag to reorder"
-            onMouseEnter={onDragHandleMouseEnter}
-            onMouseLeave={onDragHandleMouseLeave}
-            onMouseDown={onDragHandleMouseDown}
+            title={
+              draggable
+                ? 'Drag to reorder'
+                : isExcluded
+                ? 'Excluded findings cannot be reordered — use Include in the right pane to restore'
+                : 'Reordering disabled in Read-Only Oversight mode'
+            }
+            onMouseEnter={draggable ? onDragHandleMouseEnter : undefined}
+            onMouseLeave={draggable ? onDragHandleMouseLeave : undefined}
+            onMouseDown={draggable ? onDragHandleMouseDown : undefined}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: '#94A3B8',
-              backgroundColor: '#ffffff',
+              color: draggable ? '#94A3B8' : '#CBD5E1',
+              backgroundColor: draggable ? '#ffffff' : '#F8FAFC',
               border: '1px solid #E2E8F0',
               borderRadius: '4px',
-              cursor: isDragging ? 'grabbing' : 'grab',
+              cursor: draggable ? (isDragging ? 'grabbing' : 'grab') : 'not-allowed',
+              opacity: draggable ? 1 : 0.6,
               padding: '2px 5px',
               height: '20px',
               boxSizing: 'border-box',
@@ -362,24 +371,26 @@ export const IssueNavCard: React.FC<IssueNavCardProps> = ({
 
         {/* Right Side: Ref #, Function, Excluded/Read Only/Locked, Criticality */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          <span
-            className="type-badge"
-            style={{
-              fontSize: 'var(--type-badge-size, 11px)',
-              fontWeight: 600,
-              fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
-              color: '#334155',
-              backgroundColor: '#ffffff',
-              border: '1px solid #E2E8F0',
-              padding: '2px 7px',
-              borderRadius: '4px',
-              whiteSpace: 'nowrap',
-              lineHeight: 'var(--type-badge-leading, 1.2)',
-              flexShrink: 0,
-            }}
-          >
-            Ref #{issue.reportRef || (issue as any).reportReference || index + 1}
-          </span>
+          {!isExcluded && (
+            <span
+              className="type-badge"
+              style={{
+                fontSize: 'var(--type-badge-size, 11px)',
+                fontWeight: 600,
+                fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
+                color: '#334155',
+                backgroundColor: '#ffffff',
+                border: '1px solid #E2E8F0',
+                padding: '2px 7px',
+                borderRadius: '4px',
+                whiteSpace: 'nowrap',
+                lineHeight: 'var(--type-badge-leading, 1.2)',
+                flexShrink: 0,
+              }}
+            >
+              Ref #{issue.reportRef || (issue as any).reportReference || index + 1}
+            </span>
+          )}
 
           <span
             className="type-badge"

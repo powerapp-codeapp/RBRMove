@@ -20,6 +20,7 @@ import {
 import { QueueMetricsBar } from './QueueMetricsBar';
 import { FindingRowActions } from './FindingRowActions';
 import { useUserSession } from '../../../context/UserSessionContext';
+import { stripHtmlToText } from '../../../utils/richTextUtils';
 import {
   getEngagementWorkflowState,
   getIssueBreakdown,
@@ -198,7 +199,7 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
             display: 'block'
           }}
         >
-          {iss.title || iss.header || iss.id}
+          {stripHtmlToText(iss.title || iss.header) || iss.id}
         </span>
       )
     },
@@ -709,7 +710,7 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
           job={job}
           issue={workflowModalIssue}
           issues={job.issuesList || job.issues || []}
-          title={`Workflow Pipeline — ${workflowModalIssue.title || workflowModalIssue.header || job.fileName}`}
+          title={`Workflow Pipeline — ${stripHtmlToText(workflowModalIssue.title || workflowModalIssue.header) || job.fileName}`}
           type="audit"
         />
       )}
@@ -720,7 +721,7 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
           open={!!trackChangesIssue}
           onClose={() => setTrackChangesIssue(null)}
           issueId={trackChangesIssue.id || 'ISSUE-001'}
-          issueTitle={trackChangesIssue.title || trackChangesIssue.header || 'Finding'}
+          issueTitle={stripHtmlToText(trackChangesIssue.title || trackChangesIssue.header) || 'Finding'}
           issue={trackChangesIssue}
           engagementId={job.id || job.engagementId}
           engagementTitle={job.engagementName || job.fileName}

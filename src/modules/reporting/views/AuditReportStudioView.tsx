@@ -2,6 +2,12 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useEngagement } from '../../../context/EngagementContext';
 import { useUserSession } from '../../../context/UserSessionContext';
 import { getUserRoleOnEngagement, isUserAssignedToEngagement, getRoleDetails } from '../utils/reportingWorkflowEngine';
+import {
+  sortAndSequenceIssues as sortIssuesByRules,
+  sequenceActiveAndExcludedIssues,
+  insertIssueIntoCriticalityBucket,
+  isIssueExcluded,
+} from '../utils/issueOrdering';
 import { dataverseService } from '../../../services/dataverseService';
 import {
   createDataverseIssue,
@@ -22,6 +28,7 @@ import { SharedToast } from '../../../components/shared';
 import { AuditReportHeaderToolbar } from '../components/AuditReportHeaderToolbar';
 import { StudioPaneSplitter } from '../components/StudioPaneSplitter';
 import { StudioDialogContainer } from '../components/StudioDialogContainer';
+import { stripHtmlToText } from '../../../utils/richTextUtils';
 
 export const AuditReportStudioView: React.FC = () => {
   const { selectedEngagementId, setActiveReportingView, activeEngagement, setActiveEngagement } = useEngagement();
@@ -65,6 +72,7 @@ export const AuditReportStudioView: React.FC = () => {
 
   const [issues, setIssues] = useState<Issue[]>([]);
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
+  const autoSelectedEngRef = useRef<string | null>(null);
   const [comments, setComments] = useState<IssueComment[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditTrailLog[]>([]);
 
@@ -141,22 +149,9 @@ export const AuditReportStudioView: React.FC = () => {
     };
   }, [isDraggingSplitter2, isPane1Collapsed]);
 
-  // Helper to sort issues by Ref # ascending with active issues first and excluded issues at the bottom
+  // Helper to sort active issues by Ref # (with criticality bucket fallback) and excluded issues latest-to-oldest
   const sortAndSequenceIssues = useCallback((rawList: Issue[]): Issue[] => {
-    const sorted = [...rawList].sort((a, b) => {
-      const aEx = a.isExcluded || a.status === 'Excluded' ? 1 : 0;
-      const bEx = b.isExcluded || b.status === 'Excluded' ? 1 : 0;
-      if (aEx !== bEx) return aEx - bEx;
-      const aRef = Number(a.reportRef || (a as any).reportReference || 9999);
-      const bRef = Number(b.reportRef || (b as any).reportReference || 9999);
-      if (aRef !== bRef) return aRef - bRef;
-      return new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime();
-    });
-    return sorted.map((item, idx) => ({
-      ...item,
-      reportRef: idx + 1,
-      reportReference: idx + 1,
-    }));
+    return sortIssuesByRules(rawList);
   }, []);
 
   // Load issues seamlessly from active engagement or Dataverse (and refresh on window focus / persona switch)
@@ -166,7 +161,10 @@ export const AuditReportStudioView: React.FC = () => {
         if (data && data.length > 0) {
           const sequenced = sortAndSequenceIssues(data);
           setIssues(sequenced);
-          setSelectedIssueId((prev) => prev || sequenced[0].id);
+          if (autoSelectedEngRef.current !== engId) {
+            autoSelectedEngRef.current = engId;
+            setSelectedIssueId((prev) => prev || sequenced[0].id);
+          }
           if (engAny && (sequenced[0] as any).businessResponseRequested !== undefined) {
             engAny.businessResponseRequested = Boolean((sequenced[0] as any).businessResponseRequested);
           }
@@ -175,7 +173,10 @@ export const AuditReportStudioView: React.FC = () => {
             if (fallbackData && fallbackData.length > 0) {
               const sequenced = sortAndSequenceIssues(fallbackData);
               setIssues(sequenced);
-              setSelectedIssueId((prev) => prev || sequenced[0].id);
+              if (autoSelectedEngRef.current !== engId) {
+                autoSelectedEngRef.current = engId;
+                setSelectedIssueId((prev) => prev || sequenced[0].id);
+              }
             } else {
               setIssues([]);
             }
@@ -195,7 +196,10 @@ export const AuditReportStudioView: React.FC = () => {
     if (engAny?.issuesList && engAny.issuesList.length > 0) {
       const sequenced = sortAndSequenceIssues(engAny.issuesList);
       setIssues((prev) => (prev.length > 0 ? prev : sequenced));
-      setSelectedIssueId((prev) => prev || sequenced[0].id);
+      if (autoSelectedEngRef.current !== engId) {
+        autoSelectedEngRef.current = engId;
+        setSelectedIssueId((prev) => prev || sequenced[0].id);
+      }
     }
 
     // 2. Always fetch live issues from Dataverse Reporting Service to ensure exact table values
@@ -224,7 +228,7 @@ export const AuditReportStudioView: React.FC = () => {
     }
   }, [selectedIssueId, selectedEngagementId, activeEngagement]);
 
-  const selectedIssue = issues.find((i) => i.id === selectedIssueId) || issues[0] || null;
+  const selectedIssue = selectedIssueId ? issues.find((i) => i.id === selectedIssueId) || null : null;
 
   // Filter active (non-excluded) issues for review progression
   const activeIssues = useMemo(
@@ -300,15 +304,9 @@ export const AuditReportStudioView: React.FC = () => {
 
   const { canEdit, isCrossFunction, reason: editRestrictionReason } = checkIssueEditability(selectedIssue);
 
-  // Synchronize issues and sequential numbering (active first, excluded at the bottom, persisted to Dataverse)
+  // Synchronize active issues (1..N) and excluded issues (latest-first, no Ref #) with Dataverse
   const updateIssuesAndSync = (newIssues: Issue[]) => {
-    const activePart = newIssues.filter((i) => !i.isExcluded && i.status !== 'Excluded');
-    const excludedPart = newIssues.filter((i) => i.isExcluded || i.status === 'Excluded');
-    const sequenced = [...activePart, ...excludedPart].map((item, idx) => ({
-      ...item,
-      reportRef: idx + 1,
-      reportReference: idx + 1,
-    }));
+    const sequenced = sequenceActiveAndExcludedIssues(newIssues);
     setIssues(sequenced);
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
     if (activeEngagement) {
@@ -355,10 +353,28 @@ export const AuditReportStudioView: React.FC = () => {
   const handleUpdateIssue = (updated: Issue) => {
     const prevIssue = issues.find((i) => i.id === updated.id);
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
-    if (prevIssue && updated.criticality !== prevIssue.criticality && updated.criticality) {
-      updateIssueCriticalityInDataverse(updated.id, updated.criticality, engId).catch(() => { });
+    const criticalityChanged = Boolean(prevIssue && updated.criticality !== prevIssue.criticality);
+
+    let nextUpdated = updated;
+    if (criticalityChanged) {
+      if (updated.criticality) {
+        updateIssueCriticalityInDataverse(updated.id, updated.criticality, engId).catch(() => { });
+      }
+      if (!isIssueExcluded(updated)) {
+        const activeOrdered = sortIssuesByRules(issues).filter((i) => !isIssueExcluded(i));
+        const { nextActiveIssues, insertedIndex } = insertIssueIntoCriticalityBucket(activeOrdered, updated);
+        nextUpdated = nextActiveIssues[insertedIndex] || updated;
+        const excludedPart = issues.filter((i) => isIssueExcluded(i));
+        const sequenced = sequenceActiveAndExcludedIssues([...nextActiveIssues, ...excludedPart]);
+        setIssues(sequenced);
+        if (activeEngagement) {
+          (activeEngagement as any).issuesList = sequenced;
+        }
+        dataverseService.syncIssueReportReferences(sequenced, engId).catch(() => { });
+      }
     }
-    pendingIssueUpdateRef.current = { issue: updated, engId };
+
+    pendingIssueUpdateRef.current = { issue: nextUpdated, engId };
     if (fieldSaveTimeoutRef.current) {
       clearTimeout(fieldSaveTimeoutRef.current);
     }
@@ -372,7 +388,9 @@ export const AuditReportStudioView: React.FC = () => {
           .catch(() => { });
       }
     }, AUTO_SAVE_DELAY_MS);
-    setIssues((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+    if (!criticalityChanged || isIssueExcluded(updated)) {
+      setIssues((prev) => prev.map((i) => (i.id === nextUpdated.id ? nextUpdated : i)));
+    }
   };
 
   const handleSaveWorkpaperDraft = async (updated: Issue) => {
@@ -394,7 +412,7 @@ export const AuditReportStudioView: React.FC = () => {
     [selectedIssueId, flushPendingIssueSave]
   );
 
-  // Reorder Handler with priority change detection
+  // Reorder Handler: always accepts reorder, showing warning toast across criticalities or success toast within same bucket
   const handleReorderIssues = (
     newIssues: Issue[],
     isCrossPriority?: boolean,
@@ -403,11 +421,17 @@ export const AuditReportStudioView: React.FC = () => {
   ) => {
     updateIssuesAndSync(newIssues);
 
-    if (isCrossPriority && fromCrit && toCrit) {
+    if (isCrossPriority) {
       setToastMessage({
         title: 'Priority Alignment Notice',
-        message: `You are moving an issue across priority levels (${fromCrit} ➔ ${toCrit}). Report reference numbers have been realigned.`,
+        message: `You moved an issue across rating levels (${fromCrit || 'Unassigned'} ➔ ${toCrit || 'Unassigned'}). Report reference numbers have been realigned.`,
         severity: 'warning',
+      });
+    } else {
+      setToastMessage({
+        title: 'Issues Reordered',
+        message: 'Finding order updated and report reference numbers realigned.',
+        severity: 'success',
       });
     }
   };
@@ -438,23 +462,21 @@ export const AuditReportStudioView: React.FC = () => {
         );
       }
 
-      // Excluded issue moves to the bottom of the list with highest available ref number
-      const remainingActive = issues
-        .filter((i) => i.id !== issueId && extractCleanGuid(i.id).toLowerCase() !== cleanId && !i.isExcluded && i.status !== 'Excluded')
-        .sort((a, b) => (a.reportRef || 0) - (b.reportRef || 0));
-      const existingExcluded = issues
-        .filter((i) => i.id !== issueId && extractCleanGuid(i.id).toLowerCase() !== cleanId && (i.isExcluded || i.status === 'Excluded'))
-        .sort((a, b) => (a.reportRef || 0) - (b.reportRef || 0));
-      const highestRef = remainingActive.length + existingExcluded.length + 1;
+      const remainingActive = sortIssuesByRules(
+        issues.filter((i) => i.id !== issueId && extractCleanGuid(i.id).toLowerCase() !== cleanId && !isIssueExcluded(i))
+      );
+      const existingExcluded = sortIssuesByRules(
+        issues.filter((i) => i.id !== issueId && extractCleanGuid(i.id).toLowerCase() !== cleanId && isIssueExcluded(i))
+      );
 
       const updated = await dataverseService.excludeIssue(
         issueId,
         engId,
         currentUser,
-        reason,
-        highestRef
+        reason
       );
 
+      const nowIso = new Date().toISOString();
       const updatedTarget: Issue = {
         ...target,
         ...updated,
@@ -462,21 +484,22 @@ export const AuditReportStudioView: React.FC = () => {
         previousStatus: target.status !== 'Excluded' ? target.status : target.previousStatus || 'Pending TC',
         status: 'Excluded',
         currentLevel: 'Excluded',
-        reportRef: highestRef,
-        reportReference: highestRef,
+        reportRef: undefined,
+        reportReference: undefined,
         workflowRemarks: reason,
-        excludedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        excludedTimestamp: nowIso,
+        excludedAt: new Date(nowIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         isLocked: false,
         lockedBy: null,
         lockedAt: null,
       };
 
-      const newIssues = [...remainingActive, ...existingExcluded, updatedTarget];
+      const newIssues = [...remainingActive, updatedTarget, ...existingExcluded];
       setSelectedIssueId(issueId);
       updateIssuesAndSync(newIssues);
 
       setToastMessage({
-        message: `Finding "${target.title}" excluded and moved to bottom (Ref #${highestRef}).`,
+        message: `Finding "${stripHtmlToText(target.title)}" excluded and moved to the Excluded section.`,
         severity: 'info',
       });
     } catch (err: any) {
@@ -496,15 +519,14 @@ export const AuditReportStudioView: React.FC = () => {
     const assignedUsers = (activeEngagement as any)?.assignedUsers || [];
 
     try {
-      const active = issues
-        .filter((i) => i.id !== issueId && extractCleanGuid(i.id).toLowerCase() !== cleanId && !i.isExcluded && i.status !== 'Excluded')
-        .sort((a, b) => (a.reportRef || 0) - (b.reportRef || 0));
-      const excluded = issues
-        .filter((i) => i.id !== issueId && extractCleanGuid(i.id).toLowerCase() !== cleanId && (i.isExcluded || i.status === 'Excluded'))
-        .sort((a, b) => (a.reportRef || 0) - (b.reportRef || 0));
+      const active = sortIssuesByRules(
+        issues.filter((i) => i.id !== issueId && extractCleanGuid(i.id).toLowerCase() !== cleanId && !isIssueExcluded(i))
+      );
+      const excluded = sortIssuesByRules(
+        issues.filter((i) => i.id !== issueId && extractCleanGuid(i.id).toLowerCase() !== cleanId && isIssueExcluded(i))
+      );
 
-      const highestActiveRef = active.reduce((max, item, idx) => Math.max(max, Number(item.reportRef || idx + 1)), 0);
-      const newRefNumber = highestActiveRef + 1;
+      const newRefNumber = active.length + 1;
 
       const updated = await dataverseService.includeIssue(
         issueId,
@@ -528,19 +550,20 @@ export const AuditReportStudioView: React.FC = () => {
         reportRef: newRefNumber,
         reportReference: newRefNumber,
         excludedAt: null,
+        excludedTimestamp: null,
         isLocked: false,
         lockedBy: null,
         lockedAt: null,
       };
 
-      // Re-insert right after active issues (highest active ref + 1) and before any remaining excluded issues
+      // Re-insert at the bottom of the active list irrespective of criticality with last Ref #
       const newIssues = [...active, restoredTarget, ...excluded];
       setSelectedIssueId(issueId);
       updateIssuesAndSync(newIssues);
 
       const fnLabel = (restoredTarget.function || (restoredTarget as any).tech || 'IT') === 'FinOps' ? 'FinOps' : 'IT';
       setToastMessage({
-        message: `Finding "${target.title}" restored as Ref #${newRefNumber} in Pending Staff (${fnLabel}).`,
+        message: `Finding "${stripHtmlToText(target.title)}" restored as Ref #${newRefNumber} in Pending Staff (${fnLabel}).`,
         severity: 'success',
       });
     } catch (err: any) {
@@ -1072,15 +1095,18 @@ export const AuditReportStudioView: React.FC = () => {
     try {
       const engId = selectedEngagementId || (activeEngagement as any)?.id || '';
       const assignedUsers = (activeEngagement as any)?.assignedUsers || [];
-      const currentActiveIssues = issues.filter((i) => !i.isExcluded && i.status !== 'Excluded');
-      const currentExcludedIssues = issues.filter((i) => i.isExcluded || i.status === 'Excluded');
-      const nextActiveRef = currentActiveIssues.length + 1;
+      const orderedExisting = sortIssuesByRules(issues);
+      const currentActiveIssues = orderedExisting.filter((i) => !isIssueExcluded(i));
+      const currentExcludedIssues = orderedExisting.filter((i) => isIssueExcluded(i));
+      const { insertedRefNumber } = insertIssueIntoCriticalityBucket(currentActiveIssues, {
+        criticality: newIssueData.criticality,
+      } as Issue);
 
       const created = await createDataverseIssue(
         {
           engagementId: engId,
           ...newIssueData,
-          reportRef: nextActiveRef,
+          reportRef: insertedRefNumber,
           function: (newIssueData.function === 'FinOps' ? 'FinOps' : 'IT') as 'IT' | 'FinOps'
         } as any,
         currentUser,
@@ -1134,8 +1160,8 @@ export const AuditReportStudioView: React.FC = () => {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         activeAiVersionNumber: newIssueData.activeAiVersionNumber || 1,
-        reportRef: nextActiveRef,
-        reportReference: nextActiveRef,
+        reportRef: insertedRefNumber,
+        reportReference: insertedRefNumber,
         ...newIssueData,
       };
 
@@ -1154,7 +1180,8 @@ export const AuditReportStudioView: React.FC = () => {
             )
           : currentActiveIssues;
 
-      const newIssues = [...syncedCurrentActive, issueToAdd, ...currentExcludedIssues];
+      const { nextActiveIssues } = insertIssueIntoCriticalityBucket(syncedCurrentActive, issueToAdd);
+      const newIssues = [...nextActiveIssues, ...currentExcludedIssues];
       updateIssuesAndSync(newIssues);
       setSelectedIssueId(issueToAdd.id);
 
@@ -1171,7 +1198,7 @@ export const AuditReportStudioView: React.FC = () => {
       const isSubmitted = statusAction === 'submit' || (issueToAdd.status && !issueToAdd.status.includes('Draft') && !issueToAdd.status.includes('Staff'));
       setToastMessage({
         title: isSubmitted ? 'Finding Submitted Successfully' : 'Finding Saved as Draft',
-        message: `Finding #${issueToAdd.id} (${issueToAdd.title}) recorded in Dataverse report.`,
+        message: `Finding #${issueToAdd.id} (${stripHtmlToText(issueToAdd.title)}) recorded in Dataverse report.`,
         severity: 'success',
       });
     } catch (err: any) {
@@ -1710,6 +1737,7 @@ export const AuditReportStudioView: React.FC = () => {
               setIsCreateOpen(true);
             }}
             onIncludeIssue={handleIncludeIssue}
+            canReorder={!isUnassignedAdmin}
             userRole={currentRole}
             isCollapsed={isPane1Collapsed}
             onToggleCollapse={setIsPane1Collapsed}
@@ -1790,10 +1818,12 @@ export const AuditReportStudioView: React.FC = () => {
                 onSaveBusinessResponseOnBehalf={handleSaveBusinessResponseOnBehalf}
               />
             </div>
-          ) : (
+          ) : issues.length === 0 ? (
             <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b' }}>
               No findings available in this engagement. Click &ldquo;Add Finding&rdquo; to create one.
             </div>
+          ) : (
+            <div style={{ flex: 1, backgroundColor: '#ffffff' }} />
           )}
         </div>
 

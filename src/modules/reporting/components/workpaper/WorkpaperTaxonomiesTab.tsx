@@ -248,11 +248,18 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
         <SharedTextInput
           label="Report Reference"
           type="number"
-          value={issue.reportRef === undefined ? '' : String(issue.reportRef)}
+          value={
+            issue.isExcluded ||
+            issue.status === 'Excluded' ||
+            issue.reportRef === undefined ||
+            issue.reportRef === null
+              ? ''
+              : String(issue.reportRef)
+          }
           onChange={(val) => onFieldChange('reportRef', val ? Number(val) : 1)}
           disabled={isFieldDisabled}
           readOnly
-          placeholder="1"
+          placeholder={issue.isExcluded || issue.status === 'Excluded' ? 'Excluded' : '1'}
           extraHeaderActions={renderCommentTrigger('reportRef', 'Report Reference')}
         />
         <SharedSelect

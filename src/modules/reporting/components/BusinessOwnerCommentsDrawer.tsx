@@ -10,6 +10,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { SharedButton } from '../../../components/shared';
+import { stripHtmlToText } from '../../../utils/richTextUtils';
 
 export interface BusinessOwnerCommentItem {
   id: string;
@@ -156,10 +157,10 @@ export const BusinessOwnerCommentsDrawer: React.FC<BusinessOwnerCommentsDrawerPr
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
                 }}
-                title={issueTitle}
+                title={stripHtmlToText(issueTitle)}
               >
                 {issueRef ? `${issueRef} • ` : ''}
-                {issueTitle || 'Issue-Level Business Response & Feedback'}
+                {stripHtmlToText(issueTitle) || 'Issue-Level Business Response & Feedback'}
               </div>
             </div>
           </div>

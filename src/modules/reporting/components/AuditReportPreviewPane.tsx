@@ -32,11 +32,16 @@ export const AuditReportPreviewPane: React.FC<AuditReportPreviewPaneProps> = ({
     return <ReportPreviewRail onExpand={() => onToggleCollapse(false)} />;
   }
 
-  const activeIssues = issues.filter((item) => !item.isExcluded);
+  const activeIssues = issues.filter((item) => !item.isExcluded && item.status !== 'Excluded');
+  const selectedActiveIdx = selectedIssue
+    ? activeIssues.findIndex((i) => i.id === selectedIssue.id)
+    : -1;
 
   const pageText = selectedIssue
-    ? `Page ${issues.findIndex((i) => i.id === selectedIssue.id) + 1} of ${issues.length}`
-    : `Page 1 of ${Math.max(1, activeIssues.length)}`;
+    ? selectedIssue.isExcluded || selectedIssue.status === 'Excluded'
+      ? 'Excluded Finding Preview'
+      : `Page ${Math.max(1, selectedActiveIdx + 1)} of ${Math.max(1, activeIssues.length)}`
+    : `All Issues (${activeIssues.length})`;
 
   return (
     <div
@@ -113,7 +118,7 @@ export const AuditReportPreviewPane: React.FC<AuditReportPreviewPaneProps> = ({
                 </div>
               </div>
             ) : selectedIssue ? (
-              selectedIssue.isExcluded ? (
+              selectedIssue.isExcluded || selectedIssue.status === 'Excluded' ? (
                 <div>
                   <ReportPreviewExcludedNotice
                     onIncludeIssue={() => onIncludeIssue(selectedIssue.id)}
@@ -128,7 +133,7 @@ export const AuditReportPreviewPane: React.FC<AuditReportPreviewPaneProps> = ({
               ) : (
                 <ReportPreviewIssueCard
                   item={selectedIssue}
-                  idx={issues.findIndex((i) => i.id === selectedIssue.id)}
+                  idx={activeIssues.findIndex((i) => i.id === selectedIssue.id)}
                 />
               )
             ) : activeIssues.length === 0 ? (

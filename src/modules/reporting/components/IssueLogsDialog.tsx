@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { AuditTrailLog, Issue } from '../../../types/dataverse.types';
 import { fetchAuditTrailLogsForIssue } from '../../../services/dataverseReportingService';
+import { stripHtmlToText } from '../../../utils/richTextUtils';
 
 export type TrackChangesScope = 'issue' | 'report';
 
@@ -133,8 +134,8 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
   }, [issue?.reportRef, issueId]);
 
   const resolvedIssueTitle =
-    issue?.title ||
-    issueTitle ||
+    stripHtmlToText(issue?.title) ||
+    stripHtmlToText(issueTitle) ||
     'Privileged Account Monitoring & SOX 404 Access Revocation';
 
   const resolvedEngName =
@@ -1128,7 +1129,7 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
 
                           {log.oldValue && log.oldValue !== '-' && (
                             <div style={{ color: '#94A3B8', textDecoration: 'line-through' }}>
-                              Previous: {log.oldValue}
+                              Previous: {stripHtmlToText(log.oldValue)}
                             </div>
                           )}
 
@@ -1150,7 +1151,7 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
                                   flexShrink: 0,
                                 }}
                               />
-                              <span>New: {log.newValue}</span>
+                              <span>New: {stripHtmlToText(log.newValue)}</span>
                             </div>
                           )}
                         </div>

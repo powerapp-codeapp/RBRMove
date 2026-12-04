@@ -1,7 +1,7 @@
 import React from 'react';
 import { RotateCcw, AlertTriangle, BookOpen } from 'lucide-react';
 import type { Issue } from '../../../../types/dataverse.types';
-import { ReferenceComponent } from '../../../../components/shared';
+import { SharedAiRichTextWithReferenceInput } from '../../../../components/shared';
 import { SharedButton } from '../../../../components/shared/buttons/SharedButton';
 import { SharedAiRichTextInput } from '../../../../components/shared/inputs/SharedAiRichTextInput';
 
@@ -195,11 +195,15 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
           extraHeaderActions={renderCommentTrigger('title', 'Issue Title')}
         />
 
-        {/* 2. Issue/Finding */}
-        <SharedAiRichTextInput
+        {/* 2. Issue/Finding (Combined AI Rich Text + Integrated References) */}
+        <SharedAiRichTextWithReferenceInput
           label="Issue/Finding"
           value={issue.issueNarrative || issue.description || issue.issue || ''}
           onChange={(val) => onFieldChange('issueNarrative', val)}
+          referenceLabel="References"
+          referenceValue={issue.nonComplianceReferences || ''}
+          onReferenceChange={(val) => onFieldChange('nonComplianceReferences', val)}
+          referenceExtraHeaderActions={renderCommentTrigger('nonComplianceReferences', 'References')}
           remark={fieldRemarks.issueNarrative}
           onRemarkChange={(r) => onFieldRemarkChange('issueNarrative', r)}
           onAiRewrite={(action, selectedText) =>
@@ -270,25 +274,6 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
           minHeight={100}
           extraHeaderActions={renderCommentTrigger('recommendation', 'Recommendation')}
         />
-
-        {/* 6. References */}
-        <div
-          style={{
-            backgroundColor: '#FFFFFF',
-            padding: '14px 16px',
-            borderRadius: '8px',
-            border: '1px solid #E2E8F0',
-          }}
-        >
-          <ReferenceComponent
-            label="References"
-            value={issue.nonComplianceReferences || ''}
-            onChange={(val) => onFieldChange('nonComplianceReferences', val)}
-            disabled={isFieldDisabled}
-            isAiLoading={isAiLoadingLocal}
-            extraHeaderActions={renderCommentTrigger('nonComplianceReferences', 'References')}
-          />
-        </div>
       </div>
     </div>
   );

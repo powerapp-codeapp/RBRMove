@@ -13,6 +13,9 @@ export type {
 export { SharedAiRichTextInput } from './inputs/SharedAiRichTextInput';
 export type { SharedAiRichTextInputProps } from './inputs/SharedAiRichTextInput';
 
+export { SharedAiRichTextWithReferenceInput } from './inputs/SharedAiRichTextWithReferenceInput';
+export type { SharedAiRichTextWithReferenceInputProps } from './inputs/SharedAiRichTextWithReferenceInput';
+
 export { SharedSelect } from './inputs/SharedSelect';
 export type { SharedSelectProps, SelectOption } from './inputs/SharedSelect';
 

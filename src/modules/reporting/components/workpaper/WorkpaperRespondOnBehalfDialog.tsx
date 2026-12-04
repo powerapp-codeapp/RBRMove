@@ -4,6 +4,7 @@ import { SharedButton } from '../../../../components/shared/buttons/SharedButton
 import { SharedTextArea } from '../../../../components/shared/inputs/SharedTextArea';
 import { SharedTextInput } from '../../../../components/shared/inputs/SharedTextInput';
 import { SharedFieldLabel } from '../../../../components/shared/common/SharedFieldLabel';
+import { stripHtmlToText } from '../../../../utils/richTextUtils';
 
 export interface BizOnBehalfDraft {
   reason: string;
@@ -105,7 +106,7 @@ export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDi
               wordBreak: 'break-word',
             }}
           >
-            {findingTitle}
+            {stripHtmlToText(findingTitle) || 'Finding'}
           </h3>
         </div>
 

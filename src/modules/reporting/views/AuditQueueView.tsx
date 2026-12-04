@@ -17,6 +17,7 @@ import { CreateIssueDialog } from '../components/CreateIssueDialog';
 import { AuditQueueCardRow } from '../components/AuditQueueCardRow';
 import { AuditQueueHeader } from '../components/AuditQueueHeader';
 import { CreateSummaryConfirmModal } from '../components/CreateSummaryConfirmModal';
+import { stripHtmlToText } from '../../../utils/richTextUtils';
 import { ENGAGEMENT_STATUS_OPTIONS } from '../constants/reportingConstants';
 import {
   SharedTabs,
@@ -241,8 +242,8 @@ export const AuditQueueView: React.FC = () => {
         setToastMessage({
           title: isSubmitted ? 'Issue Submitted to Review' : 'Issue Saved as Draft',
           description: isSubmitted
-            ? `Issue "${newIssue.title}" submitted to review for ${selectedJobForIssue.id}.`
-            : `New draft issue "${newIssue.title}" saved in ${selectedJobForIssue.id}.`,
+            ? `Issue "${stripHtmlToText(newIssue.title)}" submitted to review for ${selectedJobForIssue.id}.`
+            : `New draft issue "${stripHtmlToText(newIssue.title)}" saved in ${selectedJobForIssue.id}.`,
           severity: 'success'
         });
 

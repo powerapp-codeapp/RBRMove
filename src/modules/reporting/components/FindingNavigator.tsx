@@ -6,6 +6,7 @@ import type { ListBoxFilterOption } from '../../../components/shared';
 import { FindingNavigatorHeader } from './FindingNavigatorHeader';
 import { useFindingReorder } from '../hooks/useFindingReorder';
 import { isITIssue } from '../utils/reportingWorkflowEngine';
+import { isIssueExcluded, sortAndSequenceIssues } from '../utils/issueOrdering';
 
 export interface FindingNavigatorProps {
   issues: Issue[];
@@ -14,6 +15,7 @@ export interface FindingNavigatorProps {
   onReorderIssues: (newIssues: Issue[], isCrossPriority?: boolean, fromCrit?: string, toCrit?: string) => void;
   onOpenCreateDialog: () => void;
   onIncludeIssue?: (issueId: string) => void;
+  canReorder?: boolean;
   userRole?: string;
   isCollapsed?: boolean;
   onToggleCollapse?: (collapsed: boolean) => void;
@@ -26,6 +28,7 @@ export const FindingNavigator: React.FC<FindingNavigatorProps> = ({
   onReorderIssues,
   onOpenCreateDialog,
   onIncludeIssue,
+  canReorder = true,
   userRole,
   isCollapsed = false,
   onToggleCollapse,
@@ -41,15 +44,8 @@ export const FindingNavigator: React.FC<FindingNavigatorProps> = ({
     { value: 'FinOps', label: 'FinOps', count: finOpsCount },
   ];
 
-  // Sort issues by Ref # ascending with active issues first and excluded issues at the bottom
-  const sortedIssues = [...issues].sort((a, b) => {
-    const aEx = a.isExcluded || a.status === 'Excluded' ? 1 : 0;
-    const bEx = b.isExcluded || b.status === 'Excluded' ? 1 : 0;
-    if (aEx !== bEx) return aEx - bEx;
-    const aRef = Number(a.reportRef || (a as any).reportReference || 9999);
-    const bRef = Number(b.reportRef || (b as any).reportReference || 9999);
-    return aRef - bRef;
-  });
+  // Sort active issues by Ref # (criticality bucket fallback) first, excluded issues latest-to-oldest at bottom
+  const sortedIssues = sortAndSequenceIssues(issues);
 
   // Filtered list (maintaining ascending Ref # order)
   const filteredIssues = sortedIssues.filter((issue) => {
@@ -62,7 +58,6 @@ export const FindingNavigator: React.FC<FindingNavigatorProps> = ({
   const {
     draggedIssueId,
     dragOverIssueId,
-    draggableCardId,
     setDraggableCardId,
     handleMoveIssueById,
     handleDragStart,
@@ -251,8 +246,9 @@ export const FindingNavigator: React.FC<FindingNavigatorProps> = ({
         ) : (
           filteredIssues.map((item, filteredIdx) => {
             const editability = checkIssueEditability(item);
-            const isItemExcluded = Boolean(item.isExcluded || item.status === 'Excluded');
-            const activeFilteredCount = filteredIssues.filter((i) => !i.isExcluded && i.status !== 'Excluded').length;
+            const isItemExcluded = isIssueExcluded(item);
+            const activeFilteredCount = filteredIssues.filter((i) => !isIssueExcluded(i)).length;
+            const allowReorderCard = canReorder && !isItemExcluded;
             return (
               <IssueNavCard
                 key={item.id}
@@ -261,28 +257,32 @@ export const FindingNavigator: React.FC<FindingNavigatorProps> = ({
                 isSelected={selectedIssueId === item.id}
                 isReadOnly={!editability.canEdit}
                 readOnlyReason={editability.reason || undefined}
-                isFirst={isItemExcluded || filteredIdx === 0}
-                isLast={isItemExcluded || filteredIdx >= activeFilteredCount - 1}
+                isFirst={!allowReorderCard || filteredIdx === 0}
+                isLast={!allowReorderCard || filteredIdx >= activeFilteredCount - 1}
                 isDragging={draggedIssueId === item.id}
                 isOver={dragOverIssueId === item.id}
-                draggable={!isItemExcluded && (draggableCardId === item.id || true)}
+                draggable={allowReorderCard}
                 onSelect={() => onSelectIssue(selectedIssueId === item.id ? null : item.id)}
-                onMoveUp={() => handleMoveIssueById(item.id, 'up')}
-                onMoveDown={() => handleMoveIssueById(item.id, 'down')}
+                onMoveUp={allowReorderCard ? () => handleMoveIssueById(item.id, 'up') : undefined}
+                onMoveDown={allowReorderCard ? () => handleMoveIssueById(item.id, 'down') : undefined}
                 onInclude={() => onIncludeIssue?.(item.id)}
-                onDragStart={(e) => handleDragStart(e, item.id)}
-                onDragOver={(e) => handleDragOver(e, item.id)}
-                onDragLeave={(e) => handleDragLeave(e, item.id)}
-                onDrop={(e) => handleDrop(e, item.id)}
-                onDragEnd={handleDragEnd}
-                onDragHandleMouseEnter={() => setDraggableCardId(item.id)}
+                onDragStart={allowReorderCard ? (e) => handleDragStart(e, item.id) : undefined}
+                onDragOver={allowReorderCard ? (e) => handleDragOver(e, item.id) : undefined}
+                onDragLeave={allowReorderCard ? (e) => handleDragLeave(e, item.id) : undefined}
+                onDrop={allowReorderCard ? (e) => handleDrop(e, item.id) : undefined}
+                onDragEnd={allowReorderCard ? handleDragEnd : undefined}
+                onDragHandleMouseEnter={allowReorderCard ? () => setDraggableCardId(item.id) : undefined}
                 onDragHandleMouseLeave={() => {
                   if (!draggedIssueId) setDraggableCardId(null);
                 }}
-                onDragHandleMouseDown={(e) => {
-                  e.stopPropagation();
-                  setDraggableCardId(item.id);
-                }}
+                onDragHandleMouseDown={
+                  allowReorderCard
+                    ? (e) => {
+                        e.stopPropagation();
+                        setDraggableCardId(item.id);
+                      }
+                    : undefined
+                }
               />
             );
           })

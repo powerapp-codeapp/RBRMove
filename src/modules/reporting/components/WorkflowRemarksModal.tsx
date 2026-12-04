@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Send, ArrowRight } from 'lucide-react';
 import { SharedButton } from '../../../components/shared/buttons/SharedButton';
 import { SharedTextArea } from '../../../components/shared/inputs/SharedTextArea';
+import { stripHtmlToText } from '../../../utils/richTextUtils';
 
 export interface WorkflowRemarksModalProps {
   isOpen: boolean;
@@ -121,7 +122,7 @@ export const WorkflowRemarksModal: React.FC<WorkflowRemarksModalProps> = ({
               lineHeight: 1.35,
             }}
           >
-            {itemTitle || title}
+            {stripHtmlToText(itemTitle) || title}
           </h3>
         </div>
 

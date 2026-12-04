@@ -12,6 +12,7 @@ import {
   Calendar,
 } from 'lucide-react';
 import { SharedTabs } from '../../../components/shared/tabs/SharedTabs';
+import { stripHtmlToText } from '../../../utils/richTextUtils';
 import {
   getEngagementWorkflowState,
   getUsersByEngagementAndRole,
@@ -1045,7 +1046,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
                     lineHeight: 1.35,
                   }}
                 >
-                  {issue.title || issue.header || issue.id || 'Audit Finding'}
+                  {stripHtmlToText(issue.title || issue.header) || issue.id || 'Audit Finding'}
                 </h3>
                 <div
                   style={{

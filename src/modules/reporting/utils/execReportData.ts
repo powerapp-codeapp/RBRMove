@@ -3,6 +3,8 @@
 // Johnson & Johnson Internal Audit Reporting (IAR)
 // ==============================================================================
 
+import { stripHtmlToText } from '../../../utils/richTextUtils';
+
 export interface ProcessMatrixRow {
   processTitle: string;
   critical: number;
@@ -303,16 +305,16 @@ export function generateExecutiveSummaryData(job: any): ExecutiveSummaryData {
   const topMaj = majorIssues[0] || issues.find(i => i.id !== topCrit?.id);
 
   const criticalIssueData = topCrit ? {
-    title: topCrit.title || topCrit.header,
-    description: topCrit.issue || topCrit.description || topCrit.impact?.replace(/•/g, '').trim() || "Critical deficiency identified in operating controls requiring immediate remediation."
+    title: stripHtmlToText(topCrit.title || topCrit.header),
+    description: stripHtmlToText(topCrit.issue || topCrit.description || topCrit.impact)?.replace(/•/g, '').trim() || "Critical deficiency identified in operating controls requiring immediate remediation."
   } : {
     title: "Lease data discrepancies and system limitations in Costar records",
     description: "The audit identified discrepancies in lease modification and renewal dates, payment schedules, and liability calculations within the Costar system. These inaccuracies result in understated liabilities, misaligned payment records, and non-compliance with documented processes, highlighting deficiencies in information management and operational accuracy."
   };
 
   const majorIssueData = topMaj ? {
-    title: topMaj.title || topMaj.header,
-    description: topMaj.issue || topMaj.description || topMaj.impact?.replace(/•/g, '').trim() || "Deficiency observed in procedural execution requiring management corrective action."
+    title: stripHtmlToText(topMaj.title || topMaj.header),
+    description: stripHtmlToText(topMaj.issue || topMaj.description || topMaj.impact)?.replace(/•/g, '').trim() || "Deficiency observed in procedural execution requiring management corrective action."
   } : {
     title: "Semi-Annual User Access review exclusion of dormant users with access",
     description: "The Semi-Annual User Access review conducted in November 2025 was incomplete, as it did not account for dormant users with active access. This omission resulted in a failure to ensure a comprehensive user access review and recertification."
@@ -329,8 +331,8 @@ export function generateExecutiveSummaryData(job: any): ExecutiveSummaryData {
   const areasSummary = uniqueAreas.slice(0, 3).join(", ");
 
   if (issues.length > 0) {
-    p1 = `The audit findings highlight observations identified across ${areasSummary || 'operational and technical controls'}. ${topCrit ? `Notably, regarding ${topCrit.title?.toLowerCase() || 'critical findings'}, review identified that ${topCrit.issue || topCrit.rootCause || 'controls require procedural reinforcement'}.` : `Most findings were categorized as minor operational refinements with actionable management remediations.`}`;
-    p2 = `Furthermore, root cause analysis across findings in ${uniqueAreas[0] || 'the reviewed scope'} indicated dependencies on ${topMaj?.rootCause ? topMaj.rootCause.toLowerCase() : 'automated configuration updates, sensor calibration monitoring, and strict procedural enforcement'}. ${topMaj ? `Addressing ${topMaj.title?.toLowerCase() || 'major issues'} will mitigate key operational and reporting vulnerabilities.` : ''}`;
+    p1 = `The audit findings highlight observations identified across ${areasSummary || 'operational and technical controls'}. ${topCrit ? `Notably, regarding ${stripHtmlToText(topCrit.title).toLowerCase() || 'critical findings'}, review identified that ${stripHtmlToText(topCrit.issue || topCrit.rootCause) || 'controls require procedural reinforcement'}.` : `Most findings were categorized as minor operational refinements with actionable management remediations.`}`;
+    p2 = `Furthermore, root cause analysis across findings in ${uniqueAreas[0] || 'the reviewed scope'} indicated dependencies on ${topMaj?.rootCause ? stripHtmlToText(topMaj.rootCause).toLowerCase() : 'automated configuration updates, sensor calibration monitoring, and strict procedural enforcement'}. ${topMaj ? `Addressing ${stripHtmlToText(topMaj.title).toLowerCase() || 'major issues'} will mitigate key operational and reporting vulnerabilities.` : ''}`;
     p3 = `These issues collectively underscore opportunities to strengthen preventative maintenance governance, automated segregation of duties, and environmental data integrity. Management has agreed with all observations and initiated remediation workstreams to uphold stakeholder confidence and compliance standards.`;
   } else {
     p1 = mockExecutiveSummaryData.auditInsights.paragraphs[0];

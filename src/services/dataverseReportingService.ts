@@ -26,6 +26,8 @@ import {
   getRoleAbbreviation,
   getRoleDetails
 } from '../modules/reporting/utils/reportingWorkflowEngine';
+import { isIssueExcluded, sortAndSequenceIssues } from '../modules/reporting/utils/issueOrdering';
+import { stripHtmlToText } from '../utils/richTextUtils';
 import { Iar_tmrolesesiar_rolename } from '../generated/models/Iar_tmrolesesModel';
 import type { Issue, IssueComment, IssueLock, AuditTrailLog, IssueStatus } from '../types/dataverse.types';
 
@@ -815,8 +817,9 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
         }
 
         // 3. Resolve Findings / Issues for this engagement
-        const engIssues = liveIssues
-          .filter((iss: any) => {
+        const engIssues = sortAndSequenceIssues(
+          liveIssues
+            .filter((iss: any) => {
             const issEngFk = normalizeId(
               iss._iar_engagementid_value ||
               iss.iar_engagementid ||
@@ -946,14 +949,21 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
               currentLevel: isExcluded ? 'Excluded' : statusText,
               isExcluded: isExcluded,
               excludedAt: isExcluded ? (iss.modifiedon ? new Date(iss.modifiedon).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Excluded') : null,
+              excludedTimestamp: isExcluded ? (iss.modifiedon || new Date().toISOString()) : null,
               previousStatus: iss.iar_workflowremarks && iss.iar_workflowremarks.includes('[EXCLUDED_FROM:')
                 ? iss.iar_workflowremarks.match(/\[EXCLUDED_FROM:([^\]]+)\]/)?.[1] || 'Pending TC'
                 : 'Pending TC',
               criticality: critName,
               tech: isIT ? 'IT' : 'FinOps',
               function: isIT ? 'IT' : 'FinOps',
-              reportRef: Number(iss.iar_reportreference || iss.iar_reportref || 0) || 1,
-              reportReference: Number(iss.iar_reportreference || iss.iar_reportref || 0) || 1,
+              reportRef:
+                !isExcluded && Number(iss.iar_reportreference || iss.iar_reportref || 0) > 0
+                  ? Number(iss.iar_reportreference || iss.iar_reportref)
+                  : undefined,
+              reportReference:
+                !isExcluded && Number(iss.iar_reportreference || iss.iar_reportref || 0) > 0
+                  ? Number(iss.iar_reportreference || iss.iar_reportref)
+                  : undefined,
               testProcedureId: procId,
               testProcedureCode: procCode,
               testProcedureTitle: procCode,
@@ -1027,22 +1037,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
               activeAiVersionNumber: 1
             };
           })
-          .sort((a: any, b: any) => {
-            // Active issues always precede excluded issues
-            const aEx = a.isExcluded || a.status === 'Excluded' ? 1 : 0;
-            const bEx = b.isExcluded || b.status === 'Excluded' ? 1 : 0;
-            if (aEx !== bEx) return aEx - bEx;
-            // Within active or excluded, sort by Ref number ascending
-            const aRef = Number(a.reportRef || a.reportReference || 9999);
-            const bRef = Number(b.reportRef || b.reportReference || 9999);
-            if (aRef !== bRef) return aRef - bRef;
-            return new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime();
-          })
-          .map((item: any, idx: number) => ({
-            ...item,
-            reportRef: idx + 1,
-            reportReference: idx + 1,
-          }));
+        );
 
         // 4. Resolve Test Procedures for this engagement
         const engProcedures = liveProcedures
@@ -1921,8 +1916,11 @@ export async function updateDataverseIssueFields(
     if (issue.businessResponseProvidedAt !== undefined) {
       payload.iar_businessresponseprovidedat = issue.businessResponseProvidedAt;
     }
-    if (issue.reportRef !== undefined || (issue as any).reportReference !== undefined) {
-      payload.iar_reportreference = Number(issue.reportRef ?? (issue as any).reportReference) || 1;
+    if (!isIssueExcluded(issue) && (issue.reportRef !== undefined || (issue as any).reportReference !== undefined)) {
+      const refNum = Number(issue.reportRef ?? (issue as any).reportReference);
+      if (refNum > 0) {
+        payload.iar_reportreference = refNum;
+      }
     }
 
     const pboGuid = extractCleanGuid(issue.primaryBusinessOwnerId || issue.businessContactId);
@@ -2021,8 +2019,10 @@ export async function syncIssueOwners(issueId: string, ownerUserIds: string[]): 
  */
 export async function syncIssueReportReferences(issues: Issue[], engagementId?: string): Promise<void> {
   if (!Array.isArray(issues) || issues.length === 0) return;
+  // Never modify iar_reportreference on excluded issues so their Dataverse exclusion timestamp (modifiedon) stays intact
+  const activeIssues = issues.filter((item) => !isIssueExcluded(item));
   await Promise.all(
-    issues.map(async (item, idx) => {
+    activeIssues.map(async (item, idx) => {
       const refNum = Number(item.reportRef || idx + 1);
       const { cleanIssueGuid } = await resolveIssueGuidAndEngagementGuid(item.id, engagementId || item.engagementId);
       if (isGuid(cleanIssueGuid)) {
@@ -3616,6 +3616,7 @@ export async function excludeIssue(
       const payload: any = {
         iar_issuestatus: 822500009, // Excluded
         iar_workflowremarks: `[EXCLUDED_FROM:${previousStatus}] ${reason || 'Excluded from report'}`,
+        iar_reportreference: null,
         iar_lockstatus: false,
         iar_lockeddatetime: null,
         'iar_LockedBy@odata.bind': null,
@@ -3670,9 +3671,11 @@ export async function excludeIssue(
     id: issueId,
     status: 'Excluded',
     isExcluded: true,
+    excludedTimestamp: nowIso,
     previousStatus: previousStatus,
     workflowRemarks: reason,
-    ...(newReportRef ? { reportRef: newReportRef, reportReference: newReportRef } : {}),
+    reportRef: undefined,
+    reportReference: undefined,
     isLocked: false,
     lockedBy: null,
     lockedAt: null,
@@ -3919,7 +3922,7 @@ export async function advanceIssueWorkflow(
           engagementId: cleanEngGuid || engagementId || '',
           engagementName: (currentIssue as any)?.engagementName || 'Audit Engagement',
           issueId: cleanIssueGuid || issueId,
-          issueTitle: currentIssue?.title || 'Audit Finding',
+          issueTitle: stripHtmlToText(currentIssue?.title) || 'Audit Finding',
           recipientEmail: targetOwner.ownerEmail,
           targetRole: targetInfo.statusText,
           track: ((currentIssue as any)?.function === 822500000 || (currentIssue as any)?.track === 'IT' || (currentIssue as any)?.function === 'IT') ? 'IT' : 'FinOps',
@@ -4264,7 +4267,7 @@ export async function saveBusinessResponseOnBehalf(
             engagementId: cleanEngGuid || engagementId,
             engagementName: (currentIssue as any)?.engagementName || 'Audit Engagement',
             issueId: cleanIssueGuid || issueId,
-            issueTitle: currentIssue?.title || 'Audit Finding',
+            issueTitle: stripHtmlToText(currentIssue?.title) || 'Audit Finding',
             managerEmail: nextOwner.ownerEmail,
             businessContactName: `${actorName} (On Behalf)`,
             managementResponse: responsePayload.businessManagementResponse.trim(),

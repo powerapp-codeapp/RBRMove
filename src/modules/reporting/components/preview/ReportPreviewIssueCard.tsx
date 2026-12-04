@@ -2,11 +2,27 @@ import React from 'react';
 import type { Issue } from '../../../../types/dataverse.types';
 import { parseDescriptionWithViolations } from '../../utils/violationParser';
 import { isITIssue } from '../../utils/reportingWorkflowEngine';
+import { isHtmlString, sanitizeRichHtml, stripHtmlToText } from '../../../../utils/richTextUtils';
 
 interface ReportPreviewIssueCardProps {
   item: Issue;
   idx?: number;
 }
+
+const renderPreviewBody = (raw?: string | null, fallbackText = '') => {
+  const val = raw && raw.trim() ? raw : fallbackText;
+  if (!val) return null;
+  if (isHtmlString(val)) {
+    return (
+      <div
+        className="iar-rich-text-content"
+        style={{ color: '#000000', lineHeight: '1.4' }}
+        dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(val) }}
+      />
+    );
+  }
+  return <div style={{ color: '#000000', lineHeight: '1.4', whiteSpace: 'pre-wrap' }}>{val}</div>;
+};
 
 export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
   item,
@@ -174,12 +190,12 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
                 Issue:
               </div>
               <div style={{ fontWeight: 700, color: '#000000', marginBottom: '5px', lineHeight: '1.3' }}>
-                {item.title}
+                {stripHtmlToText(item.title) || 'Untitled Issue'}
               </div>
               {parsedViolations && parsedViolations.hasViolations ? (
                 <div style={{ color: '#000000', lineHeight: '1.4' }}>
-                  <div style={{ whiteSpace: 'pre-wrap', marginBottom: '8px' }}>
-                    {parsedViolations.mainText}
+                  <div style={{ marginBottom: '8px' }}>
+                    {renderPreviewBody(parsedViolations.mainText)}
                   </div>
                   <div style={{ fontWeight: 700, fontSize: '10.5px', marginBottom: '2px' }}>
                     Violation Reference
@@ -203,9 +219,7 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
                   </div>
                 </div>
               ) : (
-                <div style={{ color: '#000000', lineHeight: '1.4', whiteSpace: 'pre-wrap' }}>
-                  {narrative}
-                </div>
+                renderPreviewBody(narrative)
               )}
             </td>
 
@@ -220,9 +234,10 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
               <div style={{ fontWeight: 700, fontSize: '11px', color: '#000000', marginBottom: '3px' }}>
                 Root Cause:
               </div>
-              <div style={{ color: '#000000', lineHeight: '1.4', whiteSpace: 'pre-wrap' }}>
-                {item.rootCause || 'Process execution gap in automated synchronization and manual handoff between operational units and central monitoring systems.'}
-              </div>
+              {renderPreviewBody(
+                item.rootCause,
+                'Process execution gap in automated synchronization and manual handoff between operational units and central monitoring systems.'
+              )}
             </td>
 
             {/* Col 3: Impact */}
@@ -236,9 +251,10 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
               <div style={{ fontWeight: 700, fontSize: '11px', color: '#000000', marginBottom: '3px' }}>
                 Impact:
               </div>
-              <div style={{ color: '#000000', lineHeight: '1.4', whiteSpace: 'pre-wrap' }}>
-                {item.impact || 'Heightened risk of unauthorized data modifications and non-compliance with regulatory and corporate security requirements.'}
-              </div>
+              {renderPreviewBody(
+                item.impact,
+                'Heightened risk of unauthorized data modifications and non-compliance with regulatory and corporate security requirements.'
+              )}
             </td>
           </tr>
 
@@ -257,9 +273,10 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
               <div style={{ fontWeight: 700, fontSize: '11px', color: '#000000', marginBottom: '3px' }}>
                 Recommendation:
               </div>
-              <div style={{ color: '#000000', lineHeight: '1.4', whiteSpace: 'pre-wrap' }}>
-                {item.recommendation || 'Standardize automated controls and implement periodic supervisory reviews to ensure continuous compliance.'}
-              </div>
+              {renderPreviewBody(
+                item.recommendation,
+                'Standardize automated controls and implement periodic supervisory reviews to ensure continuous compliance.'
+              )}
             </td>
 
             {/* Col 2: Management Response (50%) */}
@@ -275,9 +292,10 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
               <div style={{ fontWeight: 700, fontSize: '11px', color: '#000000', marginBottom: '3px' }}>
                 Management Response:
               </div>
-              <div style={{ color: '#000000', lineHeight: '1.4', whiteSpace: 'pre-wrap' }}>
-                {item.businessManagementResponse || item.managementResponse || item.managementActionPlan || 'Management acknowledges the finding and has scheduled targeted remediations with the responsible engineering leads.'}
-              </div>
+              {renderPreviewBody(
+                item.businessManagementResponse || item.managementResponse || item.managementActionPlan,
+                'Management acknowledges the finding and has scheduled targeted remediations with the responsible engineering leads.'
+              )}
             </td>
           </tr>
 

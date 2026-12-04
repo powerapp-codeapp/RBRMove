@@ -16,6 +16,7 @@ import type { Issue } from '../../../../types/dataverse.types';
 import { SharedListBoxFilter, SharedTooltip, type ListBoxFilterOption } from '../../../../components/shared';
 import { SharedSelectButton } from '../../../../components/shared/buttons/SharedSelectButton';
 import { WorkflowSubmitButton } from '../WorkflowSubmitButton';
+import { stripHtmlToText } from '../../../../utils/richTextUtils';
 
 export type SectionTab = 'all' | 'basic' | 'ai' | 'taxonomies' | 'biz';
 
@@ -346,7 +347,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
             lineHeight: 'var(--type-studio-title-leading, 1.3)' as any,
           }}
         >
-          {issue.title}
+          {stripHtmlToText(issue.title) || 'Untitled Finding'}
         </span>
       </div>
 

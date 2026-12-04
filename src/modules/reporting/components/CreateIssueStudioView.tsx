@@ -14,9 +14,9 @@ import {
   SharedFieldLabel,
   SharedButton,
   SharedTooltip,
-  ReferenceComponent,
   SharedRichTextInput,
   SharedAiRichTextInput,
+  SharedAiRichTextWithReferenceInput,
 } from '../../../components/shared';
 import {
   IssueAdditionalFieldsSection,
@@ -330,11 +330,15 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
                   minHeight={70}
                 />
 
-                {/* Field 2: Issue/Finding */}
-                <SharedAiRichTextInput
+                {/* Field 2: Issue/Finding (Combined AI Rich Text + Integrated References) */}
+                <SharedAiRichTextWithReferenceInput
                   label="Issue/Finding"
                   value={aiData.description}
                   onChange={(v) => onAiFieldChange('description', v)}
+                  referenceLabel="References"
+                  referenceValue={aiData.nonComplianceReferences}
+                  onReferenceChange={(v) => onAiFieldChange('nonComplianceReferences', v)}
+                  referenceRequired
                   remark={fieldRemarks.description}
                   onRemarkChange={(r) => onFieldRemarkChange('description', r)}
                   required
@@ -380,15 +384,6 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
                   isAiLoading={isAiLoading}
                   placeholder="Corrective action recommendations..."
                   minHeight={100}
-                />
-
-                {/* Field 6: References */}
-                <ReferenceComponent
-                  label="References"
-                  value={aiData.nonComplianceReferences}
-                  onChange={(v) => onAiFieldChange('nonComplianceReferences', v)}
-                  required
-                  isAiLoading={isAiLoading}
                 />
               </div>
             </div>

@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, Clock, RefreshCw, Unlock } from 'lucide-react';
 import { SharedButton } from '../../../components/shared/buttons/SharedButton';
+import { stripHtmlToText } from '../../../utils/richTextUtils';
 
 interface InactivityCountdownModalProps {
   isOpen: boolean;
@@ -113,7 +114,7 @@ export const InactivityCountdownModal: React.FC<InactivityCountdownModalProps> =
           >
             You have been inactive for <strong>59 minutes</strong>. To ensure fair team collaboration and prevent concurrent edit collisions, your editing lock on{' '}
             {issueTitle ? (
-              <span style={{ fontWeight: 600, color: '#000099' }}>&ldquo;{issueTitle}&rdquo;</span>
+              <span style={{ fontWeight: 600, color: '#000099' }}>&ldquo;{stripHtmlToText(issueTitle)}&rdquo;</span>
             ) : (
               'this finding'
             )}{' '}

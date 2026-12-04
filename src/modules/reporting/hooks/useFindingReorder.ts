@@ -1,5 +1,10 @@
 import { useState } from 'react';
 import type { Issue } from '../../../types/dataverse.types';
+import {
+  areSameCriticalityBucket,
+  isIssueExcluded,
+  sequenceActiveAndExcludedIssues,
+} from '../utils/issueOrdering';
 
 interface UseFindingReorderProps {
   sortedIssues: Issue[];
@@ -23,34 +28,32 @@ export const useFindingReorder = ({
 
     const currentItem = sortedIssues[dragIdx];
     const targetItem = sortedIssues[targetIdx];
-    const isCurrentExcluded = Boolean(currentItem.isExcluded || currentItem.status === 'Excluded');
-    const isTargetExcluded = Boolean(targetItem.isExcluded || targetItem.status === 'Excluded');
-    if (isCurrentExcluded || isTargetExcluded) return;
+    if (isIssueExcluded(currentItem) || isIssueExcluded(targetItem)) return;
 
-    const isCrossPriority = currentItem.criticality !== targetItem.criticality;
+    const isCrossPriority = !areSameCriticalityBucket(currentItem.criticality, targetItem.criticality);
 
     const updated = [...sortedIssues];
     const [moved] = updated.splice(dragIdx, 1);
     updated.splice(targetIdx, 0, moved);
 
-    const activePart = updated.filter((i) => !i.isExcluded && i.status !== 'Excluded');
-    const excludedPart = updated.filter((i) => i.isExcluded || i.status === 'Excluded');
-    const sequenced = [...activePart, ...excludedPart].map((item, idx) => ({
-      ...item,
-      reportRef: idx + 1,
-      reportReference: idx + 1,
-    }));
+    const sequenced = sequenceActiveAndExcludedIssues(updated);
 
-    onReorderIssues(sequenced, isCrossPriority, currentItem.criticality, targetItem.criticality);
+    onReorderIssues(
+      sequenced,
+      isCrossPriority,
+      currentItem.criticality || 'Unassigned',
+      targetItem.criticality || 'Unassigned'
+    );
   };
 
   const handleMoveIssueById = (issueId: string, direction: 'up' | 'down') => {
-    const currentFilteredIdx = filteredIssues.findIndex((i) => i.id === issueId);
+    const activeFiltered = filteredIssues.filter((i) => !isIssueExcluded(i));
+    const currentFilteredIdx = activeFiltered.findIndex((i) => i.id === issueId);
     if (currentFilteredIdx === -1) return;
     const targetFilteredIdx = direction === 'up' ? currentFilteredIdx - 1 : currentFilteredIdx + 1;
-    if (targetFilteredIdx < 0 || targetFilteredIdx >= filteredIssues.length) return;
+    if (targetFilteredIdx < 0 || targetFilteredIdx >= activeFiltered.length) return;
 
-    const targetIssueId = filteredIssues[targetFilteredIdx].id;
+    const targetIssueId = activeFiltered[targetFilteredIdx].id;
     performReorder(issueId, targetIssueId);
   };
 

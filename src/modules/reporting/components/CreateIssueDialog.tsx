@@ -1,6 +1,11 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { GuidelinesDrawer } from './GuidelinesDrawer';
 import { getRoleDetails, getUserRoleOnEngagement } from '../utils/reportingWorkflowEngine';
+import {
+  insertIssueIntoCriticalityBucket,
+  isIssueExcluded,
+  sortAndSequenceIssues,
+} from '../utils/issueOrdering';
 import type { CriticalityLevel, Issue } from '../../../types/dataverse.types';
 import { SharedConfirmDialog, SharedToast } from '../../../components/shared';
 
@@ -79,15 +84,6 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     if (roleDomain === 'IT') return 'IT';
     return defaultFunction;
   }, [job, currentUser, userRole, defaultFunction]);
-
-  // Auto-calculate sequential Report Reference as active engagement issues count + 1
-  const nextReportRefNumber = useMemo(() => {
-    const existingList = Array.isArray(job?.issuesList) ? job.issuesList : [];
-    const activeList = existingList.filter(
-      (iss: any) => !iss.isExcluded && iss.status !== 'Excluded' && iss.status !== 822500009
-    );
-    return activeList.length + 1;
-  }, [job]);
 
   // Live System Users for Primary Business Owner (no hardcoded fallback names)
   const [systemUsers, setSystemUsers] = useState<Array<{ value: string; label: string }>>([]);
@@ -170,7 +166,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const [summaryFinding, setSummaryFinding] = useState<string>('');
   const [exceptionRemedComments, setExceptionRemedComments] = useState<string>('');
   const [properties, setProperties] = useState<string>('');
-  const [reportReference, setReportReference] = useState<number | string>(nextReportRefNumber);
+  const [reportReference, setReportReference] = useState<number | string>(1);
   const [findingOwners, setFindingOwners] = useState<string[]>([]);
   const [recommendationTitle, setRecommendationTitle] = useState<string>('');
   const [recommendationDetails, setRecommendationDetails] = useState<string>('');
@@ -179,6 +175,19 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const [initialAgreedRemediationDate, setInitialAgreedRemediationDate] = useState<string>('');
   const [revisedRemediationDate, setRevisedRemediationDate] = useState<string>('');
   const [assignments, setAssignments] = useState<string>('');
+
+  // Auto-calculate Report Reference positioned at the end of the matching criticality bucket
+  const nextReportRefNumber = useMemo(() => {
+    const existingList = Array.isArray(job?.issuesList) ? job.issuesList : [];
+    const activeList = sortAndSequenceIssues(existingList).filter((iss) => !isIssueExcluded(iss));
+    return insertIssueIntoCriticalityBucket(activeList, { criticality }).insertedRefNumber;
+  }, [job, criticality]);
+
+  useEffect(() => {
+    if (open) {
+      setReportReference(nextReportRefNumber);
+    }
+  }, [open, nextReportRefNumber]);
 
   // Dynamic Taxonomy Dropdown Options from Dataverse
   const rootCauseTypeOptions = useMemo(() => {
@@ -447,7 +456,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         nonComplianceReferences: '',
       });
     }
-  }, [open, testProcedureOptions, resolvedDefaultFunction, nextReportRefNumber]);
+  }, [open, testProcedureOptions, resolvedDefaultFunction]);
 
   // Corporate Synthesis Generator (Local Fallback for Resilience)
   const synthesizeLocalDraft = (

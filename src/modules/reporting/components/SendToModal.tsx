@@ -5,6 +5,7 @@ import { SharedButton } from '../../../components/shared/buttons/SharedButton';
 import { SharedTextArea } from '../../../components/shared/inputs/SharedTextArea';
 import { SharedRecipientSelect } from '../../../components/shared/inputs/SharedRecipientSelect';
 import { deriveReevaluationStatusForRole } from '../../../services/dataverseReportingService';
+import { stripHtmlToText } from '../../../utils/richTextUtils';
 
 export interface AssignedTeamMember {
   id?: string;
@@ -229,7 +230,7 @@ export const SendToModal: React.FC<SendToModalProps> = ({
                 lineHeight: 1.35,
               }}
             >
-              {issue.title || 'Untitled Issue'}
+              {stripHtmlToText(issue.title) || 'Untitled Issue'}
             </h3>
             <div>
               <span
