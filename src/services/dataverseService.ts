@@ -13,6 +13,7 @@ import {
   syncIssueReportReferences,
   toggleIssueFunction,
   fetchAuditTrailLogsForIssue,
+  fetchAuditTrailLogsForEngagement,
   advanceIssueWorkflow,
   managerSubmitIssueWorkflow,
   batchAdvanceEngagementIssues,
@@ -148,6 +149,10 @@ class DataverseService implements IDataProvider {
 
   getAuditTrailLogs(_entityName: string, recordId: string) {
     return fetchAuditTrailLogsForIssue(recordId);
+  }
+
+  getEngagementAuditTrailLogs(engagementId: string) {
+    return fetchAuditTrailLogsForEngagement(engagementId);
   }
 }
 

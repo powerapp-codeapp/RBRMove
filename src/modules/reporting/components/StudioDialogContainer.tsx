@@ -95,7 +95,7 @@ export const StudioDialogContainer: React.FC<StudioDialogContainerProps> = ({
   isLogsOpen,
   onCloseLogs,
   logsScope,
-  auditLogs,
+  auditLogs: _auditLogs,
   isCallbackModalOpen,
   onCloseCallback,
   callbackTargetIssue,
@@ -260,10 +260,11 @@ export const StudioDialogContainer: React.FC<StudioDialogContainerProps> = ({
         issueId={selectedIssue?.id || ''}
         issueTitle={selectedIssue?.title || 'Audit Finding'}
         issue={selectedIssue}
+        issues={issues}
+        assignedUsers={activeEngagement?.assignedUsers || []}
         engagementId={resolvedEngagementId}
         engagementTitle={resolvedEngagementTitle}
         initialScope={logsScope}
-        logs={auditLogs}
       />
 
       {/* Call Back Modal */}

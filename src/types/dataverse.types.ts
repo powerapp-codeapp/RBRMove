@@ -251,6 +251,11 @@ export interface AuditTrailLog {
   entityName: string;
   recordId: string;
   action: string;
+  fieldChanged?: string;
+  logType?: number;
+  logSubType?: number;
+  moduleName?: string;
+  engagementId?: string;
   previousState: string | null;
   newState: string | null;
   performedByUserId: string;

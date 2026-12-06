@@ -129,6 +129,257 @@ function withTimeout<T>(promise: Promise<T>, ms: number = 30000, opName: string 
   return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer));
 }
 
+export interface DataversePageQueryOptions {
+  maxPageSize?: number;
+  filter?: string;
+  orderBy?: string[];
+  select?: string[];
+  skipToken?: string;
+}
+
+/**
+ * Retrieves every page from a Dataverse `getAll` service call by following `skipToken`
+ * with `maxPageSize: 5000` (overcoming the Power Apps SDK default 500-row page cap).
+ */
+async function fetchAllDataversePages<T = any>(
+  fetchPage: (opts: DataversePageQueryOptions) => Promise<any>,
+  options: { maxPageSize?: number; filter?: string; orderBy?: string[]; select?: string[]; opName?: string } = {}
+): Promise<{ success: boolean; data: T[]; error?: any }> {
+  const maxPageSize = options.maxPageSize ?? 5000;
+  const opName = options.opName || 'Dataverse.getAll';
+  const allRows: T[] = [];
+  let skipToken: string | undefined = undefined;
+  let lastResult: any = null;
+  const maxPages = 50;
+
+  for (let page = 0; page < maxPages; page++) {
+    const queryOpts: DataversePageQueryOptions = { maxPageSize };
+    if (options.filter) queryOpts.filter = options.filter;
+    if (options.orderBy) queryOpts.orderBy = options.orderBy;
+    if (options.select) queryOpts.select = options.select;
+    if (skipToken) queryOpts.skipToken = skipToken;
+
+    const res: any = await withTimeout(
+      fetchPage(queryOpts),
+      30000,
+      `${opName}[page=${page + 1}]`
+    );
+    lastResult = res;
+
+    if (res && res.success === false) {
+      return { success: false, data: allRows, error: res.error };
+    }
+
+    const pageRows = extractDataverseArray(res) as T[];
+    if (pageRows.length > 0) {
+      allRows.push(...pageRows);
+    }
+
+    const nextToken =
+      typeof res?.skipToken === 'string' && res.skipToken.trim()
+        ? res.skipToken.trim()
+        : '';
+
+    if (!nextToken || nextToken === skipToken || pageRows.length === 0) {
+      break;
+    }
+    skipToken = nextToken;
+  }
+
+  return {
+    success: lastResult?.success !== false,
+    data: allRows,
+    error: lastResult?.error,
+  };
+}
+
+export interface EngagementProcedureOption {
+  id: string;
+  code: string;
+  name: string;
+  iar_procedurecode: string;
+  iar_procedurename: string;
+  state: string;
+  function?: string;
+}
+
+const normalizeProcedureLookupId = (val: any): string => {
+  if (!val) return '';
+  if (typeof val === 'object') {
+    val =
+      val.id ||
+      val.iar_engagementsid ||
+      val.iar_engagementid ||
+      val.iar_proceduresid ||
+      val._iar_engagementid_value ||
+      val.name ||
+      val.iar_name ||
+      '';
+  }
+  const cleanGuid = extractCleanGuid(val);
+  if (cleanGuid) return cleanGuid;
+  let s = String(val || '').trim().toLowerCase();
+  const odataMatch = s.match(/\((['"]?)([^)'"]+)\1\)/);
+  if (odataMatch) s = odataMatch[2];
+  return s.replace(/[{}]/g, '').trim().toLowerCase();
+};
+
+export function mapAndFilterEngagementProcedures(
+  rawProcedures: any[],
+  engId?: string,
+  engCode?: string,
+  engName?: string
+): EngagementProcedureOption[] {
+  const normEngGuid = normalizeProcedureLookupId(engId);
+  const normEngCode = String(engCode || '').trim().toLowerCase();
+  const normEngName = String(engName || '').trim().toLowerCase();
+
+  const seenKeys = new Set<string>();
+  const mapped: EngagementProcedureOption[] = [];
+
+  (rawProcedures || []).forEach((tp: any) => {
+    const isInactive =
+      tp.statecode !== undefined &&
+      tp.statecode !== null &&
+      Number(tp.statecode) !== 0 &&
+      String(tp.statecode).toLowerCase() !== 'active';
+    if (isInactive) return;
+
+    if (normEngGuid || normEngCode || normEngName) {
+      const tpEngFk = normalizeProcedureLookupId(
+        tp._iar_engagementid_value ||
+        tp._iar_EngagementID_value ||
+        tp.iar_engagementid ||
+        tp['iar_EngagementID@odata.bind'] ||
+        tp['iar_engagementid@odata.bind']
+      );
+      const tpEngName = String(
+        tp.iar_engagementidname ||
+        tp.iar_EngagementIDName ||
+        tp['_iar_engagementid_value@OData.Community.Display.V1.FormattedValue'] ||
+        ''
+      )
+        .trim()
+        .toLowerCase();
+
+      const bindStr = String(tp['iar_EngagementID@odata.bind'] || tp['iar_engagementid@odata.bind'] || '')
+        .trim()
+        .toLowerCase();
+
+      const matchedByGuid = Boolean(normEngGuid && tpEngFk && normEngGuid === tpEngFk);
+      const matchedByBind = Boolean(normEngGuid && bindStr && bindStr.includes(normEngGuid));
+      const matchedByName = Boolean(
+        tpEngName &&
+        ((normEngCode && tpEngName === normEngCode) ||
+          (normEngName && tpEngName === normEngName))
+      );
+
+      if (!matchedByGuid && !matchedByBind && !matchedByName) return;
+    }
+
+    const procGuid =
+      extractCleanGuid(tp.iar_proceduresid || tp.id) ||
+      String(tp.iar_proceduresid || tp.id || '').trim();
+    const code = String(tp.iar_procedurecode || tp.iar_name || '').trim();
+    const name = String(tp.iar_procedurename || tp.iar_name || tp.iar_procedurecode || 'Audit Procedure').trim();
+
+    const dedupeKey = (procGuid || `${code}_${name}`).toLowerCase();
+    if (dedupeKey && seenKeys.has(dedupeKey)) return;
+    if (dedupeKey) seenKeys.add(dedupeKey);
+
+    mapped.push({
+      id: procGuid,
+      code,
+      name,
+      iar_procedurecode: String(tp.iar_procedurecode || '').trim(),
+      iar_procedurename: String(tp.iar_procedurename || '').trim(),
+      state: tp.iar_procedurestate || 'Active',
+    });
+  });
+
+  return mapped.sort((a, b) => {
+    const labelA = a.code || a.name;
+    const labelB = b.code || b.name;
+    return labelA.localeCompare(labelB, undefined, { numeric: true, sensitivity: 'base' });
+  });
+}
+
+/**
+ * Fetches all active test procedures (`iar_procedureses`) scoped to an engagement directly from Dataverse,
+ * using server-side OData `$filter` + full `skipToken` pagination (`maxPageSize: 5000`).
+ * Returns `null` if Dataverse host is unavailable/offline so callers can fall back gracefully.
+ */
+export async function fetchProceduresForEngagement(
+  engagementId: string,
+  engagementCode?: string,
+  engagementName?: string
+): Promise<EngagementProcedureOption[] | null> {
+  const cleanEngGuid = extractCleanGuid(engagementId);
+  if (!cleanEngGuid && !engagementCode && !engagementName) return [];
+
+  try {
+    if (cleanEngGuid) {
+      const serverFiltered = await fetchAllDataversePages<any>(
+        (opts) => Iar_proceduresesService.getAll(opts),
+        {
+          filter: `_iar_engagementid_value eq ${cleanEngGuid} and statecode eq 0`,
+          maxPageSize: 5000,
+          opName: 'Iar_proceduresesService.getAll(byEngagement)',
+        }
+      );
+
+      if (serverFiltered.success) {
+        return mapAndFilterEngagementProcedures(
+          serverFiltered.data,
+          cleanEngGuid,
+          engagementCode,
+          engagementName
+        );
+      }
+    }
+
+    const activeFallback = await fetchAllDataversePages<any>(
+      (opts) => Iar_proceduresesService.getAll(opts),
+      {
+        filter: 'statecode eq 0',
+        maxPageSize: 5000,
+        opName: 'Iar_proceduresesService.getAll(activeFallback)',
+      }
+    );
+
+    if (activeFallback.success) {
+      return mapAndFilterEngagementProcedures(
+        activeFallback.data,
+        engagementId,
+        engagementCode,
+        engagementName
+      );
+    }
+
+    const unfilteredFallback = await fetchAllDataversePages<any>(
+      (opts) => Iar_proceduresesService.getAll(opts),
+      {
+        maxPageSize: 5000,
+        opName: 'Iar_proceduresesService.getAll(unfilteredFallback)',
+      }
+    );
+
+    if (unfilteredFallback.success) {
+      return mapAndFilterEngagementProcedures(
+        unfilteredFallback.data,
+        engagementId,
+        engagementCode,
+        engagementName
+      );
+    }
+
+    return null;
+  } catch (err) {
+    console.warn('[DataverseReportingService] Failed fetching procedures for engagement:', err);
+    return null;
+  }
+}
+
 const ISSUE_STATUS_MAP: Record<number, string> = {
   822500000: 'Pending Staff',
   822500001: 'Pending TC',
@@ -187,15 +438,18 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
       taxonomiesRes,
       issueOwnersRes
     ] = await Promise.allSettled([
-      withTimeout(Iar_assessmentsService.getAll(), 30000, 'Iar_assessmentsService.getAll()'),
-      withTimeout(Iar_engagementsesService.getAll(), 30000, 'Iar_engagementsesService.getAll()'),
-      withTimeout(Iar_securityassignmentsesService.getAll(), 30000, 'Iar_securityassignmentsesService.getAll()'),
-      withTimeout(Iar_tmrolesesService.getAll(), 30000, 'Iar_tmrolesesService.getAll()'),
-      withTimeout(SystemusersService.getAll(), 30000, 'SystemusersService.getAll()'),
-      withTimeout(Iar_issuesesService.getAll(), 30000, 'Iar_issuesesService.getAll()'),
-      withTimeout(Iar_proceduresesService.getAll(), 30000, 'Iar_proceduresesService.getAll()'),
-      withTimeout(Iar_taxonomiesesService.getAll(), 30000, 'Iar_taxonomiesesService.getAll()'),
-      withTimeout(Iar_issueownersesService.getAll(), 30000, 'Iar_issueownersesService.getAll()')
+      fetchAllDataversePages((opts) => Iar_assessmentsService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_assessmentsService.getAll' }),
+      fetchAllDataversePages((opts) => Iar_engagementsesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_engagementsesService.getAll' }),
+      fetchAllDataversePages((opts) => Iar_securityassignmentsesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_securityassignmentsesService.getAll' }),
+      fetchAllDataversePages((opts) => Iar_tmrolesesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_tmrolesesService.getAll' }),
+      fetchAllDataversePages((opts) => SystemusersService.getAll(opts), { maxPageSize: 5000, opName: 'SystemusersService.getAll' }),
+      fetchAllDataversePages((opts) => Iar_issuesesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_issuesesService.getAll' }),
+      fetchAllDataversePages((opts) => Iar_proceduresesService.getAll(opts), { filter: 'statecode eq 0', maxPageSize: 5000, opName: 'Iar_proceduresesService.getAll' }).then(async (res) => {
+        if (res.success) return res;
+        return fetchAllDataversePages((opts) => Iar_proceduresesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_proceduresesService.getAll(fallback)' });
+      }),
+      fetchAllDataversePages((opts) => Iar_taxonomiesesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_taxonomiesesService.getAll' }),
+      fetchAllDataversePages((opts) => Iar_issueownersesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_issueownersesService.getAll' })
     ]);
 
     // Build structured diagnostics safely
@@ -816,7 +1070,20 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
           );
         }
 
-        // 3. Resolve Findings / Issues for this engagement
+        // 3. Resolve Active Test Procedures for this engagement upfront (normalized GUID + statecode === 0)
+        const engProcedures = mapAndFilterEngagementProcedures(
+          liveProcedures,
+          engId,
+          String(engCode || ''),
+          String(engName || '')
+        );
+        const procById = new Map<string, EngagementProcedureOption>();
+        engProcedures.forEach((tp) => {
+          const normTpGuid = normalizeId(tp.id);
+          if (normTpGuid) procById.set(normTpGuid, tp);
+        });
+
+        // 4. Resolve Findings / Issues for this engagement
         const engIssues = sortAndSequenceIssues(
           liveIssues
             .filter((iss: any) => {
@@ -888,7 +1155,9 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
             );
             const pboName = pboUser?.fullname || iss.iar_primarybusinessownername || '';
             const procId = iss._iar_testprocedure_value || iss.iar_testprocedure || '';
-            const procCode = iss.iar_testprocedurename || 'TP-101';
+            const matchedProc = procId ? procById.get(normalizeId(procId)) : undefined;
+            const procCode = matchedProc?.code || iss.iar_testprocedurename || matchedProc?.name || '';
+            const procTitle = matchedProc?.name || iss.iar_testprocedurename || procCode || '';
 
             // Concurrency Lock & Lease Resolution
             const lockedById = iss._iar_lockedby_value ? normalizeId(iss._iar_lockedby_value) : '';
@@ -966,7 +1235,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
                   : undefined,
               testProcedureId: procId,
               testProcedureCode: procCode,
-              testProcedureTitle: procCode,
+              testProcedureTitle: procTitle,
               originalIssue: iss.iar_originalissue || '',
               description: iss.iar_description || iss.iar_rectifiedissue || '',
               issueNarrative: iss.iar_description || iss.iar_rectifiedissue || '',
@@ -1039,20 +1308,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
           })
         );
 
-        // 4. Resolve Test Procedures for this engagement
-        const engProcedures = liveProcedures
-          .filter(
-            (tp: any) =>
-              tp._iar_engagementid_value === engId ||
-              tp.iar_engagementid === engId ||
-              tp['iar_EngagementID@odata.bind']?.includes?.(engId)
-          )
-          .map((tp: any) => ({
-            id: tp.iar_proceduresid,
-            code: tp.iar_name || 'PROC-001',
-            name: tp.iar_procedurename || tp.iar_name || 'Audit Procedure',
-            state: tp.iar_procedurestate || 'Active'
-          }));
+        // 4. Engagement Procedures (resolved in step 3 via mapAndFilterEngagementProcedures)
 
         // 5. Engagement Status Mapping & BusinessResponseRequested Flag
         const mappedReportStatus = REPORT_STATUS_MAP[eng.iar_reportstatus] || {
@@ -2995,75 +3251,182 @@ export async function toggleIssueFunction(
 /**
  * Fetches regulatory audit trail logs from Dataverse table iar_issuelogses for an issue
  */
+async function resolveAuditLogLookupMaps(): Promise<{
+  userMap: Map<string, string>;
+}> {
+  const userMap = new Map<string, string>();
+  try {
+    const uRes = await SystemusersService.getAll();
+    const uList = extractDataverseArray(uRes as any);
+    uList.forEach((u: any) => {
+      const ug = extractCleanGuid(u.systemuserid || u.id);
+      if (ug) userMap.set(ug, u.fullname || u.internalemailaddress || 'Audit Team Member');
+    });
+  } catch {
+    // ignore user map resolution error
+  }
+  return { userMap };
+}
+
+function mapDataverseIssueLogsToAuditTrail(
+  matched: any[],
+  userMap: Map<string, string>,
+  fallbackRecordId = ''
+): AuditTrailLog[] {
+  const moduleLabels: Record<number, string> = {
+    822500000: 'Issues',
+    822500001: 'Audit Report',
+    822500002: 'Executive Report',
+  };
+
+  return matched
+    .map((l: any, idx: number) => {
+      const loggedById = extractCleanGuid(l._iar_loggedby_value || l.iar_loggedby || l._createdby_value);
+      const userName = userMap.get(loggedById) || l.iar_loggedbyname || 'Audit Team Member';
+      const issueGuid = extractCleanGuid(l._iar_issueid_value || l.iar_issueid) || fallbackRecordId;
+      const engGuid = extractCleanGuid(l._iar_engagementid_value || l.iar_engagementid);
+
+      const subType = Number(l.iar_logsubtype || 0);
+      const logType = Number(l.iar_logtype || 0);
+      const fromStr = String(l.iar_fromdata || '');
+      const toStr = String(l.iar_todata || '');
+      const toLower = toStr.toLowerCase();
+
+      let actionType = 'STATE_TRANSITION';
+      if (subType === 9 || logType === 1) {
+        actionType = 'CREATION';
+      } else if (subType === 10) {
+        actionType = 'BUSINESS_RESPONSE';
+      } else if (subType === 7) {
+        actionType = 'AI_FIELD_EDIT';
+      } else if (subType === 8 || (logType === 3 && subType !== 7)) {
+        actionType = 'FIELD_EDIT';
+      } else if (subType === 6) {
+        actionType = 'REPORT_DOWNLOAD';
+      } else if (subType === 5) {
+        actionType = 'EXCLUSION';
+      } else if (subType === 4) {
+        actionType = 'LOCK_CHANGE';
+      } else if (subType === 3) {
+        actionType = 'SEND_TO';
+      } else if (subType === 2) {
+        actionType = 'CALL_BACK';
+      } else if (subType === 1) {
+        if (fromStr.toLowerCase() === 'excluded') {
+          actionType = 'INCLUSION';
+        } else if (toLower.includes('completed') || toLower.includes('signed off')) {
+          actionType = 'SIGN_OFF';
+        } else {
+          actionType = 'STATE_TRANSITION';
+        }
+      }
+
+      return {
+        logId: l.iar_issuelogsid || l.iar_issuelogid || `LOG-${idx + 1}`,
+        entityName: 'iar_issues',
+        recordId: issueGuid,
+        engagementId: engGuid || undefined,
+        action: actionType,
+        fieldChanged: l.iar_fieldreference || '',
+        logType,
+        logSubType: subType,
+        moduleName: moduleLabels[Number(l.iar_modules)] || l.iar_modulesname || 'Audit Report',
+        previousState: l.iar_fromdata || null,
+        newState: l.iar_todata || null,
+        performedByUserId: loggedById,
+        performedByUserName: userName,
+        userRole: '',
+        timestamp: l.iar_loggeddatetime || l.createdon || '',
+        remarks: l.iar_workflowremarks || '',
+      } as AuditTrailLog;
+    })
+    .sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+}
+
 export async function fetchAuditTrailLogsForIssue(
   issueId: string,
-  engagementId?: string
+  _engagementId?: string
 ): Promise<AuditTrailLog[]> {
-  const { cleanIssueGuid } = await resolveIssueGuidAndEngagementGuid(issueId, engagementId);
+  const { cleanIssueGuid } = await resolveIssueGuidAndEngagementGuid(issueId, _engagementId);
+  const targetGuid = cleanIssueGuid.toLowerCase();
+  if (!targetGuid) return [];
+
   try {
-    const res = await withTimeout(
-      Iar_issuelogsesService.getAll(),
-      15000,
-      'Iar_issuelogsesService.getAll(fetchAuditLogs)'
-    );
+    const [res, { userMap }] = await Promise.all([
+      fetchAllDataversePages<any>(
+        (opts) => Iar_issuelogsesService.getAll(opts),
+        {
+          filter: `_iar_issueid_value eq ${targetGuid}`,
+          maxPageSize: 5000,
+          opName: 'Iar_issuelogsesService.getAll(fetchIssueAuditLogs)',
+        }
+      ).then(async (filtered) => {
+        if (filtered.success) return filtered;
+        return fetchAllDataversePages<any>(
+          (opts) => Iar_issuelogsesService.getAll(opts),
+          { maxPageSize: 5000, opName: 'Iar_issuelogsesService.getAll(fetchIssueAuditLogsFallback)' }
+        );
+      }),
+      resolveAuditLogLookupMaps(),
+    ]);
     const allLogs = extractDataverseArray(res as any);
-    const targetGuid = cleanIssueGuid.toLowerCase();
-
-    // Map users for display names
-    const userMap = new Map<string, string>();
-    try {
-      const uRes = await SystemusersService.getAll();
-      const uList = extractDataverseArray(uRes as any);
-      uList.forEach((u: any) => {
-        const ug = extractCleanGuid(u.systemuserid || u.id);
-        if (ug) userMap.set(ug, u.fullname || 'Auditor');
-      });
-    } catch {
-      // ignore user map resolution error
-    }
-
     const matched = allLogs.filter((l: any) => {
-      const iGuid = extractCleanGuid(l._iar_issueid_value || l.iar_issueid);
+      const iGuid = extractCleanGuid(l._iar_issueid_value || l.iar_issueid).toLowerCase();
       return iGuid === targetGuid;
     });
 
     if (matched.length > 0) {
-      return matched.map((l: any, idx: number) => {
-        const loggedById = extractCleanGuid(l._iar_loggedby_value || l.iar_loggedby);
-        const userName = userMap.get(loggedById) || l.iar_loggedbyname || 'Auditor';
-        const actionType =
-          l.iar_logsubtype === 4
-            ? 'LOCK_CHANGE'
-            : l.iar_logsubtype === 1
-            ? 'STATE_TRANSITION'
-            : l.iar_logsubtype === 2
-            ? 'CALL_BACK'
-            : l.iar_logsubtype === 3
-            ? 'SEND_TO'
-            : l.iar_logsubtype === 5
-            ? 'EXCLUSION'
-            : 'FIELD_EDIT';
-
-        return {
-          logId: l.iar_issuelogsid || `LOG-${idx + 1}`,
-          entityName: 'cr_issue',
-          recordId: issueId,
-          action: actionType,
-          previousState: l.iar_fromdata || '',
-          newState: l.iar_todata || '',
-          performedByUserId: loggedById,
-          performedByUserName: userName,
-          userRole: 'Auditor',
-          timestamp: l.iar_loggeddatetime || l.createdon || new Date().toISOString(),
-          remarks: l.iar_workflowremarks || '',
-        };
-      });
+      return mapDataverseIssueLogsToAuditTrail(matched, userMap, issueId);
     }
   } catch (err) {
-    console.warn('[DataverseReportingService] Failed fetching audit logs from iar_issuelogses:', err);
+    console.warn('[DataverseReportingService] Failed fetching issue audit logs from iar_issuelogses:', err);
   }
 
-  return mockDataverseProvider.getAuditTrailLogs('cr_issue', issueId);
+  return [];
+}
+
+/**
+ * Fetches live engagement-wide / report-level audit logs directly from iar_issuelogses (newest first).
+ */
+export async function fetchAuditTrailLogsForEngagement(
+  engagementId: string
+): Promise<AuditTrailLog[]> {
+  const { cleanEngGuid } = await resolveIssueGuidAndEngagementGuid('', engagementId);
+  const targetEngGuid = (cleanEngGuid || extractCleanGuid(engagementId)).toLowerCase();
+  if (!targetEngGuid) return [];
+
+  try {
+    const [res, { userMap }] = await Promise.all([
+      fetchAllDataversePages<any>(
+        (opts) => Iar_issuelogsesService.getAll(opts),
+        {
+          filter: `_iar_engagementid_value eq ${targetEngGuid}`,
+          maxPageSize: 5000,
+          opName: 'Iar_issuelogsesService.getAll(fetchEngagementAuditLogs)',
+        }
+      ).then(async (filtered) => {
+        if (filtered.success) return filtered;
+        return fetchAllDataversePages<any>(
+          (opts) => Iar_issuelogsesService.getAll(opts),
+          { maxPageSize: 5000, opName: 'Iar_issuelogsesService.getAll(fetchEngagementAuditLogsFallback)' }
+        );
+      }),
+      resolveAuditLogLookupMaps(),
+    ]);
+    const allLogs = extractDataverseArray(res as any);
+    const matched = allLogs.filter((l: any) => {
+      const eGuid = extractCleanGuid(l._iar_engagementid_value || l.iar_engagementid).toLowerCase();
+      return eGuid === targetEngGuid;
+    });
+
+    if (matched.length > 0) {
+      return mapDataverseIssueLogsToAuditTrail(matched, userMap);
+    }
+  } catch (err) {
+    console.warn('[DataverseReportingService] Failed fetching engagement audit logs from iar_issuelogses:', err);
+  }
+
+  return [];
 }
 
 export const STATUS_TEXT_TO_CODE: Record<string, number> = {

@@ -36,12 +36,13 @@ export interface AuditQueueCardRowProps {
   job: any;
   userRole: string;
   isBusinessRole: boolean;
+  isUnassignedAdmin?: boolean;
   auditTab: 'my-actions' | 'all-associated';
   isExpanded: boolean;
   onToggleExpand: () => void;
   expandedInnerTab: string;
   onChangeInnerTab: (tabId: string) => void;
-  onWorkOnReport: (job: any, type: 'audit' | 'executive') => void;
+  onWorkOnReport: (job: any, type: 'audit' | 'executive', targetIssueId?: string) => void;
   onOpenCreateForJob: (job: any) => void;
   onSelectReportingJob?: (jobId: string) => void;
 }
@@ -50,6 +51,7 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
   job,
   userRole,
   isBusinessRole: _isBusinessRole,
+  isUnassignedAdmin = false,
   auditTab,
   isExpanded,
   onToggleExpand,
@@ -68,62 +70,119 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
   const userDomain = userRoleDetails.domain;
   const userBaseRole = userRoleDetails.baseRole;
 
-  // Action button permissions:
-  // - Director, VP, and Business Contact can edit all issues
-  // - For IT person: IT issues are editable, FinOps issues are view-only
-  // - For FinOps person: FinOps issues are editable, IT issues are view-only
+  // Action button permissions (Edit vs View):
+  // Enforces Admin Read-Only Oversight, domain match (IT vs FinOps), and active review stage match
   const canEditIssue = (iss: any): boolean => {
-    if (userBaseRole === 'director' || userBaseRole === 'vp' || userDomain === 'All') {
-      return true;
+    if (isUnassignedAdmin) return false;
+    if (userBaseRole === 'primary-business-contact') return false;
+
+    const statusLower = (iss.status || '').toLowerCase().trim();
+    if (
+      statusLower === 'completed' ||
+      statusLower === 'signed off' ||
+      statusLower === 'excluded' ||
+      Boolean(iss.isExcluded) ||
+      statusLower.includes('business') ||
+      statusLower.includes('review completed manager') ||
+      statusLower.includes('ready for director') ||
+      statusLower.includes('waiting for other')
+    ) {
+      return false;
     }
+
+    const isAdminUser = (userRole || '').toLowerCase().includes('admin');
+    if (isAdminUser) return true;
+
     const isIT = isITIssue(iss);
-    if (userDomain === 'IT') {
-      return isIT;
+    const hasDomainAccess =
+      userBaseRole === 'director' ||
+      userBaseRole === 'vp' ||
+      userDomain === 'All' ||
+      (userDomain === 'IT' ? isIT : !isIT);
+    if (!hasDomainAccess) return false;
+
+    if (userBaseRole === 'auditor') {
+      return (
+        !statusLower ||
+        statusLower === 'draft' ||
+        statusLower === 'drafting' ||
+        statusLower === 'pending staff' ||
+        statusLower === 'in progress staff' ||
+        statusLower === 're-evaluation staff'
+      );
     }
-    if (userDomain === 'FinOps') {
-      return !isIT;
+    if (userBaseRole === 'team-coordinator') {
+      return (
+        statusLower === 'pending tc' ||
+        statusLower === 'in progress tc' ||
+        statusLower === 're-evaluation tc'
+      );
     }
-    return true;
+    if (userBaseRole === 'manager') {
+      return (
+        statusLower === 'pending manager' ||
+        statusLower === 'in progress manager' ||
+        statusLower === 're-evaluation manager'
+      );
+    }
+    if (userBaseRole === 'director') {
+      return statusLower === 'pending director' || statusLower === 're-evaluation director';
+    }
+    if (userBaseRole === 'vp') {
+      return statusLower === 'pending vp' || statusLower === 're-evaluation vp';
+    }
+    return false;
   };
 
   const getIssueOwner = (iss: any, currentJob: any): string => {
-    if (iss.owner && typeof iss.owner === 'string') return iss.owner;
-    if (iss.currentOwner && typeof iss.currentOwner === 'string') return iss.currentOwner;
+    if (iss.currentOwner && typeof iss.currentOwner === 'string' && iss.currentOwner.trim()) {
+      return iss.currentOwner;
+    }
+    if (iss.owner && typeof iss.owner === 'string' && iss.owner.trim()) {
+      return iss.owner;
+    }
     const s = (iss.status || '').toLowerCase();
     const lvl = (iss.currentLevel || '').toLowerCase();
 
-    if (s === 'completed' || lvl.includes('signed off') || lvl.includes('completed')) {
-      return 'QA Archive';
+    if (s === 'completed' || s === 'signed off' || lvl.includes('signed off') || lvl.includes('completed')) {
+      return '-';
     }
 
     const assigned: any[] = Array.isArray(currentJob?.assignedUsers) ? currentJob.assignedUsers : [];
+    const issueDomain = isITIssue(iss) ? 'IT' : 'FinOps';
     const findByRole = (roleType: string) => {
-      const match = assigned.find((u: any) => {
-        const { baseRole } = getRoleDetails(u.roleId || u.roleName);
-        return baseRole === roleType;
+      const domainMatch = assigned.find((u: any) => {
+        const { baseRole, domain } = getRoleDetails(u.roleId || u.roleName);
+        return baseRole === roleType && domain === issueDomain;
       });
-      return match?.displayName || match?.name;
+      const fallbackMatch =
+        domainMatch ||
+        assigned.find((u: any) => {
+          const { baseRole } = getRoleDetails(u.roleId || u.roleName);
+          return baseRole === roleType;
+        });
+      return fallbackMatch?.displayName || fallbackMatch?.name;
     };
 
     if (s.includes('vp') || lvl.includes('vp')) {
-      return findByRole('vp') || 'VP Reviewer';
+      return findByRole('vp') || 'Unassigned';
     }
     if (s.includes('ready for director') || lvl.includes('ready for director')) {
-      return findByRole('manager') || 'Audit Manager';
+      return findByRole('manager') || 'Unassigned';
     }
     if (s.includes('director') || lvl.includes('director')) {
-      return findByRole('director') || 'Director Reviewer';
+      return findByRole('director') || 'Unassigned';
     }
     if (s.includes('business') || lvl.includes('business')) {
-      return iss.primaryContact || iss.accountableContact || 'Business Owner';
+      return iss.primaryBusinessOwnerName || iss.primaryContact || iss.accountableContact || 'Unassigned';
     }
     if (s.includes('manager') || lvl.includes('manager')) {
-      return findByRole('manager') || 'Audit Manager';
+      return findByRole('manager') || 'Unassigned';
     }
     if (s.includes('tc') || lvl.includes('tc') || lvl.includes('coordinator')) {
-      return findByRole('team-coordinator') || 'Team Coordinator';
+      return findByRole('team-coordinator') || 'Unassigned';
     }
-    return findByRole('auditor') || iss.createdBy || currentJob?.leadOwner || 'Staff Auditor';
+    return findByRole('auditor') || iss.createdBy || currentJob?.leadOwner || 'Unassigned';
   };
 
   const wf = getEngagementWorkflowState(job);
@@ -247,10 +306,15 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
         }
         const critLower = crit.toLowerCase();
         let color = '#087D0D'; // Minor green
-        if (critLower.includes('crit')) {
+        if (critLower.includes('crit') || critLower === 'high') {
           color = '#eb1700'; // Critical red
-        } else if (critLower.includes('maj') || critLower.includes('med') || critLower.includes('amb')) {
-          color = '#ff8200'; // Major amber
+        } else if (
+          critLower.includes('maj') ||
+          critLower.includes('mod') ||
+          critLower.includes('med') ||
+          critLower.includes('amb')
+        ) {
+          color = '#ff8200'; // Major / Moderate amber
         }
 
         return (
@@ -271,29 +335,9 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
       id: 'stage',
       label: 'STAGE',
       align: 'left',
-      width: '160px',
+      width: '185px',
       render: (iss: any) => {
-        const s = (iss.status || '').toLowerCase();
-        const lvl = (iss.currentLevel || '').toLowerCase();
-
-        let label = 'Pending Staff';
-        if (s === 'completed' || lvl.includes('signed off') || lvl.includes('completed')) {
-          label = 'Completed';
-        } else if (s.includes('vp') || lvl.includes('vp')) {
-          label = 'Pending VP';
-        } else if (s.includes('director') || lvl.includes('director')) {
-          label = 'Pending Director';
-        } else if (s.includes('business') || lvl.includes('business')) {
-          label = 'Pending with Business';
-        } else if (s.includes('manager') || lvl.includes('manager')) {
-          label = 'Pending Manager';
-        } else if (s.includes('tc') || lvl.includes('tc') || lvl.includes('coordinator')) {
-          label = 'Pending TC';
-        } else if (s.includes('draft') || lvl.includes('draft') || lvl.includes('auditor') || s.includes('staff')) {
-          label = 'Pending Staff';
-        } else if (iss.status) {
-          label = iss.status;
-        }
+        const label = (iss.status || iss.currentLevel || 'Pending Staff').trim();
 
         return (
           <span
@@ -344,11 +388,11 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
             editable={editable}
             onView={(e) => {
               e.stopPropagation();
-              onWorkOnReport(job, 'audit');
+              onWorkOnReport(job, 'audit', iss.id);
             }}
             onEdit={(e) => {
               e.stopPropagation();
-              onWorkOnReport(job, 'audit');
+              onWorkOnReport(job, 'audit', iss.id);
             }}
             onWorkflow={(e) => {
               e.stopPropagation();
@@ -720,9 +764,11 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
         <IssueLogsDialog
           open={!!trackChangesIssue}
           onClose={() => setTrackChangesIssue(null)}
-          issueId={trackChangesIssue.id || 'ISSUE-001'}
+          issueId={trackChangesIssue.id || ''}
           issueTitle={stripHtmlToText(trackChangesIssue.title || trackChangesIssue.header) || 'Finding'}
           issue={trackChangesIssue}
+          issues={job.issuesList || job.issues || []}
+          assignedUsers={job.assignedUsers || []}
           engagementId={job.id || job.engagementId}
           engagementTitle={job.engagementName || job.fileName}
         />

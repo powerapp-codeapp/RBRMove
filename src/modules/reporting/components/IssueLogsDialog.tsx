@@ -5,19 +5,39 @@ import {
   Clock,
   ArrowRight,
   Sparkles,
-  Filter,
   AlertCircle,
   Database,
 } from 'lucide-react';
+import { SharedTabs } from '../../../components/shared/tabs/SharedTabs';
 import type { AuditTrailLog, Issue } from '../../../types/dataverse.types';
-import { fetchAuditTrailLogsForIssue } from '../../../services/dataverseReportingService';
+import {
+  extractCleanGuid,
+  fetchAuditTrailLogsForEngagement,
+  fetchAuditTrailLogsForIssue,
+} from '../../../services/dataverseReportingService';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
 
 export type TrackChangesScope = 'issue' | 'report';
 
-interface BackupStyleLogEntry {
+type LogBadgeType =
+  | 'create'
+  | 'workflow'
+  | 'ai'
+  | 'callback'
+  | 'reroute'
+  | 'function'
+  | 'exclude'
+  | 'include'
+  | 'signoff'
+  | 'response'
+  | 'update';
+
+type LogCategoryKey = 'WORKFLOW' | 'FIELD_EDIT' | 'AI';
+
+interface NormalizedLogEntry {
   id: string;
-  issueId?: string | null;
+  issueId?: string;
+  issueLabel?: string;
   engagementId?: string;
   timestamp: string;
   displayTime: string;
@@ -25,54 +45,68 @@ interface BackupStyleLogEntry {
     userId: string;
     name: string;
     role: string;
-    domain?: string;
   };
-  category: string;
-  badgeType:
-    | 'create'
-    | 'workflow'
-    | 'ai'
-    | 'callback'
-    | 'reroute'
-    | 'function'
-    | 'exclude'
-    | 'director'
-    | 'signoff'
-    | 'response'
-    | 'matrix'
-    | 'scope'
-    | 'comment'
-    | 'issue'
-    | 'update';
-  action: string;
-  fieldChanged?: string | null;
+  category: LogCategoryKey;
+  badgeType: LogBadgeType;
+  actionTitle: string;
+  fieldChanged?: string;
   oldValue?: string | null;
   newValue?: string | null;
-  details?: {
-    reason?: string;
-    notes?: string;
-    versionComparison?: {
-      adoptedVersion: string;
-      adoptedFields?: string[];
-      retainedOriginalFields?: string[];
-    };
-    diffSummary?: string;
-    gateRule?: string;
-    totalIssuesCompiled?: number;
-  };
+  justificationReason?: string;
+  reviewNote?: string;
+  isAI?: boolean;
 }
 
-interface IssueLogsDialogProps {
+export interface IssueLogsDialogProps {
   open: boolean;
   onClose: () => void;
   issueId?: string;
   issueTitle?: string;
   issue?: Issue | null;
+  issues?: Issue[];
+  assignedUsers?: any[];
   engagementId?: string;
   engagementTitle?: string;
   initialScope?: TrackChangesScope;
   logs?: AuditTrailLog[];
 }
+
+const FIELD_DISPLAY_LABELS: Record<string, string> = {
+  iar_issuestatus: 'Workflow Status',
+  iar_function: 'Function Track',
+  iar_issuetitle: 'Issue/Finding Title',
+  iar_description: 'Issue/Finding Narrative',
+  iar_rootcause: 'Root Cause',
+  iar_impact: 'Impact',
+  iar_recommendation: 'Recommendation',
+  iar_noncompliancereferences: 'References',
+  iar_criticality: 'Criticality',
+  'iar_criticality@odata.bind': 'Criticality',
+  iar_businessmanagementresponse: 'Business Management Response',
+  iar_agreedremediationdate: 'Agreed Remediation Date',
+  iar_lockstatus: 'Editing Lock',
+  iar_reportreference: 'Report Reference',
+  iar_reportstatus: 'Engagement Report Status',
+};
+
+const formatFriendlyField = (rawField?: string | null): string | undefined => {
+  const clean = (rawField || '').trim();
+  if (!clean) return undefined;
+  return FIELD_DISPLAY_LABELS[clean.toLowerCase()] || clean;
+};
+
+const formatLogTimestamp = (raw?: string | null): string => {
+  if (!raw) return '—';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return String(raw);
+  return d.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
 
 export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
   open,
@@ -80,12 +114,14 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
   issueId,
   issueTitle,
   issue,
+  issues = [],
+  assignedUsers = [],
   engagementId,
   engagementTitle,
   initialScope = 'issue',
   logs,
 }) => {
-  const [activeFilter, setActiveFilter] = useState<string>('ALL');
+  const [activeFilter, setActiveFilter] = useState<'ALL' | LogCategoryKey>('ALL');
   const [activeScope, setActiveScope] = useState<TrackChangesScope>(initialScope);
   const [internalLogs, setInternalLogs] = useState<AuditTrailLog[]>([]);
   const [isLoadingLiveLogs, setIsLoadingLiveLogs] = useState<boolean>(false);
@@ -97,742 +133,455 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
     }
   }, [open, initialScope]);
 
-  // If logs prop is empty or not provided, fetch live logs from Dataverse
+  // Fetch live Dataverse logs from iar_issuelogses matching the active scope
   useEffect(() => {
     if (!open) {
       setInternalLogs([]);
       return;
     }
 
-    if (logs && logs.length > 0) {
+    if (activeScope === 'issue' && logs && logs.length > 0) {
       setInternalLogs([]);
       return;
     }
 
-    const targetId = issue?.id || issueId;
-    if (targetId && activeScope === 'issue') {
+    let isSubscribed = true;
+    const targetIssueId = issue?.id || issueId;
+
+    if (activeScope === 'issue' && targetIssueId) {
       setIsLoadingLiveLogs(true);
-      fetchAuditTrailLogsForIssue(targetId, engagementId)
+      fetchAuditTrailLogsForIssue(targetIssueId, engagementId)
         .then((res) => {
-          setInternalLogs(res || []);
+          if (isSubscribed) setInternalLogs(res || []);
         })
         .catch((err) => {
-          console.warn('[IssueLogsDialog] Live audit logs fetch notice:', err);
-          setInternalLogs([]);
+          console.warn('[IssueLogsDialog] Live issue audit logs fetch notice:', err);
+          if (isSubscribed) setInternalLogs([]);
         })
         .finally(() => {
-          setIsLoadingLiveLogs(false);
+          if (isSubscribed) setIsLoadingLiveLogs(false);
         });
+    } else if (activeScope === 'report' && engagementId) {
+      setIsLoadingLiveLogs(true);
+      fetchAuditTrailLogsForEngagement(engagementId)
+        .then((res) => {
+          if (isSubscribed) setInternalLogs(res || []);
+        })
+        .catch((err) => {
+          console.warn('[IssueLogsDialog] Live engagement audit logs fetch notice:', err);
+          if (isSubscribed) setInternalLogs([]);
+        })
+        .finally(() => {
+          if (isSubscribed) setIsLoadingLiveLogs(false);
+        });
+    } else {
+      setInternalLogs([]);
     }
+
+    return () => {
+      isSubscribed = false;
+    };
   }, [open, logs, issue?.id, issueId, engagementId, activeScope]);
 
-  const resolvedIssueId = useMemo(() => {
-    if (issue?.reportRef) return `ISSUE-${issue.reportRef}`;
-    if (issueId && !issueId.includes('-')) return issueId;
-    if (issueId && issueId.length > 16) return 'ISSUE-801';
-    return issueId || 'ISSUE-801';
-  }, [issue?.reportRef, issueId]);
+  // Build lookup maps from live engagement assignees & issues
+  const assigneeRoleLookup = useMemo(() => {
+    const byId = new Map<string, string>();
+    const byName = new Map<string, string>();
+    if (!Array.isArray(assignedUsers)) return { byId, byName };
+    assignedUsers.forEach((u: any) => {
+      const roleLabel = u.roleName || u.role || u.roleAbbr || '';
+      if (!roleLabel) return;
+      const uid = extractCleanGuid(u.userId || u.id || '').toLowerCase();
+      if (uid) byId.set(uid, roleLabel);
+      const uName = (u.displayName || u.name || '').trim().toLowerCase();
+      if (uName) byName.set(uName, roleLabel);
+    });
+    return { byId, byName };
+  }, [assignedUsers]);
 
-  const resolvedIssueTitle =
-    stripHtmlToText(issue?.title) ||
-    stripHtmlToText(issueTitle) ||
-    'Privileged Account Monitoring & SOX 404 Access Revocation';
-
-  const resolvedEngName =
-    engagementTitle || 'IM - Grants Process Review';
-
-  // Efficient, realistic Mock Data for Issue Audit Trail (mirrors Backup_JNJ_IAR/src/data/issueLogs.json)
-  const mockIssueLogs: BackupStyleLogEntry[] = useMemo(
-    () => [
-      {
-        id: 'LOG-ISS-801-10',
-        issueId: resolvedIssueId,
-        engagementId: engagementId || 'REP-2026-008',
-        timestamp: '2026-08-03T16:15:00Z',
-        displayTime: 'Today at 04:15 PM',
-        actor: {
-          userId: 'USR-013',
-          name: 'Thomas Wright',
-          role: 'Primary Business Owner',
-          domain: 'Cross-Domain',
-        },
-        category: 'MANAGEMENT_RESPONSE',
-        badgeType: 'response',
-        action: 'Business Management Response Submitted',
-        fieldChanged: 'Management Response & Remediation Date',
-        oldValue: 'Pending Business',
-        newValue: 'Pending Manager (Response Received — Target: Dec 31, 2026)',
-        details: {
-          notes:
-            'Management concurs with the finding. Automated PAM session revocation and quarterly role recertification will be deployed by Q4 2026.',
-        },
-      },
-      {
-        id: 'LOG-ISS-801-09',
-        issueId: resolvedIssueId,
-        engagementId: engagementId || 'REP-2026-008',
-        timestamp: '2026-08-02T14:30:00Z',
-        displayTime: 'Yesterday at 02:30 PM',
-        actor: {
-          userId: 'USR-006',
-          name: 'Amanda Palmer',
-          role: 'IT Audit Manager',
-          domain: 'IT',
-        },
-        category: 'WORKFLOW_TRANSITION',
-        badgeType: 'workflow',
-        action: 'Manager Review Completed — Waiting for Remaining Audit Findings',
-        fieldChanged: 'Workflow Queue & Status',
-        oldValue: 'Pending Manager',
-        newValue: 'Manager Completed (Waiting for Other Issues)',
-      },
-      {
-        id: 'LOG-ISS-801-08',
-        issueId: resolvedIssueId,
-        engagementId: engagementId || 'REP-2026-008',
-        timestamp: '2026-08-01T11:20:00Z',
-        displayTime: '08/01/2026 at 11:20 AM',
-        actor: {
-          userId: 'USR-006',
-          name: 'Amanda Palmer',
-          role: 'IT Audit Manager',
-          domain: 'IT',
-        },
-        category: 'CALL_BACK',
-        badgeType: 'callback',
-        action: 'Issue Called Back to Manager Review Queue',
-        fieldChanged: 'Workflow Status',
-        oldValue: 'Ready for Director Submission',
-        newValue: 'Pending Manager',
-        details: {
-          reason:
-            'Recalled finding to attach updated SOX 404 sample testing workpaper and verify Primary Business Owner assignment.',
-        },
-      },
-      {
-        id: 'LOG-ISS-801-07',
-        issueId: resolvedIssueId,
-        engagementId: engagementId || 'REP-2026-008',
-        timestamp: '2026-07-31T16:00:00Z',
-        displayTime: '07/31/2026 at 04:00 PM',
-        actor: {
-          userId: 'USR-003',
-          name: 'Gowri P',
-          role: 'IT Audit Team Coordinator',
-          domain: 'IT',
-        },
-        category: 'SEND_TO',
-        badgeType: 'reroute',
-        action: 'Re-routed Issue via Send To Peer Handover',
-        fieldChanged: 'Current Owner & Queue',
-        oldValue: 'Gowri P (Pending TC)',
-        newValue: 'Amanda Palmer (Pending Manager)',
-        details: {
-          notes:
-            'Forwarded to Audit Manager after verifying root cause taxonomy and sample exception counts.',
-        },
-      },
-      {
-        id: 'LOG-ISS-801-06',
-        issueId: resolvedIssueId,
-        engagementId: engagementId || 'REP-2026-008',
-        timestamp: '2026-07-31T11:45:00Z',
-        displayTime: '07/31/2026 at 11:45 AM',
-        actor: {
-          userId: 'USR-006',
-          name: 'Amanda Palmer',
-          role: 'IT Audit Manager',
-          domain: 'IT',
-        },
-        category: 'EXCLUSION_TOGGLE',
-        badgeType: 'create',
-        action: 'Issue Restored & Included Back into Audit Report',
-        fieldChanged: 'Report Compilation Inclusion',
-        oldValue: 'Excluded',
-        newValue: 'Pending Manager',
-        details: {
-          notes:
-            'Reinstated into active report after confirming compensating control did not cover privileged database accounts.',
-        },
-      },
-      {
-        id: 'LOG-ISS-801-05',
-        issueId: resolvedIssueId,
-        engagementId: engagementId || 'REP-2026-008',
-        timestamp: '2026-07-30T17:10:00Z',
-        displayTime: '07/30/2026 at 05:10 PM',
-        actor: {
-          userId: 'USR-006',
-          name: 'Amanda Palmer',
-          role: 'IT Audit Manager',
-          domain: 'IT',
-        },
-        category: 'EXCLUSION_TOGGLE',
-        badgeType: 'exclude',
-        action: 'Issue Excluded from Final Audit Report',
-        fieldChanged: 'Report Compilation Inclusion',
-        oldValue: 'Pending Manager',
-        newValue: 'Excluded',
-        details: {
-          reason:
-            'Temporarily excluded pending confirmation of duplicate observation under TP-104.',
-        },
-      },
-      {
-        id: 'LOG-ISS-801-04',
-        issueId: resolvedIssueId,
-        engagementId: engagementId || 'REP-2026-008',
-        timestamp: '2026-07-30T14:40:00Z',
-        displayTime: '07/30/2026 at 02:40 PM',
-        actor: {
-          userId: 'USR-003',
-          name: 'Gowri P',
-          role: 'IT Audit Team Coordinator',
-          domain: 'IT',
-        },
-        category: 'AI_REGENERATION',
-        badgeType: 'ai',
-        action: 'AI Prompt Regeneration & Version Card Comparison',
-        fieldChanged: 'Root Cause & Recommendations',
-        oldValue: 'Version 1 AI Synthesis',
-        newValue: 'Version 2 AI Synthesis (Adopted)',
-        details: {
-          versionComparison: {
-            adoptedVersion: 'v2 (Refined)',
-            adoptedFields: ['rootCause', 'recommendations'],
-            retainedOriginalFields: ['impact'],
-          },
-          diffSummary:
-            'Adopted v2 Root Cause and Recommendations with quantified 14-account SLA revocation metrics; kept original Impact statement.',
-        },
-      },
-      {
-        id: 'LOG-ISS-801-03',
-        issueId: resolvedIssueId,
-        engagementId: engagementId || 'REP-2026-008',
-        timestamp: '2026-07-30T10:10:00Z',
-        displayTime: '07/30/2026 at 10:10 AM',
-        actor: {
-          userId: 'USR-003',
-          name: 'Gowri P',
-          role: 'IT Audit Team Coordinator',
-          domain: 'IT',
-        },
-        category: 'FIELD_EDIT',
-        badgeType: 'update',
-        action: 'Updated Criticality Level & Accountable Function',
-        fieldChanged: 'Criticality',
-        oldValue: 'Minor',
-        newValue: 'Critical',
-      },
-      {
-        id: 'LOG-ISS-801-02B',
-        issueId: resolvedIssueId,
-        engagementId: engagementId || 'REP-2026-008',
-        timestamp: '2026-07-29T15:45:00Z',
-        displayTime: '07/29/2026 at 03:45 PM',
-        actor: {
-          userId: 'USR-002',
-          name: 'Tamilselvan',
-          role: 'Staff IT Auditor',
-          domain: 'IT',
-        },
-        category: 'NOT_MY_FUNCTION',
-        badgeType: 'function',
-        action: "Marked as 'Not My Function Issue' (Function Reassigned)",
-        fieldChanged: 'Function Track',
-        oldValue: 'FinOps',
-        newValue: 'IT',
-        details: {
-          notes:
-            'Reassigned functional track from FinOps to IT because privileged Active Directory group provisioning falls under IT Security governance.',
-        },
-      },
-      {
-        id: 'LOG-ISS-801-02',
-        issueId: resolvedIssueId,
-        engagementId: engagementId || 'REP-2026-008',
-        timestamp: '2026-07-29T11:20:00Z',
-        displayTime: '07/29/2026 at 11:20 AM',
-        actor: {
-          userId: 'SYS-AI',
-          name: 'IAR AI Assistant',
-          role: 'GxP & SOX Compliance Engine',
-          domain: 'Cross-Domain',
-        },
-        category: 'AI_GENERATION',
-        badgeType: 'ai',
-        action: 'AI Magic Wand Generated Issue Finding & Citations',
-        fieldChanged: 'Title, Description, Root Cause, Impact, Recommendations',
-        oldValue: 'Raw Fieldwork Notes',
-        newValue: 'AI Refined Finding & IAPP S-15 Compliance Citations',
-      },
-      {
-        id: 'LOG-ISS-801-01',
-        issueId: resolvedIssueId,
-        engagementId: engagementId || 'REP-2026-008',
-        timestamp: '2026-07-28T09:15:00Z',
-        displayTime: '07/28/2026 at 09:15 AM',
-        actor: {
-          userId: 'USR-002',
-          name: 'Tamilselvan',
-          role: 'Staff IT Auditor',
-          domain: 'IT',
-        },
-        category: 'CREATION',
-        badgeType: 'create',
-        action: 'Issue Created from Test Procedure TP-101',
-        fieldChanged: 'Record Initialization',
-        oldValue: null,
-        newValue: `${resolvedIssueId} Draft Initialized (Pending Staff)`,
-      },
-    ],
-    [resolvedIssueId, engagementId]
-  );
-
-  // Efficient, realistic Mock Data for Engagement Audit Report History (mirrors Backup_JNJ_IAR/src/data/auditReportLogs.json)
-  const mockReportLogs: BackupStyleLogEntry[] = useMemo(
-    () => [
-      {
-        id: 'LOG-AUD-REP-06',
-        engagementId: engagementId || 'REP-2026-008',
-        issueId: null,
-        timestamp: '2026-08-05T11:30:00Z',
-        displayTime: 'Today at 11:30 AM',
-        actor: {
-          userId: 'USR-010',
-          name: 'Robert Chen',
-          role: 'Vice President, Internal Audit',
-          domain: 'Cross-Domain',
-        },
-        category: 'VP_SIGNOFF',
-        badgeType: 'signoff',
-        action: 'Complete and Sign-Off Executed — Audit Report Finalized',
-        fieldChanged: 'Engagement Report Status',
-        oldValue: 'Audit Report Inprogress (Pending VP)',
-        newValue: 'Executive Report Inprogress',
-      },
-      {
-        id: 'LOG-AUD-REP-05',
-        engagementId: engagementId || 'REP-2026-008',
-        issueId: null,
-        timestamp: '2026-08-04T15:05:00Z',
-        displayTime: 'Yesterday at 03:05 PM',
-        actor: {
-          userId: 'USR-009',
-          name: 'Marcus Vance',
-          role: 'Audit Director',
-          domain: 'IT',
-        },
-        category: 'DIRECTOR_REVIEW_SUBMIT',
-        badgeType: 'director',
-        action: 'Director Review Approved — Audit Report Submitted to Vice President',
-        fieldChanged: 'Engagement Queue & Stage',
-        oldValue: 'Pending Director',
-        newValue: 'Pending VP (Escalated: 1 Critical Finding)',
-        details: {
-          notes:
-            'All management responses and target dates validated. Escalated to VP for final sign-off due to Critical finding on privileged access.',
-        },
-      },
-      {
-        id: 'LOG-AUD-REP-04',
-        engagementId: engagementId || 'REP-2026-008',
-        issueId: null,
-        timestamp: '2026-08-03T10:00:00Z',
-        displayTime: '08/03/2026 at 10:00 AM',
-        actor: {
-          userId: 'USR-009',
-          name: 'Marcus Vance',
-          role: 'Audit Director',
-          domain: 'IT',
-        },
-        category: 'WORKFLOW_TRANSITION',
-        badgeType: 'workflow',
-        action: 'Director Routed Findings to Business Owners (Send to Business)',
-        fieldChanged: 'Engagement Review Stage',
-        oldValue: 'Pending Director',
-        newValue: 'Pending Business',
-        details: {
-          notes:
-            'Provisioned findings to SharePoint Business Owner Response List for formal Management Response and CAP submission.',
-        },
-      },
-      {
-        id: 'LOG-AUD-REP-03',
-        engagementId: engagementId || 'REP-2026-008',
-        issueId: 'ISSUE-803',
-        timestamp: '2026-08-02T16:05:00Z',
-        displayTime: '08/02/2026 at 04:05 PM',
-        actor: {
-          userId: 'USR-006',
-          name: 'Amanda Palmer',
-          role: 'IT Audit Manager',
-          domain: 'IT',
-        },
-        category: 'BATCH_ISSUES_COMPILED',
-        badgeType: 'workflow',
-        action: 'All Issues Completed by Manager — Audit Report Compiled for Director Review',
-        fieldChanged: 'Engagement Queue & Stage',
-        oldValue: 'Manager Review (Waiting for Other Issues)',
-        newValue: 'Ready for Director Submission ➔ Pending Director',
-        details: {
-          gateRule: 'BATCH_SYNCHRONIZATION_GATE',
-          totalIssuesCompiled: 4,
-        },
-      },
-      {
-        id: 'LOG-AUD-REP-02',
-        engagementId: engagementId || 'REP-2026-008',
-        issueId: 'ISSUE-801',
-        timestamp: '2026-08-01T15:35:00Z',
-        displayTime: '08/01/2026 at 03:35 PM',
-        actor: {
-          userId: 'USR-006',
-          name: 'Amanda Palmer',
-          role: 'IT Audit Manager',
-          domain: 'IT',
-        },
-        category: 'INTERIM_GATE_UPDATE',
-        badgeType: 'workflow',
-        action: 'Interim Manager Review Completed (3 of 4 Findings Cleared)',
-        fieldChanged: 'Engagement Audit Progress',
-        oldValue: 'Pending Manager',
-        newValue: 'Manager Completed (Waiting on remaining 1 finding)',
-      },
-      {
-        id: 'LOG-AUD-REP-01',
-        engagementId: engagementId || 'REP-2026-008',
-        issueId: null,
-        timestamp: '2026-07-28T09:15:00Z',
-        displayTime: '07/28/2026 at 09:15 AM',
-        actor: {
-          userId: 'USR-002',
-          name: 'Tamilselvan',
-          role: 'Staff IT Auditor',
-          domain: 'IT',
-        },
-        category: 'REPORT_INITIALIZATION',
-        badgeType: 'create',
-        action: 'Audit Report Initiated upon First Finding Creation',
-        fieldChanged: 'Report Status',
-        oldValue: 'Not Started',
-        newValue: 'Audit Report Inprogress',
-      },
-    ],
-    [engagementId]
-  );
+  const issueLookupByGuid = useMemo(() => {
+    const map = new Map<string, Issue>();
+    if (issue?.id) {
+      map.set(extractCleanGuid(issue.id).toLowerCase(), issue);
+    }
+    if (Array.isArray(issues)) {
+      issues.forEach((item) => {
+        if (item?.id) {
+          map.set(extractCleanGuid(item.id).toLowerCase(), item);
+        }
+      });
+    }
+    return map;
+  }, [issue, issues]);
 
   const activeSourceLogs = useMemo(() => {
-    return logs && logs.length > 0 ? logs : internalLogs;
-  }, [logs, internalLogs]);
+    if (activeScope === 'issue' && logs && logs.length > 0) return logs;
+    if (activeScope === 'report' && logs && logs.length > 0) {
+      const seen = new Set(internalLogs.map((l) => l.logId));
+      const merged = [...logs.filter((l) => !seen.has(l.logId)), ...internalLogs];
+      return merged.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+    }
+    return internalLogs;
+  }, [activeScope, logs, internalLogs]);
 
-  const isLiveFromDataverse = activeSourceLogs.length > 0;
-
-  const mappedLiveLogs: BackupStyleLogEntry[] = useMemo(() => {
+  const effectiveLogs: NormalizedLogEntry[] = useMemo(() => {
     if (!activeSourceLogs || activeSourceLogs.length === 0) return [];
+
     return activeSourceLogs.map((l, idx) => {
-      const timeDate = new Date(l.timestamp);
-      const isValid = !isNaN(timeDate.getTime());
-      const displayTime = isValid
-        ? timeDate.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-        : l.timestamp;
-
-      let badgeType: BackupStyleLogEntry['badgeType'] = 'workflow';
-      let category = 'WORKFLOW_TRANSITION';
-
       const act = (l.action || '').toUpperCase();
-      const rem = (l.remarks || '').toLowerCase();
+      const fieldRaw = (l.fieldChanged || '').toLowerCase();
+      const remarksStr = (l.remarks || '').trim();
+      const remLower = remarksStr.toLowerCase();
+      const prevStr = l.previousState || null;
+      const nextStr = l.newState || null;
+      const friendlyField = formatFriendlyField(l.fieldChanged);
 
-      if (act === 'LOCK_CHANGE' || rem.includes('lock')) {
-        badgeType = 'update';
-        category = 'GOVERNANCE';
-      } else if (act === 'CALL_BACK' || rem.includes('call back')) {
-        badgeType = 'callback';
-        category = 'CALL_BACK';
-      } else if (act === 'SEND_TO' || rem.includes('peer') || rem.includes('send to')) {
-        badgeType = 'reroute';
-        category = 'SEND_TO';
-      } else if (act === 'EXCLUSION' || rem.includes('exclude')) {
-        badgeType = 'exclude';
-        category = 'EXCLUSION_TOGGLE';
-      } else if (act.includes('RESPONSE') || rem.includes('business response') || rem.includes('management response')) {
-        badgeType = 'response';
-        category = 'MANAGEMENT_RESPONSE';
-      } else if (act === 'CREATION' || rem.includes('created')) {
+      let badgeType: LogBadgeType = 'workflow';
+      let category: LogCategoryKey = 'WORKFLOW';
+      let actionTitle = 'Workflow Event Logged';
+      let isJustification = false;
+
+      if (act === 'CREATION' || Number(l.logSubType) === 9 || Number(l.logType) === 1) {
         badgeType = 'create';
-        category = 'CREATION';
-      } else if (act.includes('AI') || rem.includes('ai')) {
+        category = 'FIELD_EDIT';
+        actionTitle = 'Finding Created';
+      } else if (act === 'BUSINESS_RESPONSE' || Number(l.logSubType) === 10) {
+        badgeType = 'response';
+        category = 'WORKFLOW';
+        actionTitle = 'Business Management Response Submitted';
+      } else if (act === 'CALL_BACK' || Number(l.logSubType) === 2) {
+        badgeType = 'callback';
+        category = 'WORKFLOW';
+        isJustification = true;
+        actionTitle = nextStr ? `Finding Called Back to ${nextStr}` : 'Finding Called Back';
+      } else if (act === 'SEND_TO' || Number(l.logSubType) === 3) {
+        badgeType = 'reroute';
+        category = 'WORKFLOW';
+        actionTitle = nextStr ? `Finding Re-routed via Send To (${nextStr})` : 'Finding Re-routed via Send To';
+      } else if (act === 'EXCLUSION' || Number(l.logSubType) === 5) {
+        badgeType = 'exclude';
+        category = 'WORKFLOW';
+        isJustification = true;
+        actionTitle = 'Finding Excluded from Audit Report';
+      } else if (act === 'INCLUSION' || (prevStr?.toLowerCase() === 'excluded' && nextStr)) {
+        badgeType = 'include';
+        category = 'WORKFLOW';
+        actionTitle = nextStr ? `Finding Restored & Included (${nextStr})` : 'Finding Restored & Included';
+      } else if (act === 'LOCK_CHANGE' || Number(l.logSubType) === 4) {
+        badgeType = 'update';
+        category = 'WORKFLOW';
+        actionTitle = nextStr === 'Locked' ? 'Workpaper Locked for Editing' : 'Workpaper Lock Released';
+      } else if (fieldRaw === 'iar_function' || remLower.includes('not my function')) {
+        badgeType = 'function';
+        category = 'WORKFLOW';
+        actionTitle = nextStr ? `Function Track Reassigned to ${nextStr}` : 'Function Track Reassigned';
+      } else if (act === 'AI_FIELD_EDIT' || Number(l.logSubType) === 7 || act.includes('AI')) {
         badgeType = 'ai';
-        category = 'AI_TRANSFORMATION';
-      } else if (act === 'FIELD_EDIT' || rem.includes('field')) {
+        category = 'AI';
+        actionTitle = friendlyField ? `AI Content Updated (${friendlyField})` : 'AI Synthesis Updated';
+      } else if (act === 'FIELD_EDIT' || Number(l.logSubType) === 8 || Number(l.logType) === 3) {
         badgeType = 'update';
         category = 'FIELD_EDIT';
+        actionTitle = friendlyField ? `Updated ${friendlyField}` : 'Finding Attributes Updated';
+      } else if (
+        act === 'SIGN_OFF' ||
+        (nextStr || '').toLowerCase().includes('completed') ||
+        (nextStr || '').toLowerCase().includes('signed off')
+      ) {
+        badgeType = 'signoff';
+        category = 'WORKFLOW';
+        actionTitle = nextStr ? `Report Signed Off (${nextStr})` : 'Audit Report Signed Off';
+      } else if (act === 'REPORT_DOWNLOAD' || Number(l.logSubType) === 6) {
+        badgeType = 'update';
+        category = 'WORKFLOW';
+        actionTitle = 'Official Report Downloaded';
+      } else {
+        badgeType = 'workflow';
+        category = 'WORKFLOW';
+        actionTitle = nextStr ? `Workflow Advanced to ${nextStr}` : 'Workflow Transition';
       }
+
+      // Resolve actual actor role from engagement security assignments
+      const actorGuid = extractCleanGuid(l.performedByUserId || '').toLowerCase();
+      const actorNameClean = (l.performedByUserName || '').trim();
+      const resolvedRole =
+        assigneeRoleLookup.byId.get(actorGuid) ||
+        assigneeRoleLookup.byName.get(actorNameClean.toLowerCase()) ||
+        (badgeType === 'response' ? 'Business Owner' : l.userRole || 'Audit Team Member');
+
+      // Resolve issue label when viewing Report-Level history
+      const cleanRecGuid = extractCleanGuid(l.recordId || '').toLowerCase();
+      const matchedIssue = issueLookupByGuid.get(cleanRecGuid);
+      const matchedIssueTitle = stripHtmlToText(matchedIssue?.title);
+      const issueLabel = matchedIssue
+        ? `${matchedIssue.reportRef ? `Ref #${matchedIssue.reportRef}` : 'Finding'}${matchedIssueTitle ? ` — ${matchedIssueTitle}` : ''}`
+        : undefined;
+
+      const showRemarkBox =
+        Boolean(remarksStr) && remarksStr.toLowerCase() !== actionTitle.toLowerCase();
 
       return {
         id: l.logId || `LOG-${idx + 1}`,
-        issueId: l.recordId || resolvedIssueId,
-        engagementId: engagementId || '',
+        issueId: l.recordId,
+        issueLabel,
+        engagementId: l.engagementId || engagementId,
         timestamp: l.timestamp,
-        displayTime,
+        displayTime: formatLogTimestamp(l.timestamp),
         actor: {
-          userId: l.performedByUserId || 'USR-001',
-          name: l.performedByUserName || 'Auditor',
-          role: l.userRole || 'Auditor',
-          domain: 'Cross-Domain',
+          userId: l.performedByUserId || '',
+          name: actorNameClean || 'Audit Team Member',
+          role: resolvedRole,
         },
         category,
         badgeType,
-        action: l.remarks || `${l.action} on ${l.entityName || 'Finding'}`,
-        fieldChanged: l.action === 'FIELD_EDIT' ? 'Finding Attributes' : 'Status / Review Tier',
-        oldValue: l.previousState || null,
-        newValue: l.newState || null,
-        details: {
-          notes: l.remarks,
-          reason: l.remarks,
-        },
+        actionTitle,
+        fieldChanged: friendlyField,
+        oldValue: prevStr,
+        newValue: nextStr,
+        justificationReason: showRemarkBox && isJustification ? remarksStr : undefined,
+        reviewNote: showRemarkBox && !isJustification ? remarksStr : undefined,
+        isAI: badgeType === 'ai',
       };
     });
-  }, [activeSourceLogs, resolvedIssueId, engagementId]);
+  }, [activeSourceLogs, assigneeRoleLookup, issueLookupByGuid, engagementId]);
 
-  const effectiveLogs = useMemo(() => {
-    if (activeScope === 'issue') {
-      return mappedLiveLogs.length > 0 ? mappedLiveLogs : mockIssueLogs;
-    }
-    return mockReportLogs;
-  }, [activeScope, mappedLiveLogs, mockIssueLogs, mockReportLogs]);
+  const categoryCounts = useMemo(() => {
+    const counts: Record<'ALL' | LogCategoryKey, number> = {
+      ALL: effectiveLogs.length,
+      WORKFLOW: 0,
+      FIELD_EDIT: 0,
+      AI: 0,
+    };
+    effectiveLogs.forEach((l) => {
+      counts[l.category] = (counts[l.category] || 0) + 1;
+    });
+    return counts;
+  }, [effectiveLogs]);
 
-  // Dynamic modal title and category matching Backup_JNJ_IAR/src/components/issues/IssueLogsModal.jsx
-  const modalCategory =
-    activeScope === 'issue'
-      ? `Issue Audit Trail — ${resolvedIssueId}`
-      : 'Engagement Audit History';
-
-  const modalTitle =
-    activeScope === 'issue'
-      ? `Finding History — ${resolvedIssueTitle}`
-      : `History Log — ${resolvedEngName}`;
-
-  const modalDescription =
-    activeScope === 'issue'
-      ? 'Complete tamper-evident track changes, AI refinements, and workflow transitions for this issue'
-      : 'Audit engagement lifecycle, batch clearance milestones, and report sign-offs';
-
-  // Filter logs by active category tab
   const filteredLogs = useMemo(() => {
     if (activeFilter === 'ALL') return effectiveLogs;
-    if (activeFilter === 'WORKFLOW') {
-      return effectiveLogs.filter(
-        (l) =>
-          l.category === 'WORKFLOW_TRANSITION' ||
-          l.category?.includes('BATCH') ||
-          l.category?.includes('INTERIM') ||
-          l.category?.includes('DIRECTOR') ||
-          l.category?.includes('VP') ||
-          l.category === 'MANAGEMENT_RESPONSE' ||
-          l.badgeType === 'workflow' ||
-          l.badgeType === 'director' ||
-          l.badgeType === 'signoff' ||
-          l.badgeType === 'response'
-      );
-    }
-    if (activeFilter === 'FIELD_EDIT') {
-      return effectiveLogs.filter(
-        (l) =>
-          l.category === 'FIELD_EDIT' ||
-          l.category === 'CREATION' ||
-          l.category === 'REPORT_INITIALIZATION' ||
-          l.badgeType === 'update' ||
-          l.badgeType === 'create' ||
-          l.badgeType === 'matrix' ||
-          l.badgeType === 'scope'
-      );
-    }
-    if (activeFilter === 'AI') {
-      return effectiveLogs.filter(
-        (l) => l.category?.includes('AI') || l.badgeType === 'ai'
-      );
-    }
-    if (activeFilter === 'GOVERNANCE') {
-      return effectiveLogs.filter(
-        (l) =>
-          l.category === 'CALL_BACK' ||
-          l.category === 'SEND_TO' ||
-          l.category === 'NOT_MY_FUNCTION' ||
-          l.category === 'EXCLUSION_TOGGLE' ||
-          l.badgeType === 'callback' ||
-          l.badgeType === 'reroute' ||
-          l.badgeType === 'function' ||
-          l.badgeType === 'exclude'
-      );
-    }
-    return effectiveLogs;
+    return effectiveLogs.filter((l) => l.category === activeFilter);
   }, [effectiveLogs, activeFilter]);
 
   if (!open) return null;
 
-  const renderBadge = (type: BackupStyleLogEntry['badgeType']) => {
+  const resolvedRefBadge = issue?.reportRef
+    ? `Ref #${issue.reportRef}`
+    : issue?.isExcluded || issue?.status === 'Excluded'
+      ? 'Excluded Finding'
+      : issueId && issueId.length <= 16
+        ? issueId
+        : 'Finding';
+
+  const resolvedIssueTitle =
+    stripHtmlToText(issue?.title) ||
+    stripHtmlToText(issueTitle) ||
+    'Audit Finding';
+
+  const resolvedEngName = engagementTitle || 'Audit Engagement';
+
+  const modalTitle =
+    activeScope === 'issue'
+      ? resolvedIssueTitle
+      : `Engagement Track Changes — ${resolvedEngName}`;
+
+  const renderBadge = (type: LogBadgeType) => {
     let bg = '#EFF6FF';
     let text = '#000099';
+    let border = '#BFDBFE';
     let label = 'Updated';
 
     if (type === 'create') {
       bg = '#EFF6FF';
       text = '#000099';
+      border = '#BFDBFE';
       label = 'Created';
     } else if (type === 'workflow') {
       bg = '#F0FDF4';
       text = '#087D0D';
+      border = '#BBF7D0';
       label = 'Workflow';
     } else if (type === 'ai') {
       bg = '#EFF6FF';
       text = '#000099';
-      label = 'AI Generated';
+      border = '#BFDBFE';
+      label = 'AI Update';
     } else if (type === 'callback') {
       bg = '#FFF1F0';
       text = '#eb1700';
+      border = '#FECACA';
       label = 'Called Back';
     } else if (type === 'reroute') {
       bg = '#FEF3C7';
       text = '#B45309';
-      label = 'Re-routed';
+      border = '#FDE68A';
+      label = 'Send To';
     } else if (type === 'function') {
       bg = '#F0FDF4';
       text = '#087D0D';
-      label = 'Not My Function';
+      border = '#BBF7D0';
+      label = 'Function Switch';
     } else if (type === 'exclude') {
       bg = '#FFF1F0';
       text = '#eb1700';
+      border = '#FECACA';
       label = 'Excluded';
-    } else if (type === 'director') {
-      bg = '#EFF6FF';
-      text = '#000099';
-      label = 'Director Review';
+    } else if (type === 'include') {
+      bg = '#F0FDF4';
+      text = '#087D0D';
+      border = '#BBF7D0';
+      label = 'Restored';
     } else if (type === 'signoff') {
       bg = '#F0FDF4';
       text = '#087D0D';
-      label = 'VP Sign-Off';
+      border = '#BBF7D0';
+      label = 'Signed Off';
     } else if (type === 'response') {
       bg = '#F0F9FF';
       text = '#0284C7';
+      border = '#BAE6FD';
       label = 'Biz Response';
-    } else if (type === 'matrix') {
-      bg = '#FEF3C7';
-      text = '#92400E';
-      label = 'Matrix Adjusted';
-    } else if (type === 'scope') {
-      bg = '#EFF6FF';
-      text = '#000099';
-      label = 'Scope Modified';
-    } else if (type === 'comment') {
-      bg = '#EFF6FF';
-      text = '#000099';
-      label = 'Comment';
-    } else if (type === 'issue') {
-      bg = '#FFF1F0';
-      text = '#eb1700';
-      label = 'Issue Logged';
+    } else if (type === 'update') {
+      bg = '#F8FAFC';
+      text = '#334155';
+      border = '#CBD5E1';
+      label = 'Updated';
     }
 
     return (
       <span
         style={{
-          fontSize: '11px',
+          fontSize: '10.5px',
           fontWeight: 700,
-          padding: '3px 8px',
-          borderRadius: '6px',
+          padding: '2px 8px',
+          borderRadius: '999px',
           backgroundColor: bg,
           color: text,
+          border: `1px solid ${border}`,
           display: 'inline-flex',
           alignItems: 'center',
           gap: '4px',
+          whiteSpace: 'nowrap',
           fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
         }}
       >
-        {type === 'ai' && <Sparkles style={{ width: '11px', height: '11px' }} />}
+        {type === 'ai' && <Sparkles style={{ width: '10px', height: '10px' }} />}
         {label}
       </span>
     );
   };
 
   const getActorInitials = (name = 'User') => {
-    const parts = name.trim().split(' ');
+    const parts = name.trim().split(/\s+/).filter(Boolean);
     if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
     return name.slice(0, 2).toUpperCase();
   };
 
   return (
     <div
-      className="modal-overlay"
+      role="dialog"
+      aria-modal="true"
       style={{
         position: 'fixed',
         inset: 0,
-        backgroundColor: 'rgba(33, 33, 33, 0.55)',
-        backdropFilter: 'blur(3px)',
+        backgroundColor: 'rgba(15, 23, 42, 0.5)',
+        backdropFilter: 'blur(2px)',
         display: 'flex',
-        justifyContent: 'flex-end',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '20px',
         zIndex: 1500,
         fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
       }}
       onClick={onClose}
     >
-      {/* Right Overlay Drawer Panel (Layout & Design identical to Backup_JNJ_IAR/src/components/issues/IssueLogsModal.jsx) */}
-      <aside
+      {/* Centered Clean Dialog Panel matching WorkflowModal */}
+      <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          width: '640px',
-          maxWidth: '94vw',
-          height: '100vh',
-          backgroundColor: '#ffffff',
-          boxShadow: '-10px 0 30px rgba(0,0,0,0.2)',
+          width: '920px',
+          maxWidth: '96vw',
+          maxHeight: '86vh',
+          backgroundColor: '#FFFFFF',
+          borderRadius: '10px',
+          boxShadow: '0 24px 48px rgba(0, 0, 0, 0.2)',
+          border: '1px solid #E2E8F0',
           display: 'flex',
           flexDirection: 'column',
-          position: 'relative',
-          animation: 'slideInRight 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
           overflow: 'hidden',
         }}
       >
-        {/* Drawer Header */}
+        {/* Clean White Header (matching WorkflowModal) */}
         <div
           style={{
-            padding: '18px 24px',
-            borderBottom: '1px solid #000077',
+            padding: '18px 24px 14px 24px',
             display: 'flex',
-            alignItems: 'center',
+            alignItems: 'flex-start',
             justifyContent: 'space-between',
-            backgroundColor: '#000099',
-            color: '#ffffff',
+            gap: '16px',
+            backgroundColor: '#FFFFFF',
           }}
         >
-          <div style={{ minWidth: 0, flex: 1, paddingRight: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
             <div
               style={{
+                width: '36px',
+                height: '36px',
+                borderRadius: '8px',
+                backgroundColor: '#EFF6FF',
+                border: '1px solid #BFDBFE',
                 display: 'flex',
                 alignItems: 'center',
-                gap: '8px',
-                marginBottom: '4px',
-                flexWrap: 'wrap',
+                justifyContent: 'center',
+                color: '#000099',
+                flexShrink: 0,
               }}
             >
-              <span
+              <History style={{ width: '18px', height: '18px' }} />
+            </div>
+
+            <div style={{ minWidth: 0 }}>
+              <h3
+                className="type-modal-title"
                 style={{
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  textTransform: 'uppercase',
-                  color: '#FCA5A5',
-                  letterSpacing: '0.9px',
+                  margin: 0,
+                  fontSize: 'var(--type-modal-title-size, 15px)',
+                  fontWeight: 700,
+                  color: '#0F172A',
+                  lineHeight: 1.35,
                 }}
               >
-                {modalCategory}
-              </span>
-              <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.6)' }}>•</span>
-              <span style={{ fontSize: '11px', color: '#E2E8F0', fontWeight: 600 }}>
-                {effectiveLogs.length} logged event{effectiveLogs.length === 1 ? '' : 's'}
-              </span>
-              {isLiveFromDataverse && (
-                <>
-                  <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.6)' }}>•</span>
+                {modalTitle}
+              </h3>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  marginTop: '4px',
+                  fontSize: '12px',
+                  color: '#64748B',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span>
+                  {activeScope === 'issue' ? `Track Changes • ${resolvedRefBadge}` : 'Engagement Track Changes'}
+                </span>
+                <span>•</span>
+                <span
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    color: '#000099',
+                    backgroundColor: '#EFF6FF',
+                    border: '1px solid #BFDBFE',
+                    padding: '1px 8px',
+                    borderRadius: '4px',
+                  }}
+                >
+                  {effectiveLogs.length} Event{effectiveLogs.length === 1 ? '' : 's'}
+                </span>
+                {activeSourceLogs.length > 0 && (
                   <span
                     style={{
                       display: 'inline-flex',
@@ -840,151 +589,106 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
                       gap: '4px',
                       fontSize: '10.5px',
                       fontWeight: 700,
-                      color: '#86EFAC',
-                      backgroundColor: 'rgba(22, 101, 52, 0.4)',
-                      padding: '1px 6px',
+                      color: '#087D0D',
+                      backgroundColor: '#F0FDF4',
+                      border: '1px solid #BBF7D0',
+                      padding: '1px 7px',
                       borderRadius: '4px',
-                      border: '1px solid rgba(134, 239, 172, 0.4)',
                     }}
                   >
                     <Database size={10} />
                     Live Dataverse
                   </span>
-                </>
-              )}
-              {isLoadingLiveLogs && (
-                <span style={{ fontSize: '10.5px', color: '#CBD5E1', fontStyle: 'italic' }}>
-                  (Querying Dataverse...)
-                </span>
-              )}
+                )}
+                {isLoadingLiveLogs && (
+                  <span style={{ fontSize: '11px', color: '#64748B', fontStyle: 'italic' }}>
+                    Loading from Dataverse...
+                  </span>
+                )}
+              </div>
             </div>
-            <h2
-              style={{
-                fontSize: '17px',
-                fontWeight: 800,
-                margin: 0,
-                color: '#FFFFFF',
-                lineHeight: 1.3,
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
-            >
-              {modalTitle}
-            </h2>
           </div>
 
           <button
             type="button"
             onClick={onClose}
             style={{
-              padding: '7px',
+              padding: '6px',
               borderRadius: '6px',
-              border: '1px solid rgba(255,255,255,0.25)',
-              background: 'rgba(255,255,255,0.1)',
-              color: '#ffffff',
+              border: '1px solid #E2E8F0',
+              backgroundColor: '#FFFFFF',
+              color: '#64748B',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              transition: 'background 0.15s ease',
               flexShrink: 0,
             }}
-            title="Close Drawer"
+            title="Close Dialog"
           >
-            <X style={{ width: '18px', height: '18px' }} />
+            <X style={{ width: '16px', height: '16px' }} />
           </button>
         </div>
 
-        {/* Filter Navigation Tabs */}
-        <div
-          style={{
-            padding: '10px 24px',
-            borderBottom: '1px solid #d8d8d8',
-            backgroundColor: '#f4f4f4',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            overflowX: 'auto',
-          }}
-        >
-          <Filter style={{ width: '13px', height: '13px', color: '#63666a', flexShrink: 0 }} />
-          {[
-            { id: 'ALL', label: 'All Events' },
-            { id: 'WORKFLOW', label: 'Workflow' },
-            { id: 'FIELD_EDIT', label: 'Field Edits' },
-            { id: 'AI', label: 'AI Magic Wand' },
-            { id: 'GOVERNANCE', label: 'Governance' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveFilter(tab.id)}
-              style={{
-                padding: '5px 10px',
-                fontSize: '11.5px',
-                fontWeight: activeFilter === tab.id ? 700 : 600,
-                borderRadius: '6px',
-                border: activeFilter === tab.id ? '1px solid #d8d8d8' : '1px solid transparent',
-                backgroundColor: activeFilter === tab.id ? '#FFFFFF' : 'transparent',
-                color: activeFilter === tab.id ? '#000099' : '#63666a',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                boxShadow: activeFilter === tab.id ? '0 1px 2px rgba(0,0,0,0.05)' : 'none',
-                transition: 'all 0.15s ease',
-                fontFamily: 'inherit',
-              }}
-            >
-              {tab.label}
-            </button>
-          ))}
+        {/* SharedTabs Filter Bar (matching WorkflowModal) */}
+        <div style={{ padding: '0 24px', backgroundColor: '#FFFFFF', borderBottom: '1px solid #E2E8F0' }}>
+          <SharedTabs
+            items={[
+              { id: 'ALL', label: 'All Events', count: categoryCounts.ALL },
+              { id: 'WORKFLOW', label: 'Workflow', count: categoryCounts.WORKFLOW },
+              { id: 'FIELD_EDIT', label: 'Field Edits & Creation', count: categoryCounts.FIELD_EDIT },
+              { id: 'AI', label: 'AI Updates', count: categoryCounts.AI },
+            ]}
+            value={activeFilter}
+            onChange={(val) => setActiveFilter(val as 'ALL' | LogCategoryKey)}
+            variant="primary"
+            size="small"
+            marginBottom="0px"
+          />
         </div>
 
-        {/* Scrollable Timeline Body */}
+        {/* Scrollable Content Canvas */}
         <div
           style={{
-            padding: '24px',
-            flex: 1,
+            padding: '20px 24px 24px 24px',
             overflowY: 'auto',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '20px',
-            backgroundColor: '#ffffff',
+            backgroundColor: '#F8FAFC',
+            flex: 1,
           }}
         >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              color: '#63666a',
-              fontSize: '12px',
-              fontWeight: 600,
-            }}
-          >
-            <History style={{ width: '15px', height: '15px', color: '#eb1700', flexShrink: 0 }} />
-            <span>{modalDescription}</span>
-          </div>
-
-          {filteredLogs.length === 0 ? (
+          {isLoadingLiveLogs && filteredLogs.length === 0 ? (
             <div
               style={{
-                padding: '36px 20px',
+                backgroundColor: '#FFFFFF',
+                border: '1px solid #E2E8F0',
+                borderRadius: '10px',
+                padding: '44px 20px',
                 textAlign: 'center',
-                backgroundColor: '#f4f4f4',
-                border: '1px dashed #d8d8d8',
-                borderRadius: '8px',
-                color: '#63666a',
+                color: '#64748B',
+                fontSize: '12.5px',
+              }}
+            >
+              Querying live audit trail history from Dataverse...
+            </div>
+          ) : filteredLogs.length === 0 ? (
+            <div
+              style={{
+                backgroundColor: '#FFFFFF',
+                border: '1px dashed #CBD5E1',
+                borderRadius: '10px',
+                padding: '44px 20px',
+                textAlign: 'center',
+                color: '#64748B',
               }}
             >
               <AlertCircle
                 style={{ width: '28px', height: '28px', color: '#94A3B8', margin: '0 auto 8px auto' }}
               />
-              <p style={{ margin: 0, fontSize: '13px', fontWeight: 700, color: '#212121' }}>
-                No events recorded for this category
+              <p style={{ margin: 0, fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>
+                No audit trail events recorded yet
               </p>
-              <p style={{ margin: '4px 0 0 0', fontSize: '11.5px' }}>
-                Events will appear as actions are performed.
+              <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: '#64748B' }}>
+                Events from Dataverse (`iar_issuelogses`) will appear here automatically as workflow actions occur.
               </p>
             </div>
           ) : (
@@ -992,262 +696,182 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
               style={{
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '16px',
-                position: 'relative',
-                paddingLeft: '8px',
+                gap: '12px',
               }}
             >
-              {/* Vertical Timeline Line */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '14px',
-                  bottom: '14px',
-                  left: '21px',
-                  width: '2px',
-                  backgroundColor: '#d8d8d8',
-                  zIndex: 1,
-                }}
-              />
-
               {filteredLogs.map((log) => {
-                const actorName = log.actor?.name || 'Team Member';
-                const actorRole = log.actor?.role || 'Auditor';
+                const actorName = log.actor.name;
+                const actorRole = log.actor.role;
                 const actorInitials = getActorInitials(actorName);
-                const isAI =
-                  log.actor?.userId === 'SYS-AI' ||
-                  log.category?.includes('AI') ||
-                  log.badgeType === 'ai';
 
                 return (
                   <div
                     key={log.id}
                     style={{
+                      backgroundColor: '#FFFFFF',
+                      border: '1px solid #E2E8F0',
+                      borderRadius: '8px',
+                      padding: '14px 18px',
                       display: 'flex',
-                      gap: '16px',
-                      position: 'relative',
-                      zIndex: 2,
+                      flexDirection: 'column',
+                      gap: '10px',
+                      boxShadow: '0 1px 2px rgba(0, 0, 0, 0.03)',
                     }}
                   >
-                    {/* Timeline Dot Icon */}
+                    {/* Row 1: Actor + Role | Timestamp + Badge */}
                     <div
                       style={{
-                        width: '28px',
-                        height: '28px',
-                        borderRadius: '50%',
-                        backgroundColor: isAI ? '#000099' : '#ffffff',
-                        border: isAI ? '2px solid #000099' : '2px solid #eb1700',
                         display: 'flex',
                         alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0,
-                        boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
-                        color: isAI ? '#ffffff' : '#eb1700',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: '8px',
                       }}
                     >
-                      {isAI ? (
-                        <Sparkles style={{ width: '13px', height: '13px' }} />
-                      ) : (
-                        <Clock style={{ width: '13px', height: '13px' }} />
-                      )}
-                    </div>
-
-                    {/* Timeline Event Card */}
-                    <div
-                      style={{
-                        flex: 1,
-                        backgroundColor: '#F8FAFC',
-                        border: '1px solid #d8d8d8',
-                        borderRadius: '10px',
-                        padding: '14px 16px',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '10px',
-                        boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
-                      }}
-                    >
-                      {/* Top Header Row */}
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          flexWrap: 'wrap',
-                          gap: '6px',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <span
-                            style={{
-                              width: '24px',
-                              height: '24px',
-                              borderRadius: '50%',
-                              backgroundColor: isAI ? '#000099' : '#212121',
-                              color: '#ffffff',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              fontSize: '10.5px',
-                              fontWeight: 800,
-                            }}
-                          >
-                            {isAI ? 'AI' : actorInitials}
-                          </span>
-                          <span style={{ fontSize: '13px', fontWeight: 800, color: '#212121' }}>
-                            {actorName}
-                          </span>
-                          <span style={{ fontSize: '11px', color: '#63666a' }}>({actorRole})</span>
-                        </div>
-
-                        {renderBadge(log.badgeType)}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                        <span
+                          style={{
+                            width: '24px',
+                            height: '24px',
+                            borderRadius: '50%',
+                            backgroundColor: log.isAI ? '#000099' : '#1E293B',
+                            color: '#FFFFFF',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: '10px',
+                            fontWeight: 700,
+                            flexShrink: 0,
+                          }}
+                        >
+                          {log.isAI ? 'AI' : actorInitials}
+                        </span>
+                        <span style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>
+                          {actorName}
+                        </span>
+                        {actorRole && (
+                          <span style={{ fontSize: '11.5px', color: '#64748B' }}>({actorRole})</span>
+                        )}
                       </div>
 
-                      {/* Action Title */}
-                      <p style={{ fontSize: '13px', fontWeight: 700, color: '#212121', margin: 0 }}>
-                        {log.action}
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            fontSize: '11px',
+                            color: '#64748B',
+                            fontWeight: 500,
+                          }}
+                        >
+                          <Clock style={{ width: '11.5px', height: '11.5px' }} />
+                          {log.displayTime}
+                        </span>
+                        {renderBadge(log.badgeType)}
+                      </div>
+                    </div>
+
+                    {/* Row 2: Issue Reference Pill (for Engagement / Report scope) & Action Headline */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      {activeScope === 'report' && log.issueLabel && (
+                        <span
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            color: '#000099',
+                          }}
+                        >
+                          {log.issueLabel}
+                        </span>
+                      )}
+                      <p style={{ fontSize: '13px', fontWeight: 600, color: '#1E293B', margin: 0 }}>
+                        {log.actionTitle}
                       </p>
+                    </div>
 
-                      {/* Field Changes Detail Box (if oldValue or newValue exists) */}
-                      {(log.fieldChanged || log.oldValue || log.newValue) && (
-                        <div
-                          style={{
-                            backgroundColor: '#ffffff',
-                            border: '1px solid #d8d8d8',
-                            borderRadius: '6px',
-                            padding: '10px 12px',
-                            fontSize: '11.5px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '6px',
-                          }}
-                        >
-                          {log.fieldChanged && (
-                            <span style={{ fontWeight: 700, color: '#63666a' }}>
-                              Field: <strong style={{ color: '#212121' }}>{log.fieldChanged}</strong>
-                            </span>
-                          )}
-
-                          {log.oldValue && log.oldValue !== '-' && (
-                            <div style={{ color: '#94A3B8', textDecoration: 'line-through' }}>
-                              Previous: {stripHtmlToText(log.oldValue)}
-                            </div>
-                          )}
-
-                          {log.newValue && (
-                            <div
-                              style={{
-                                color: '#087D0D',
-                                fontWeight: 700,
-                                display: 'flex',
-                                alignItems: 'flex-start',
-                                gap: '4px',
-                              }}
-                            >
-                              <ArrowRight
-                                style={{
-                                  width: '12px',
-                                  height: '12px',
-                                  marginTop: '2px',
-                                  flexShrink: 0,
-                                }}
-                              />
-                              <span>New: {stripHtmlToText(log.newValue)}</span>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Call Back Reason Callout Box */}
-                      {log.details?.reason && (
-                        <div
-                          style={{
-                            backgroundColor: '#FFF1F0',
-                            border: '1px solid #FCA5A5',
-                            borderRadius: '6px',
-                            padding: '8px 12px',
-                            fontSize: '11.5px',
-                            color: '#991B1B',
-                          }}
-                        >
-                          <strong>Mandatory Justification:</strong> {log.details.reason}
-                        </div>
-                      )}
-
-                      {/* Governance Re-route / Delegation Reason */}
-                      {log.details?.notes && (
-                        <div
-                          style={{
-                            backgroundColor: '#EFF6FF',
-                            border: '1px solid #BFDBFE',
-                            borderRadius: '6px',
-                            padding: '8px 12px',
-                            fontSize: '11.5px',
-                            color: '#000099',
-                          }}
-                        >
-                          <strong>Routing / Review Note:</strong> {log.details.notes}
-                        </div>
-                      )}
-
-                      {/* AI Version Comparison Card Selection */}
-                      {log.details?.versionComparison && (
-                        <div
-                          style={{
-                            backgroundColor: '#EFF6FF',
-                            border: '1px solid #BFDBFE',
-                            borderRadius: '6px',
-                            padding: '8px 12px',
-                            fontSize: '11.5px',
-                            color: '#000099',
-                          }}
-                        >
-                          <strong>Version Comparison:</strong> Adopted{' '}
-                          {log.details.versionComparison.adoptedVersion}.
-                          {log.details.diffSummary && (
-                            <div style={{ marginTop: '2px', color: '#000099' }}>
-                              {log.details.diffSummary}
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Batch Clearance Gate Details */}
-                      {log.details?.gateRule && (
-                        <div
-                          style={{
-                            backgroundColor: '#F0FDF4',
-                            border: '1px solid #A7F3D0',
-                            borderRadius: '6px',
-                            padding: '8px 12px',
-                            fontSize: '11.5px',
-                            color: '#087D0D',
-                          }}
-                        >
-                          <strong>Batch Clearance Gate:</strong> All{' '}
-                          {log.details.totalIssuesCompiled || 'issues'} cleared by Manager.
-                          Engagement compiled and advanced.
-                        </div>
-                      )}
-
-                      {/* Timestamp Footer */}
-                      <span
+                    {/* Row 3: Field Change Diff Box */}
+                    {(log.fieldChanged || (log.oldValue && log.oldValue !== '-') || log.newValue) && (
+                      <div
                         style={{
-                          fontSize: '11px',
-                          color: '#63666a',
-                          textAlign: 'right',
-                          marginTop: '2px',
+                          backgroundColor: '#F8FAFC',
+                          border: '1px solid #E2E8F0',
+                          borderRadius: '6px',
+                          padding: '9px 12px',
+                          fontSize: '12px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '5px',
                         }}
                       >
-                        {log.displayTime || log.timestamp}
-                      </span>
-                    </div>
+                        {log.fieldChanged && (
+                          <span style={{ fontWeight: 600, color: '#64748B', fontSize: '11.5px' }}>
+                            Field: <strong style={{ color: '#0F172A' }}>{log.fieldChanged}</strong>
+                          </span>
+                        )}
+
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          {log.oldValue && log.oldValue !== '-' && (
+                            <span style={{ color: '#64748B', textDecoration: 'line-through' }}>
+                              {stripHtmlToText(log.oldValue)}
+                            </span>
+                          )}
+                          {log.oldValue && log.oldValue !== '-' && log.newValue && (
+                            <ArrowRight style={{ width: '12px', height: '12px', color: '#94A3B8', flexShrink: 0 }} />
+                          )}
+                          {log.newValue && (
+                            <span style={{ color: '#087D0D', fontWeight: 700 }}>
+                              {stripHtmlToText(log.newValue)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Row 4: Single Non-Duplicated Justification or Note */}
+                    {log.justificationReason && (
+                      <div
+                        style={{
+                          backgroundColor: '#FFF1F0',
+                          border: '1px solid #FECACA',
+                          borderRadius: '6px',
+                          padding: '8px 12px',
+                          fontSize: '12px',
+                          color: '#991B1B',
+                        }}
+                      >
+                        <strong>Mandatory Justification:</strong> {log.justificationReason}
+                      </div>
+                    )}
+
+                    {log.reviewNote && (
+                      <div
+                        style={{
+                          backgroundColor: '#EFF6FF',
+                          border: '1px solid #BFDBFE',
+                          borderRadius: '6px',
+                          padding: '8px 12px',
+                          fontSize: '12px',
+                          color: '#000099',
+                        }}
+                      >
+                        <strong>Note:</strong> {log.reviewNote}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           )}
         </div>
-      </aside>
+      </div>
     </div>
   );
 };

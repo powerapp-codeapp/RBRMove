@@ -31,7 +31,14 @@ import { StudioDialogContainer } from '../components/StudioDialogContainer';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
 
 export const AuditReportStudioView: React.FC = () => {
-  const { selectedEngagementId, setActiveReportingView, activeEngagement, setActiveEngagement } = useEngagement();
+  const {
+    selectedEngagementId,
+    setActiveReportingView,
+    activeEngagement,
+    setActiveEngagement,
+    selectedIssueId: contextSelectedIssueId,
+    setSelectedIssueId: setContextSelectedIssueId,
+  } = useEngagement();
   const { currentUser, isAdmin, isImpersonating } = useUserSession();
   const effectiveIsAdmin = !isImpersonating && Boolean(currentUser?.isAdmin || isAdmin);
 
@@ -62,10 +69,18 @@ export const AuditReportStudioView: React.FC = () => {
   const testProcedureOptions = useMemo(() => {
     const procs = (activeEngagement as any)?.testProcedures;
     if (Array.isArray(procs) && procs.length > 0) {
-      return procs.map((tp: any) => ({
-        value: tp.iar_procedurecode || tp.code || tp.name || tp.id,
-        label: `${tp.iar_procedurecode || tp.code || ''}: ${tp.iar_procedurename || tp.title || tp.name || ''}`,
-      }));
+      return procs.map((tp: any) => {
+        const code = String(tp.iar_procedurecode || tp.code || tp.name || '').trim();
+        const name = String(tp.iar_procedurename || tp.title || tp.name || '').trim();
+        const label =
+          code && name && name.toLowerCase() !== code.toLowerCase() && !name.toLowerCase().startsWith(code.toLowerCase())
+            ? `${code}: ${name}`
+            : (name || code || String(tp.id || 'Audit Procedure'));
+        return {
+          value: code || String(tp.id || ''),
+          label,
+        };
+      });
     }
     return [];
   }, [activeEngagement]);
@@ -163,7 +178,14 @@ export const AuditReportStudioView: React.FC = () => {
           setIssues(sequenced);
           if (autoSelectedEngRef.current !== engId) {
             autoSelectedEngRef.current = engId;
-            setSelectedIssueId((prev) => prev || sequenced[0].id);
+            const preferredId =
+              contextSelectedIssueId && sequenced.some((i) => i.id === contextSelectedIssueId)
+                ? contextSelectedIssueId
+                : sequenced[0].id;
+            setSelectedIssueId((prev) => prev || preferredId);
+            if (contextSelectedIssueId && preferredId === contextSelectedIssueId) {
+              setContextSelectedIssueId(null);
+            }
           }
           if (engAny && (sequenced[0] as any).businessResponseRequested !== undefined) {
             engAny.businessResponseRequested = Boolean((sequenced[0] as any).businessResponseRequested);
@@ -175,7 +197,14 @@ export const AuditReportStudioView: React.FC = () => {
               setIssues(sequenced);
               if (autoSelectedEngRef.current !== engId) {
                 autoSelectedEngRef.current = engId;
-                setSelectedIssueId((prev) => prev || sequenced[0].id);
+                const preferredId =
+                  contextSelectedIssueId && sequenced.some((i) => i.id === contextSelectedIssueId)
+                    ? contextSelectedIssueId
+                    : sequenced[0].id;
+                setSelectedIssueId((prev) => prev || preferredId);
+                if (contextSelectedIssueId && preferredId === contextSelectedIssueId) {
+                  setContextSelectedIssueId(null);
+                }
               }
             } else {
               setIssues([]);
@@ -184,7 +213,7 @@ export const AuditReportStudioView: React.FC = () => {
         }
       });
     },
-    [sortAndSequenceIssues]
+    [sortAndSequenceIssues, contextSelectedIssueId, setContextSelectedIssueId]
   );
 
   useEffect(() => {
@@ -198,7 +227,14 @@ export const AuditReportStudioView: React.FC = () => {
       setIssues((prev) => (prev.length > 0 ? prev : sequenced));
       if (autoSelectedEngRef.current !== engId) {
         autoSelectedEngRef.current = engId;
-        setSelectedIssueId((prev) => prev || sequenced[0].id);
+        const preferredId =
+          contextSelectedIssueId && sequenced.some((i) => i.id === contextSelectedIssueId)
+            ? contextSelectedIssueId
+            : sequenced[0].id;
+        setSelectedIssueId((prev) => prev || preferredId);
+        if (contextSelectedIssueId && preferredId === contextSelectedIssueId) {
+          setContextSelectedIssueId(null);
+        }
       }
     }
 
@@ -211,7 +247,17 @@ export const AuditReportStudioView: React.FC = () => {
     };
     window.addEventListener('focus', handleFocus);
     return () => window.removeEventListener('focus', handleFocus);
-  }, [selectedEngagementId, activeEngagement, currentUser?.userId, currentRole, refreshIssuesFromDataverse]);
+  }, [selectedEngagementId, activeEngagement, currentUser?.userId, currentRole, refreshIssuesFromDataverse, contextSelectedIssueId, setContextSelectedIssueId]);
+
+  // Honor explicit issue deep-link from EngagementContext (Audit Queue row Edit/View or Notification Drawer)
+  useEffect(() => {
+    if (contextSelectedIssueId && issues.some((i) => i.id === contextSelectedIssueId)) {
+      const engId = selectedEngagementId || activeEngagement?.id || null;
+      autoSelectedEngRef.current = engId;
+      setSelectedIssueId(contextSelectedIssueId);
+      setContextSelectedIssueId(null);
+    }
+  }, [contextSelectedIssueId, issues, selectedEngagementId, activeEngagement?.id, setContextSelectedIssueId]);
 
   // Load comments & audit logs for active issue and engagement
   useEffect(() => {

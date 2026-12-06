@@ -2524,6 +2524,11 @@ export const ExecutiveStudioView: React.FC = () => {
         onClose={() => setIsLogsModalOpen(false)}
         issueId={execData.id}
         issueTitle={(activeEngagement as any)?.fileName || execData.fileName}
+        issues={(activeEngagement as any)?.issuesList || []}
+        assignedUsers={(activeEngagement as any)?.assignedUsers || []}
+        engagementId={(activeEngagement as any)?.id || ''}
+        engagementTitle={(activeEngagement as any)?.engagementName || (activeEngagement as any)?.fileName || execData.fileName}
+        initialScope="report"
         logs={auditLogs}
       />
 

@@ -83,7 +83,10 @@ export function SharedSelect<T extends string | number>({
   };
 
   return (
-    <div className={`${fullWidth ? 'w-full' : 'inline-block'} ${className}`}>
+    <div
+      className={`${fullWidth ? 'w-full' : 'inline-block'} ${className}`}
+      style={{ minWidth: 0, maxWidth: '100%' }}
+    >
       {label && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
           <SharedFieldLabel
@@ -102,6 +105,9 @@ export function SharedSelect<T extends string | number>({
         className={`type-input-value relative flex items-center rounded border transition-all duration-150 ${heightClass} ${borderClass}`}
         style={{
           minHeight: height,
+          width: '100%',
+          minWidth: 0,
+          overflow: 'hidden',
           backgroundColor: disabled ? '#FAFAFA' : readOnly ? '#FAFAFA' : '#FFFFFF',
           borderColor: error ? '#ef4444' : '#CBD5E1',
           fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
@@ -137,7 +143,13 @@ export function SharedSelect<T extends string | number>({
                     color: '#64748B',
                     fontWeight: 400,
                     fontSize,
-                    fontFamily: '"jj-circular", Arial, Helvetica, sans-serif'
+                    fontFamily: '"jj-circular", Arial, Helvetica, sans-serif',
+                    flex: 1,
+                    minWidth: 0,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    display: 'block',
                   }}
                 >
                   {placeholder}
@@ -151,7 +163,13 @@ export function SharedSelect<T extends string | number>({
                   color: '#1E293B',
                   fontWeight: 400,
                   fontSize,
-                  fontFamily: '"jj-circular", Arial, Helvetica, sans-serif'
+                  fontFamily: '"jj-circular", Arial, Helvetica, sans-serif',
+                  flex: 1,
+                  minWidth: 0,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  display: 'block',
                 }}
               >
                 {match ? match.label : String(selectedVal)}
@@ -181,6 +199,9 @@ export function SharedSelect<T extends string | number>({
               paddingTop: 0,
               paddingBottom: 0,
               height: '100%',
+              minWidth: 0,
+              width: '100%',
+              overflow: 'hidden',
               display: 'flex',
               alignItems: 'center',
               cursor: disabled ? 'default' : 'pointer',
@@ -200,8 +221,9 @@ export function SharedSelect<T extends string | number>({
           MenuProps={{
             slotProps: {
               paper: {
-                className: 'mt-1 rounded-md border border-slate-200 shadow-lg overflow-hidden py-1 max-h-60',
+                className: 'mt-1 rounded-md border border-slate-200 shadow-lg overflow-y-auto py-1 max-h-60',
                 sx: {
+                  maxWidth: 'min(520px, 88vw)',
                   '& .MuiMenuItem-root': {
                     fontSize: '14px',
                     fontFamily: '"jj-circular", Arial, Helvetica, sans-serif',
@@ -209,6 +231,9 @@ export function SharedSelect<T extends string | number>({
                     paddingX: '12px',
                     color: '#334155',
                     fontWeight: 400,
+                    whiteSpace: 'normal',
+                    wordBreak: 'break-word',
+                    lineHeight: 1.4,
                     '&.Mui-selected': {
                       backgroundColor: '#eff6ff',
                       color: '#1d4ed8',

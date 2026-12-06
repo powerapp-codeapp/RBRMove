@@ -15,6 +15,7 @@ import { Iar_aiissuegeneratedlogsesService } from '../../../generated/services/I
 import { Iar_aigeneratedfieldlogsesService } from '../../../generated/services/Iar_aigeneratedfieldlogsesService';
 import { SystemusersService } from '../../../generated/services/SystemusersService';
 import { useTaxonomies } from '../../../services/taxonomyService';
+import { fetchProceduresForEngagement } from '../../../services/dataverseReportingService';
 
 // Subcomponents
 import {
@@ -61,18 +62,78 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     return engagementId;
   }, [engagementName, job, engagementId]);
 
-  // Dynamic Test Procedures loaded from the active engagement (no hardcoded fallback)
-  const testProcedureOptions: TestProcedureOption[] = useMemo(() => {
-    if (job?.testProcedures && Array.isArray(job.testProcedures) && job.testProcedures.length > 0) {
-      return job.testProcedures.map((tp: any) => ({
-        value: tp.code || tp.id,
-        label: tp.name ? `${tp.code || tp.id}: ${tp.name}` : (tp.fullName || tp.code || tp.id),
-        function: tp.function || '',
-        id: tp.id,
-      }));
+  // Live Dataverse active test procedures scoped to this engagement (full pagination)
+  const [liveEngProcedures, setLiveEngProcedures] = useState<any[] | null>(null);
+  const [isProceduresLoading, setIsProceduresLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!open || !engagementId) {
+      setLiveEngProcedures(null);
+      setIsProceduresLoading(false);
+      return;
     }
-    return [];
-  }, [job]);
+
+    let isSubscribed = true;
+    setIsProceduresLoading(true);
+
+    fetchProceduresForEngagement(
+      engagementId,
+      job?.jobId,
+      job?.engagementName || job?.fileName || engagementName
+    )
+      .then((procs) => {
+        if (!isSubscribed) return;
+        if (procs !== null) {
+          setLiveEngProcedures(procs);
+        }
+      })
+      .catch((err) => {
+        console.warn('[CreateIssueDialog] Failed loading live procedures for engagement:', err);
+      })
+      .finally(() => {
+        if (isSubscribed) setIsProceduresLoading(false);
+      });
+
+    return () => {
+      isSubscribed = false;
+    };
+  }, [open, engagementId, job?.jobId, job?.engagementName, job?.fileName, engagementName]);
+
+  // Dynamic Test Procedures loaded from Dataverse for the active engagement (no hardcoded fallback)
+  const testProcedureOptions: TestProcedureOption[] = useMemo(() => {
+    const sourceList =
+      liveEngProcedures !== null
+        ? liveEngProcedures
+        : Array.isArray(job?.testProcedures)
+          ? job.testProcedures
+          : [];
+
+    if (!Array.isArray(sourceList) || sourceList.length === 0) return [];
+
+    return sourceList.map((tp: any) => {
+      const procId = String(tp.id || tp.iar_proceduresid || '').trim();
+      const code = String(tp.iar_procedurecode || tp.code || tp.iar_name || '').trim();
+      const name = String(tp.iar_procedurename || tp.name || tp.title || '').trim();
+      let label = '';
+      if (code && name) {
+        label =
+          name.toLowerCase() === code.toLowerCase() ||
+          name.toLowerCase().startsWith(code.toLowerCase())
+            ? name
+            : `${code}: ${name}`;
+      } else {
+        label = name || code || tp.fullName || procId || 'Audit Procedure';
+      }
+      return {
+        value: procId || code || label,
+        label,
+        function: tp.function || '',
+        id: procId,
+        code: code || name,
+        name: name || code,
+      };
+    });
+  }, [liveEngProcedures, job]);
 
   // Resolve default Function (IT vs FinOps) strictly from user's assigned role on this engagement
   const resolvedDefaultFunction: 'IT' | 'FinOps' = useMemo(() => {
@@ -381,10 +442,10 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
 
   const isRegenerateActive = hasParamsChanged && !isBannerDismissed;
 
-  // Reset form when dialog opens/closes (clean start with blank additional fields)
+  // Reset form ONLY when dialog opens (do not depend on async testProcedureOptions!)
   useEffect(() => {
     if (open) {
-      setTestProcedure(testProcedureOptions[0]?.value || '');
+      setTestProcedure('');
       setOriginalIssue('');
       setSelectedFunction(resolvedDefaultFunction);
       setIsAdditionalOpen(false);
@@ -456,18 +517,31 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         nonComplianceReferences: '',
       });
     }
-  }, [open, testProcedureOptions, resolvedDefaultFunction]);
+  }, [open, resolvedDefaultFunction]);
+
+  // Keep Test Procedure blank until auditor explicitly picks one; clear stale value if list reloads without it
+  useEffect(() => {
+    if (!open) return;
+    if (
+      testProcedure &&
+      testProcedureOptions.length > 0 &&
+      !testProcedureOptions.some((o) => o.value === testProcedure)
+    ) {
+      setTestProcedure('');
+    }
+  }, [open, testProcedure, testProcedureOptions]);
 
   // Corporate Synthesis Generator (Local Fallback for Resilience)
   const synthesizeLocalDraft = (
-    procCode: string,
+    procVal: string,
     issueText: string,
     func: 'IT' | 'FinOps',
     remarksMap: Record<keyof AiFields, string>,
     _cycleNum: number
   ): AiFields => {
-    const selectedProc = testProcedureOptions.find((p) => p.value === procCode);
-    const procTitle = selectedProc ? selectedProc.label.replace(/^TP-\d+:\s*/, '') : 'Audit Review';
+    const selectedProc = testProcedureOptions.find((p) => p.value === procVal);
+    const procCodeDisplay = selectedProc?.code || '';
+    const procTitle = selectedProc?.name || selectedProc?.label || 'Audit Review';
     const cleanIssueText = String(issueText || '')
       .replace(/<[^>]*>/g, ' ')
       .replace(/&nbsp;/gi, ' ')
@@ -498,7 +572,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     const recRemark = remarksMap.recommendation ? `\n4. ${remarksMap.recommendation}` : '';
 
     return {
-      updatedIssueHeader: `${procCode ? `${procCode}: ` : ''}Inadequate Controls over ${procTitle}${headerRemark}`,
+      updatedIssueHeader: `${procCodeDisplay ? `${procCodeDisplay}: ` : ''}Inadequate Controls over ${procTitle}${headerRemark}`,
       description: `During field audit testing of ${procTitle} for the ${resolvedEngagementName} environment, audit identified that ${cleanIssueText}.\n\nApplicable Standard Citation: Under Johnson & Johnson ${citation} (${stdCode}), operational environments must maintain continuous verifiable evidence of compliance.${descRemark}`,
       rootCause: `Systemic governance and automated synchronization gaps${processArea ? ` in ${processArea}` : ''}. Root cause analysis indicates lack of scheduled exception monitoring feeds and absence of secondary verification protocols under the ${func} operating model.${rootRemark}`,
       impact: `Criticality rated as ${criticality}. Uncontrolled variance exposes the operational environment to potential compliance citations, unauthorized data modification, and SOX/GxP regulatory escalation.${impactRemark}`,
@@ -992,10 +1066,11 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     }
 
     const selectedProc = testProcedureOptions.find((p) => p.value === testProcedure);
-    const procTitle = selectedProc ? selectedProc.label.replace(/^TP-\d+:\s*/, '') : 'Audit Review';
+    const procCodeResolved = selectedProc?.code || selectedProc?.name || '';
+    const procTitle = selectedProc?.name || selectedProc?.label || 'Audit Review';
 
     const finalTitle = isManualDraft
-      ? originalIssue.slice(0, 80) || `${testProcedure}: Audit Finding`
+      ? originalIssue.slice(0, 80) || `${procCodeResolved ? `${procCodeResolved}: ` : ''}Audit Finding`
       : aiData.updatedIssueHeader || originalIssue.slice(0, 80);
 
     const finalDescription = isManualDraft
@@ -1013,7 +1088,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         title: finalTitle.trim(),
         criticality,
         status: targetStatus as any,
-        testProcedureCode: testProcedure,
+        testProcedureCode: procCodeResolved,
         testProcedureTitle: procTitle,
         testProcedureId: selectedProc?.id,
         function: selectedFunction,
@@ -1242,6 +1317,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
           testProcedure={testProcedure}
           onTestProcedureChange={handleTestProcedureChange}
           testProcedureOptions={testProcedureOptions}
+          isProceduresLoading={isProceduresLoading}
           selectedFunction={selectedFunction}
           onFunctionChange={handleFunctionChange}
           originalIssue={originalIssue}
@@ -1279,6 +1355,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         testProcedure={testProcedure}
         onTestProcedureChange={handleTestProcedureChange}
         testProcedureOptions={testProcedureOptions}
+        isProceduresLoading={isProceduresLoading}
         selectedFunction={selectedFunction}
         onFunctionChange={handleFunctionChange}
         originalIssue={originalIssue}

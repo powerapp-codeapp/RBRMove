@@ -27,8 +27,8 @@ export const FindingRowActions: React.FC<FindingRowActionsProps> = ({
       }}
     >
       {!editable ? (
-        /* View Only for different function */
-        <SharedTooltip title="View Issue (Read-Only)" placement="top">
+        /* Read-only row: View replaces Edit, while Workflow and Track Changes remain visible */
+        <SharedTooltip title="View Issue in Studio (Read-Only)" placement="top">
           <SharedButton
             variant="secondary"
             size="small"
@@ -39,69 +39,66 @@ export const FindingRowActions: React.FC<FindingRowActionsProps> = ({
               fontSize: 'var(--type-caption-size, 11px)',
               fontWeight: 700,
             }}
-            aria-label="View Issue (Read-Only)"
+            aria-label="View Issue in Studio (Read-Only)"
           >
             View
           </SharedButton>
         </SharedTooltip>
       ) : (
-        /* Same Function: Order = Edit, Workflow, Track Changes */
-        <>
-          {/* 1. Edit */}
-          <SharedTooltip title="Edit Issue in Studio" placement="top">
-            <SharedButton
-              variant="outline"
-              size="small"
-              onClick={onEdit}
-              style={{
-                minHeight: 'var(--control-min-height-compact, 1.625rem)',
-                padding: '2px 8px',
-                fontSize: 'var(--type-caption-size, 11px)',
-                fontWeight: 700,
-              }}
-              aria-label="Edit Issue in Studio"
-            >
-              Edit
-            </SharedButton>
-          </SharedTooltip>
-
-          {/* 2. Workflow */}
-          <SharedTooltip title="View Workflow Pipeline" placement="top">
-            <SharedButton
-              variant="secondary"
-              size="small"
-              onClick={onWorkflow}
-              style={{
-                minHeight: 'var(--control-min-height-compact, 1.625rem)',
-                padding: '2px 8px',
-                fontSize: 'var(--type-caption-size, 11px)',
-                fontWeight: 700,
-              }}
-              aria-label="View Workflow Pipeline"
-            >
-              Workflow
-            </SharedButton>
-          </SharedTooltip>
-
-          {/* 3. Track Changes */}
-          <SharedTooltip title="Track Changes & Event History" placement="top">
-            <SharedButton
-              variant="secondary"
-              size="small"
-              onClick={onTrackChanges}
-              style={{
-                minHeight: 'var(--control-min-height-compact, 1.625rem)',
-                padding: '2px 8px',
-                fontSize: 'var(--type-caption-size, 11px)',
-                fontWeight: 700,
-              }}
-              aria-label="Track Changes & Event History"
-            >
-              Track Changes
-            </SharedButton>
-          </SharedTooltip>
-        </>
+        /* Editable row: Edit */
+        <SharedTooltip title="Edit Issue in Studio" placement="top">
+          <SharedButton
+            variant="outline"
+            size="small"
+            onClick={onEdit}
+            style={{
+              minHeight: 'var(--control-min-height-compact, 1.625rem)',
+              padding: '2px 8px',
+              fontSize: 'var(--type-caption-size, 11px)',
+              fontWeight: 700,
+            }}
+            aria-label="Edit Issue in Studio"
+          >
+            Edit
+          </SharedButton>
+        </SharedTooltip>
       )}
+
+      {/* 2. Workflow (Always visible on all rows) */}
+      <SharedTooltip title="View Workflow Pipeline" placement="top">
+        <SharedButton
+          variant="secondary"
+          size="small"
+          onClick={onWorkflow}
+          style={{
+            minHeight: 'var(--control-min-height-compact, 1.625rem)',
+            padding: '2px 8px',
+            fontSize: 'var(--type-caption-size, 11px)',
+            fontWeight: 700,
+          }}
+          aria-label="View Workflow Pipeline"
+        >
+          Workflow
+        </SharedButton>
+      </SharedTooltip>
+
+      {/* 3. Track Changes (Always visible on all rows) */}
+      <SharedTooltip title="Track Changes & Event History" placement="top">
+        <SharedButton
+          variant="secondary"
+          size="small"
+          onClick={onTrackChanges}
+          style={{
+            minHeight: 'var(--control-min-height-compact, 1.625rem)',
+            padding: '2px 8px',
+            fontSize: 'var(--type-caption-size, 11px)',
+            fontWeight: 700,
+          }}
+          aria-label="Track Changes & Event History"
+        >
+          Track Changes
+        </SharedButton>
+      </SharedTooltip>
     </div>
   );
 };

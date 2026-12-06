@@ -1,4 +1,5 @@
 import { stripHtmlToText } from '../../../utils/richTextUtils';
+import { isIssueExcluded } from './issueOrdering';
 
 // ==============================================================================
 // Audit Workflow Engine & Data Resolver
@@ -103,9 +104,10 @@ export const getEngagementWorkflowState = (job: any) => {
   }
 
   const jobId = job.jobId || job.id;
-  const engIssues = (job.issuesList && job.issuesList.length > 0)
+  const rawEngIssues = (job.issuesList && job.issuesList.length > 0)
     ? job.issuesList
     : getIssuesByEngagement(jobId);
+  const engIssues = rawEngIssues.filter((iss: any) => !isIssueExcluded(iss));
 
   // 1. Resolve Engagement Status
   let status: string = ENGAGEMENT_STATUS.NOT_STARTED;
@@ -445,22 +447,35 @@ export const isIssueNeedingUserAction = (iss: any, role?: string): boolean => {
   if (!iss) return false;
   const { domain, baseRole } = getRoleDetails(role);
 
-  // Business role check: only issues pending with business
+  // Business role check: only issues pending with business (excluding soft-excluded)
   if (
     baseRole === 'primary-business-contact' ||
     (role || '').toLowerCase().includes('business') ||
     (role || '').toLowerCase().includes('contact')
   ) {
+    if (isIssueExcluded(iss)) return false;
     const statusLower = (iss.status || '').toLowerCase();
     const levelLower = (iss.currentLevel || '').toLowerCase();
     const targetRole = (iss.currentRoleTarget || '').toLowerCase();
     return statusLower.includes('business') || levelLower.includes('business') || targetRole.includes('business');
   }
 
-  // Completed or Excluded issues do not require action
-  const statusLower = (iss.status || '').toLowerCase();
-  const levelLower = (iss.currentLevel || '').toLowerCase();
-  if (statusLower === 'completed' || statusLower === 'excluded' || iss.isExcluded || (levelLower.includes('signed off') && baseRole !== 'vp')) {
+  // Completed, Excluded, Review Completed Manager, or Waiting issues do not require user action
+  const statusLower = (iss.status || '').toLowerCase().trim();
+  const levelLower = (iss.currentLevel || '').toLowerCase().trim();
+  if (
+    isIssueExcluded(iss) ||
+    statusLower === 'completed' ||
+    statusLower === 'signed off' ||
+    statusLower.includes('waiting for other') ||
+    statusLower.includes('review completed manager') ||
+    (levelLower.includes('signed off') && baseRole !== 'vp')
+  ) {
+    return false;
+  }
+
+  // Pending Business Manager belongs exclusively to Business Contact, never Audit team
+  if (statusLower.includes('business') || levelLower.includes('business')) {
     return false;
   }
 
@@ -487,22 +502,21 @@ export const isIssueNeedingUserAction = (iss: any, role?: string): boolean => {
     return (
       targetRole === 'team-coordinator' ||
       targetRole === 'tc' ||
-      levelLower.includes('coordinator') ||
-      levelLower.includes('tc') ||
+      (!statusLower.includes('manager') && (levelLower.includes('coordinator') || levelLower.includes('tc') || statusLower.includes('tc') || statusLower.includes('coordinator'))) ||
       statusLower === 'in review' ||
-      statusLower === 'tc review' ||
-      statusLower.includes('tc') ||
-      statusLower.includes('coordinator')
+      statusLower === 'tc review'
     );
   }
 
   if (baseRole === 'manager') {
     return (
       targetRole === 'manager' ||
-      levelLower.includes('manager') ||
-      statusLower.includes('manager') ||
-      statusLower.includes('pending sign-off') ||
-      statusLower.includes('ready for director')
+      statusLower === 'pending manager' ||
+      statusLower === 'in progress manager' ||
+      statusLower === 're-evaluation manager' ||
+      statusLower === 'manager review' ||
+      statusLower === 'ready for director submission' ||
+      statusLower.includes('pending sign-off')
     );
   }
 
@@ -989,7 +1003,8 @@ export const resolveEngagementQueueAvatars = (
 };
 
 export const getIssueBreakdown = (job: any, userRole?: string, forMyActionsOnly: boolean = false) => {
-  let issuesList: any[] = job.issuesList || [];
+  // Always omit soft-excluded findings from queue breakdown counts and metrics
+  let issuesList: any[] = (job.issuesList || []).filter((iss: any) => !isIssueExcluded(iss));
   const { baseRole } = getRoleDetails(userRole);
   const isBusinessRole = baseRole === 'primary-business-contact';
 
@@ -1003,12 +1018,17 @@ export const getIssueBreakdown = (job: any, userRole?: string, forMyActionsOnly:
   const totalIT = issuesList.filter((iss: any) => isITIssue(iss)).length;
   const totalFin = total - totalIT;
 
-  const inProgressList = issuesList.filter((iss: any) => iss.status !== 'Completed');
+  const isCompletedStatus = (iss: any) =>
+    (iss.status || '').toLowerCase() === 'completed' ||
+    (iss.status || '').toLowerCase() === 'signed off' ||
+    (iss.currentLevel || '').toLowerCase() === 'completed';
+
+  const inProgressList = issuesList.filter((iss: any) => !isCompletedStatus(iss));
   const inProgress = inProgressList.length;
   const inProgressIT = inProgressList.filter((iss: any) => isITIssue(iss)).length;
   const inProgressFin = inProgress - inProgressIT;
 
-  const completedList = issuesList.filter((iss: any) => iss.status === 'Completed');
+  const completedList = issuesList.filter((iss: any) => isCompletedStatus(iss));
   const completed = completedList.length;
   const completedIT = completedList.filter((iss: any) => isITIssue(iss)).length;
   const completedFin = completed - completedIT;
@@ -1066,7 +1086,8 @@ export const getPersonaAuditState = (job: any, role?: string) => {
 };
 
 export const getCategoryFilteredIssues = (job: any, categoryTabKey: string, userRole?: string, onlyMyActions: boolean = false) => {
-  let issuesList: any[] = job.issuesList || [];
+  // Excluded issues are omitted from the Audit Queue expanded table
+  let issuesList: any[] = (job.issuesList || []).filter((iss: any) => !isIssueExcluded(iss));
   const { baseRole } = getRoleDetails(userRole);
   const isBusinessRole = baseRole === 'primary-business-contact';
 
@@ -1083,7 +1104,13 @@ export const getCategoryFilteredIssues = (job: any, categoryTabKey: string, user
     return issuesList.filter((iss: any) => !isITIssue(iss));
   }
   if (categoryTabKey === 'completed') {
-    return issuesList.filter((iss: any) => iss.status === 'Completed' || (iss.currentLevel || '').toLowerCase().includes('completed') || (iss.currentLevel || '').toLowerCase().includes('signed off'));
+    return issuesList.filter(
+      (iss: any) =>
+        (iss.status || '').toLowerCase() === 'completed' ||
+        (iss.status || '').toLowerCase() === 'signed off' ||
+        (iss.currentLevel || '').toLowerCase() === 'completed' ||
+        (iss.currentLevel || '').toLowerCase() === 'signed off'
+    );
   }
   return issuesList;
 };

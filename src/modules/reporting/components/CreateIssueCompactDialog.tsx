@@ -21,6 +21,8 @@ export interface TestProcedureOption {
   label: string;
   function: string;
   id?: string;
+  code?: string;
+  name?: string;
 }
 
 export interface CreateIssueCompactDialogProps {
@@ -30,6 +32,7 @@ export interface CreateIssueCompactDialogProps {
   testProcedure: string;
   onTestProcedureChange: (val: string) => void;
   testProcedureOptions: TestProcedureOption[];
+  isProceduresLoading?: boolean;
   selectedFunction: 'IT' | 'FinOps';
   onFunctionChange: (func: 'IT' | 'FinOps') => void;
   originalIssue: string;
@@ -48,6 +51,7 @@ export const CreateIssueCompactDialog: React.FC<CreateIssueCompactDialogProps> =
   testProcedure,
   onTestProcedureChange,
   testProcedureOptions,
+  isProceduresLoading = false,
   selectedFunction,
   onFunctionChange,
   originalIssue,
@@ -209,8 +213,8 @@ export const CreateIssueCompactDialog: React.FC<CreateIssueCompactDialogProps> =
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', paddingTop: '2px' }}>
             {/* Stage 1 Row 1: Test Procedure (col 1) & Function (col 2) */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1.25fr 0.75fr', gap: '16px', alignItems: 'flex-start' }}>
-              <div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 0.75fr)', gap: '16px', alignItems: 'flex-start' }}>
+              <div style={{ minWidth: 0 }}>
                 <SharedSelect
                   label="Test Procedure"
                   value={testProcedure}
@@ -219,6 +223,14 @@ export const CreateIssueCompactDialog: React.FC<CreateIssueCompactDialogProps> =
                     value: opt.value,
                     label: opt.label,
                   }))}
+                  loading={isProceduresLoading}
+                  placeholder={
+                    isProceduresLoading
+                      ? 'Loading active procedures...'
+                      : testProcedureOptions.length === 0
+                        ? 'No active procedures found for this engagement'
+                        : 'Select Test Procedure'
+                  }
                   required
                 />
               </div>

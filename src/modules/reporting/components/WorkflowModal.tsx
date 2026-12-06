@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   X,
   CheckCircle2,
@@ -10,14 +10,18 @@ import {
   ArrowRight,
   UserCheck,
   Calendar,
+  Ban,
 } from 'lucide-react';
 import { SharedTabs } from '../../../components/shared/tabs/SharedTabs';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
+import type { AuditTrailLog } from '../../../types/dataverse.types';
+import { fetchAuditTrailLogsForIssue } from '../../../services/dataverseReportingService';
 import {
   getEngagementWorkflowState,
-  getUsersByEngagementAndRole,
   getRoleDetails,
+  isITIssue,
 } from '../utils/reportingWorkflowEngine';
+import { getCriticalityRank, isIssueExcluded } from '../utils/issueOrdering';
 
 export interface WorkflowModalProps {
   isOpen: boolean;
@@ -31,32 +35,51 @@ export interface WorkflowModalProps {
 }
 
 /**
- * Dynamically resolves an individual issue's progression status across each workflow stage
- * (Identical logic to Backup_JNJ_IAR/src/components/reporting/WorkflowModal.jsx with J&J brand palette)
+ * Dynamically resolves an individual issue's progression status across each workflow stage:
+ * Staff -> TC -> Manager -> Business Response -> Director -> VP Sign-Off (only if engagement has >= 1 Critical issue).
  */
-export const resolveIssueStageStatuses = (issue: any) => {
-  const s = (issue.status || '').toLowerCase();
-  const isExcluded = !!issue.isExcluded || s === 'excluded';
+export const resolveIssueStageStatuses = (issue: any, hasCriticalIssue = true) => {
+  const s = (issue.status || '').toLowerCase().trim();
+  const isExcluded = isIssueExcluded(issue);
+  const hasBizResponse = Boolean(
+    (issue.businessManagementResponse || issue.managementResponse || '').trim()
+  );
 
   // Baseline stage statuses
   let staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
   let tc = { label: 'Pending', color: '#63666a', bg: '#F8FAFC' };
   let manager = { label: 'Pending', color: '#63666a', bg: '#F8FAFC' };
+  let business = hasBizResponse
+    ? { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' }
+    : { label: 'Pending', color: '#63666a', bg: '#F8FAFC' };
   let director = { label: 'Pending', color: '#63666a', bg: '#F8FAFC' };
-  let vp = { label: 'Pending', color: '#63666a', bg: '#F8FAFC' };
-  let business = { label: 'Not Required', color: '#63666a', bg: '#F8FAFC' };
+  let vp = hasCriticalIssue
+    ? { label: 'Pending', color: '#63666a', bg: '#F8FAFC' }
+    : { label: 'Not Required', color: '#64748B', bg: '#F1F5F9' };
 
-  if (s.includes('staff') || s === 'draft') {
-    staff = { label: '⏳ In Progress', color: '#000099', bg: '#EFF6FF' };
-  } else if (s.includes('tc') || s.includes('coordinator')) {
+  if (isExcluded) {
+    staff = { label: 'Excluded', color: '#64748B', bg: '#F1F5F9' };
+    tc = { label: 'Excluded', color: '#64748B', bg: '#F1F5F9' };
+    manager = { label: 'Excluded', color: '#64748B', bg: '#F1F5F9' };
+    business = { label: 'Excluded', color: '#64748B', bg: '#F1F5F9' };
+    director = { label: 'Excluded', color: '#64748B', bg: '#F1F5F9' };
+    vp = { label: 'Excluded', color: '#64748B', bg: '#F1F5F9' };
+  } else if (!s || s.includes('staff') || s === 'draft' || s === 'drafting') {
+    staff = s.includes('re-evaluation')
+      ? { label: '↺ Re-evaluation', color: '#B45309', bg: '#FEF3C7' }
+      : { label: '⏳ In Progress', color: '#000099', bg: '#EFF6FF' };
+  } else if ((s.includes('tc') || s.includes('coordinator')) && !s.includes('manager')) {
     staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    tc = { label: '⏳ In Progress', color: '#B45309', bg: '#FEF3C7' };
+    tc = s.includes('re-evaluation')
+      ? { label: '↺ Re-evaluation', color: '#B45309', bg: '#FEF3C7' }
+      : { label: '⏳ In Progress', color: '#B45309', bg: '#FEF3C7' };
   } else if (s.includes('business') || s.includes('response')) {
     staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
     tc = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
     manager = { label: '⏳ Biz Response', color: '#0284C7', bg: '#F0F9FF' };
     business = { label: '⏳ In Progress', color: '#0284C7', bg: '#F0F9FF' };
   } else if (
+    s.includes('review completed manager') ||
     s.includes('waiting on other') ||
     s.includes('waiting for other') ||
     s.includes('waiting other') ||
@@ -65,89 +88,66 @@ export const resolveIssueStageStatuses = (issue: any) => {
   ) {
     staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
     tc = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    manager = { label: '✓ Cleared (Wait)', color: '#087D0D', bg: '#ECFDF5' };
-    director = { label: 'Pending Batch', color: '#63666a', bg: '#F1F5F9' };
-  } else if (s.includes('manager')) {
+    manager = s.includes('ready for director')
+      ? { label: '✓ Ready for Director', color: '#087D0D', bg: '#ECFDF5' }
+      : { label: '✓ Cleared (Wait)', color: '#087D0D', bg: '#ECFDF5' };
+    business = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    director = s.includes('ready for director')
+      ? { label: 'Pending Submission', color: '#63666a', bg: '#F1F5F9' }
+      : { label: 'Pending Batch', color: '#63666a', bg: '#F1F5F9' };
+  } else if (s.includes('manager') || s.includes('mgr')) {
     staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
     tc = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    manager = { label: '⏳ In Progress', color: '#eb1700', bg: '#FFF1F0' };
+    manager = s.includes('re-evaluation')
+      ? { label: '↺ Re-evaluation', color: '#eb1700', bg: '#FFF1F0' }
+      : { label: '⏳ In Progress', color: '#eb1700', bg: '#FFF1F0' };
   } else if (s.includes('director')) {
     staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
     tc = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
     manager = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    director = { label: '⏳ In Progress', color: '#000099', bg: '#EFF6FF' };
+    business = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    director = s.includes('re-evaluation')
+      ? { label: '↺ Re-evaluation', color: '#B45309', bg: '#FEF3C7' }
+      : { label: '⏳ In Progress', color: '#000099', bg: '#EFF6FF' };
   } else if (s.includes('vp')) {
     staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
     tc = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
     manager = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    business = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
     director = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    vp = { label: '⏳ In Review', color: '#000099', bg: '#EFF6FF' };
+    vp = s.includes('re-evaluation')
+      ? { label: '↺ Re-evaluation', color: '#B45309', bg: '#FEF3C7' }
+      : { label: '⏳ In Review', color: '#000099', bg: '#EFF6FF' };
   } else if (s === 'signed off' || s === 'completed') {
     staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
     tc = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
     manager = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    director = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    vp = { label: '✓ Signed Off', color: '#087D0D', bg: '#F0FDF4' };
+    business = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    director = hasCriticalIssue
+      ? { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' }
+      : { label: '✓ Signed Off', color: '#087D0D', bg: '#F0FDF4' };
+    vp = hasCriticalIssue
+      ? { label: '✓ Signed Off', color: '#087D0D', bg: '#F0FDF4' }
+      : { label: 'Not Required', color: '#64748B', bg: '#F1F5F9' };
   } else if (s === 'called back') {
     manager = { label: '↺ Called Back', color: '#eb1700', bg: '#FFF1F0' };
-  } else if (s.includes('not my function')) {
-    tc = { label: 'Out of Scope', color: '#087D0D', bg: '#ECFDF5' };
   }
 
   return { staff, tc, manager, director, vp, business, isExcluded };
 };
 
-// Efficient Mock Findings Dataset to showcase all workflow stages & both IT and FinOps domains
-const DEMO_SHOWCASE_ISSUES = [
-  {
-    id: 'ISSUE-801',
-    title: 'Privileged Account Monitoring & SOX 404 Access Revocation Delay',
-    function: 'IT',
-    criticality: 'Critical',
-    status: 'Manager Completed (Waiting on other issues)',
-    isExcluded: false,
-  },
-  {
-    id: 'ISSUE-802',
-    title: 'Refrigeration Sensor Telemetry & Calibration Drift Verification',
-    function: 'IT',
-    criticality: 'Major',
-    status: 'Pending Manager',
-    isExcluded: false,
-  },
-  {
-    id: 'ISSUE-803',
-    title: 'Third-Party Cloud Vendor Network Deprovisioning SLA Gap',
-    function: 'IT',
-    criticality: 'Minor',
-    status: 'Pending Business',
-    isExcluded: false,
-  },
-  {
-    id: 'ISSUE-804',
-    title: 'SAP Segregation of Duties & Manual Journal Entry Approval Matrix',
-    function: 'FinOps',
-    criticality: 'Major',
-    status: 'Manager Completed (Waiting on other issues)',
-    isExcluded: false,
-  },
-  {
-    id: 'ISSUE-805',
-    title: 'Quarterly Inventory Scrap & Cold-Chain Spoiled Lot Write-Off Reconciliation',
-    function: 'FinOps',
-    criticality: 'Minor',
-    status: 'Pending TC',
-    isExcluded: false,
-  },
-  {
-    id: 'ISSUE-806',
-    title: 'Duplicate Observation — Legacy Badge Access Log Archival',
-    function: 'IT',
-    criticality: 'Minor',
-    status: 'Excluded',
-    isExcluded: true,
-  },
-];
+const formatWorkflowTimestamp = (raw?: string | null): string => {
+  if (!raw || !String(raw).trim()) return '—';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return String(raw);
+  return d.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
 
 export const WorkflowModal: React.FC<WorkflowModalProps> = ({
   isOpen,
@@ -160,24 +160,63 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
   type = 'audit',
 }) => {
   const [activeIssueTab, setActiveIssueTab] = useState<'graph' | 'details' | 'assignments'>('graph');
+  const [issueLogs, setIssueLogs] = useState<AuditTrailLog[]>([]);
+  const [isLoadingLogs, setIsLoadingLogs] = useState(false);
+
+  const currentJob = job || report || {};
+  const jobId = currentJob.jobId || currentJob.id || currentJob.reportId || '';
 
   useEffect(() => {
-    if (isOpen) {
-      setActiveIssueTab('graph');
+    if (!isOpen) return;
+    setActiveIssueTab('graph');
+
+    if (issue?.id) {
+      let active = true;
+      setIsLoadingLogs(true);
+      fetchAuditTrailLogsForIssue(issue.id, jobId)
+        .then((logs) => {
+          if (active) setIssueLogs(Array.isArray(logs) ? logs : []);
+        })
+        .catch(() => {
+          if (active) setIssueLogs([]);
+        })
+        .finally(() => {
+          if (active) setIsLoadingLogs(false);
+        });
+      return () => {
+        active = false;
+      };
+    } else {
+      setIssueLogs([]);
     }
-  }, [isOpen, issue?.id]);
+  }, [isOpen, issue?.id, jobId]);
+
+  // All engagement issues (strictly live from props or active engagement, never hardcoded mocks)
+  const engagementIssues: any[] = useMemo(() => {
+    if (Array.isArray(_issuesProp) && _issuesProp.length > 0) return _issuesProp;
+    if (Array.isArray(currentJob.issuesList) && currentJob.issuesList.length > 0) return currentJob.issuesList;
+    if (Array.isArray(currentJob.issues) && currentJob.issues.length > 0) return currentJob.issues;
+    return issue ? [issue] : [];
+  }, [_issuesProp, currentJob.issuesList, currentJob.issues, issue]);
+
+  const hasCriticalIssue = useMemo(
+    () =>
+      engagementIssues
+        .filter((iss) => !isIssueExcluded(iss))
+        .some((iss) => getCriticalityRank(iss?.criticality || iss?.severity) === 1),
+    [engagementIssues]
+  );
 
   if (!isOpen) return null;
 
   const isIssueWorkflow = Boolean(issue);
-  const currentJob = job || report || {};
-  const jobId = currentJob.jobId || currentJob.id || currentJob.reportId || 'REP-2026-008';
   let auditTitle =
     currentJob.engagementName ||
     currentJob.fileName ||
     currentJob.fullName ||
     currentJob.engagement ||
-    'IM - Grants Process Review';
+    currentJob.title ||
+    'Audit Engagement';
   auditTitle = String(auditTitle).replace(/_?pipeline/gi, '').trim();
 
   // Detect whether this is an Audit Report workflow or Executive Summary workflow
@@ -198,54 +237,38 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
     displayTitle = defaultTitle;
   }
 
-  // Scope to single issue when opened from Issue Actions, or full dataset for Report Options
+  // Scope to single issue when opened from Issue Actions, or engagement dataset for Report Options
   const realIssues: any[] = isIssueWorkflow
     ? [issue]
-    : Array.isArray(_issuesProp) && _issuesProp.length > 0
-      ? _issuesProp
-      : DEMO_SHOWCASE_ISSUES;
+    : engagementIssues;
 
-  // Partition issues by domain
-  const itIssues = realIssues.filter((i) => {
-    const f = (i.function || i.functionType || i.tech || 'IT').toLowerCase();
-    return f.includes('it') || f.includes('tech');
-  });
+  const activeRealIssues = realIssues.filter((i) => !isIssueExcluded(i));
+  const excludedRealCount = realIssues.length - activeRealIssues.length;
 
-  const finOpsIssues = realIssues.filter((i) => {
-    const f = (i.function || i.functionType || i.tech || '').toLowerCase();
-    return f.includes('finops') || f.includes('finance') || f.includes('fin');
-  });
+  // Partition active issues by domain
+  const itIssues = activeRealIssues.filter((i) => isITIssue(i));
+  const finOpsIssues = activeRealIssues.filter((i) => !isITIssue(i));
 
-  // Resolve team members assigned to this engagement
+  // Resolve team members assigned to this engagement from live Dataverse roster
   const workflowState = getEngagementWorkflowState(currentJob);
   const assignedUsers: any[] = Array.isArray(currentJob.assignedUsers)
     ? currentJob.assignedUsers
     : [];
-  const findByRole = (rType: string) => {
-    const found = assignedUsers.find((u: any) => {
-      const { baseRole } = getRoleDetails(u.roleId || u.roleName);
-      return baseRole === rType;
-    });
+  const findByRole = (rType: string, targetDomain?: 'IT' | 'FinOps') => {
+    const domainMatch = targetDomain
+      ? assignedUsers.find((u: any) => {
+          const { baseRole, domain } = getRoleDetails(u.roleId || u.roleName);
+          return baseRole === rType && domain === targetDomain;
+        })
+      : null;
+    const found =
+      domainMatch ||
+      assignedUsers.find((u: any) => {
+        const { baseRole } = getRoleDetails(u.roleId || u.roleName);
+        return baseRole === rType;
+      });
     return found?.displayName || found?.name;
   };
-
-  const tcUsers = getUsersByEngagementAndRole(jobId, 'it-team-coordinator').concat(
-    getUsersByEngagementAndRole(jobId, 'finops-team-coordinator')
-  );
-  const mgrUsers = getUsersByEngagementAndRole(jobId, 'it-manager').concat(
-    getUsersByEngagementAndRole(jobId, 'finops-manager')
-  );
-  const dirUsers = getUsersByEngagementAndRole(jobId, 'it-director').concat(
-    getUsersByEngagementAndRole(jobId, 'finops-director')
-  );
-  const vpUsers = getUsersByEngagementAndRole(jobId, 'it-vp').concat(
-    getUsersByEngagementAndRole(jobId, 'finops-vp')
-  );
-
-  const leadTC = findByRole('team-coordinator') || tcUsers[0]?.name || 'Gowri P';
-  const leadMgr = findByRole('manager') || mgrUsers[0]?.name || 'Amanda Palmer';
-  const leadDir = findByRole('director') || dirUsers[0]?.name || 'Marcus Vance';
-  const leadVP = findByRole('vp') || vpUsers[0]?.name || 'Robert Chen';
 
   // Helper to compute domain metrics across all 6 stages
   const computeDomainMetrics = (issueArray: any[]) => {
@@ -283,28 +306,38 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
     let vpActive = 0;
 
     activeIssueArray.forEach((iss) => {
-      const stage = resolveIssueStageStatuses(iss);
+      const stage = resolveIssueStageStatuses(iss, hasCriticalIssue);
       const hasBizResp = Boolean((iss.businessManagementResponse || iss.managementResponse || '').trim());
 
       if (stage.staff.label.includes('Completed')) staffCompleted++;
-      if (stage.staff.label.includes('In Progress')) staffActive++;
+      if (stage.staff.label.includes('In Progress') || stage.staff.label.includes('Re-evaluation')) staffActive++;
 
       if (stage.tc.label.includes('Completed')) tcCompleted++;
-      if (stage.tc.label.includes('In Progress')) tcActive++;
+      if (stage.tc.label.includes('In Progress') || stage.tc.label.includes('Re-evaluation')) tcActive++;
 
-      if (stage.manager.label.includes('Completed') || stage.manager.label.includes('Cleared'))
+      if (
+        stage.manager.label.includes('Completed') ||
+        stage.manager.label.includes('Cleared') ||
+        stage.manager.label.includes('Ready for Director')
+      )
         mgrCompleted++;
-      if (stage.manager.label.includes('In Progress') || stage.manager.label.includes('Biz Response'))
+      if (
+        stage.manager.label.includes('In Progress') ||
+        stage.manager.label.includes('Re-evaluation') ||
+        stage.manager.label.includes('Biz Response')
+      )
         mgrActive++;
 
-      if (stage.director.label.includes('Completed')) dirCompleted++;
-      if (stage.director.label.includes('In Progress')) dirActive++;
+      if (stage.director.label.includes('Completed') || stage.director.label.includes('Signed Off'))
+        dirCompleted++;
+      if (stage.director.label.includes('In Progress') || stage.director.label.includes('Re-evaluation'))
+        dirActive++;
 
       if (hasBizResp || stage.business.label.includes('Completed')) bizCompleted++;
       else if (stage.business.label.includes('In Progress')) bizActive++;
 
       if (stage.vp.label.includes('Signed Off') || stage.vp.label.includes('Completed')) vpCompleted++;
-      if (stage.vp.label.includes('In Review')) vpActive++;
+      if (stage.vp.label.includes('In Review') || stage.vp.label.includes('Re-evaluation')) vpActive++;
     });
 
     const isAllCleared = mgrCompleted === total && total > 0;
@@ -436,8 +469,9 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
         title: 'VP',
         completed: vpCompleted,
         active: vpActive,
-        isDone: isVpDone,
-        isActive: vpActive > 0,
+        isDone: hasCriticalIssue && isVpDone,
+        isActive: hasCriticalIssue && vpActive > 0,
+        subtitle: !hasCriticalIssue ? 'Not Required' : undefined,
       },
     ];
 
@@ -450,28 +484,37 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
       isActive: boolean;
       subtitle?: string;
     }) => {
-      const borderColor = node.isDone
-        ? '#16A34A'
-        : node.isActive
-          ? '#000099'
-          : '#CBD5E1';
-      const headerBg = node.isDone
-        ? '#F0FDF4'
-        : node.isActive
-          ? '#EFF6FF'
-          : '#F8FAFC';
-      const statusText = node.isDone
-        ? 'Completed'
-        : node.isActive
-          ? 'In Progress'
-          : node.completed > 0
+      const isSkipped = node.subtitle === 'Not Required';
+      const borderColor = isSkipped
+        ? '#E2E8F0'
+        : node.isDone
+          ? '#16A34A'
+          : node.isActive
+            ? '#000099'
+            : '#CBD5E1';
+      const headerBg = isSkipped
+        ? '#F8FAFC'
+        : node.isDone
+          ? '#F0FDF4'
+          : node.isActive
+            ? '#EFF6FF'
+            : '#F8FAFC';
+      const statusText = isSkipped
+        ? '0 Critical'
+        : node.isDone
+          ? 'Completed'
+          : node.isActive
             ? 'In Progress'
-            : 'Pending';
-      const statusColor = node.isDone
-        ? '#087D0D'
-        : node.isActive || node.completed > 0
-          ? '#000099'
-          : '#64748B';
+            : node.completed > 0
+              ? 'In Progress'
+              : 'Pending';
+      const statusColor = isSkipped
+        ? '#64748B'
+        : node.isDone
+          ? '#087D0D'
+          : node.isActive || node.completed > 0
+            ? '#000099'
+            : '#64748B';
 
       return (
         <div
@@ -549,7 +592,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
                 flexShrink: 0,
               }}
             >
-              {node.completed}/{total}
+              {isSkipped ? 'N/A' : `${node.completed}/${total}`}
             </span>
           </div>
 
@@ -566,7 +609,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
               {node.subtitle || statusText}
             </span>
             <span style={{ fontWeight: 600, color: statusColor }}>
-              {node.active > 0 ? `${node.active} Active` : `${node.completed} Done`}
+              {isSkipped ? 'Skipped' : node.active > 0 ? `${node.active} Active` : `${node.completed} Done`}
             </span>
           </div>
         </div>
@@ -670,7 +713,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
             ))}
           </div>
 
-          {/* Sub-Route Loop Row: Director -> Business -> Manager */}
+          {/* Sub-Route Loop Row: Manager <-> Business */}
           <div
             style={{
               position: 'relative',
@@ -691,7 +734,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
             >
               <defs>
                 <marker
-                  id={`arrow-dir-biz-${slug}`}
+                  id={`arrow-mgr-biz-${slug}`}
                   viewBox="0 0 10 10"
                   refX="6"
                   refY="5"
@@ -720,19 +763,19 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
                 </marker>
               </defs>
 
-              {/* Director (x=630) down and left into Business right side (x=590, y=64) */}
+              {/* Manager (x=462, y=2) down into Business (y=24) */}
               <path
-                d="M 630 2 L 630 64 L 592 64"
+                d="M 462 2 L 462 24"
                 fill="none"
                 stroke={bizActive > 0 || isBizDone ? '#000099' : '#CBD5E1'}
                 strokeWidth="2"
                 strokeDasharray={bizActive > 0 || isBizDone ? 'none' : '4,4'}
-                markerEnd={`url(#arrow-dir-biz-${slug})`}
+                markerEnd={`url(#arrow-mgr-biz-${slug})`}
               />
 
-              {/* Business left side (x=420, y=64) left and up into Manager bottom (x=430, y=6) */}
+              {/* Business (x=398, y=26) back up into Manager (x=398, y=6) */}
               <path
-                d="M 418 64 L 380 64 L 380 6"
+                d="M 398 26 L 398 6"
                 fill="none"
                 stroke={isBizDone ? '#16A34A' : '#CBD5E1'}
                 strokeWidth="2"
@@ -741,12 +784,12 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
               />
             </svg>
 
-            {/* Sub-Route Node: Business (Positioned centered between Manager and Director) */}
+            {/* Sub-Route Node: Business (Centered directly under Manager) */}
             <div
               style={{
                 position: 'absolute',
-                left: '58.5%',
-                top: '26px',
+                left: '50%',
+                top: '28px',
                 transform: 'translateX(-50%)',
                 zIndex: 2,
               }}
@@ -758,7 +801,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
                 active: bizActive,
                 isDone: isBizDone,
                 isActive: bizActive > 0,
-                subtitle: 'Sub-Route',
+                subtitle: 'Mgr Sub-Route',
               })}
             </div>
           </div>
@@ -768,15 +811,12 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
   };
 
   if (isIssueWorkflow && issue) {
-    const stages = resolveIssueStageStatuses(issue);
-    const domainTag = issue.function || issue.functionType || issue.tech || 'IT';
-    const isITDomain = !String(domainTag).toLowerCase().includes('fin');
-    const funcLabel = isITDomain ? 'IT' : 'FinOps';
+    const stages = resolveIssueStageStatuses(issue, hasCriticalIssue);
+    const isITDomain = isITIssue(issue);
+    const issueDomain: 'IT' | 'FinOps' = isITDomain ? 'IT' : 'FinOps';
+    const funcLabel = issueDomain;
 
-    // Resolve engagement assignees with Persona, Function, Name, and Email
-    const staffPool = getUsersByEngagementAndRole(jobId, 'it-auditor').concat(
-      getUsersByEngagementAndRole(jobId, 'finops-auditor')
-    );
+    // Resolve real engagement assignees from Dataverse security assignments (never hardcoded users or fake emails)
     const rawAssignments: Array<{
       persona: string;
       functionName: string;
@@ -796,51 +836,14 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
           vp: 'Vice President',
           'primary-business-contact': 'Primary Business Contact',
         };
-        const uName = u.displayName || u.name || 'Assigned Auditor';
-        const uEmail =
-          u.email ||
-          `${uName.toLowerCase().replace(/[^a-z0-9]+/g, '.')}@its.jnj.com`;
+        const uName = u.displayName || u.name || 'Unassigned';
         rawAssignments.push({
           persona: personaMap[baseRole] || u.roleName || 'Audit Team Member',
-          functionName: isFinOps ? 'FinOps' : 'IT',
+          functionName: isFinOps ? 'FinOps' : domain === 'All' ? 'All' : 'IT',
           name: uName,
-          email: uEmail,
+          email: u.email || '',
         });
       });
-    } else {
-      const leadStaff = staffPool[0]?.name || issue.createdBy || 'Alex Rivera';
-      rawAssignments.push(
-        {
-          persona: 'Staff Auditor',
-          functionName: funcLabel,
-          name: leadStaff,
-          email: `${leadStaff.toLowerCase().replace(/[^a-z0-9]+/g, '.')}@its.jnj.com`,
-        },
-        {
-          persona: 'Team Coordinator',
-          functionName: funcLabel,
-          name: leadTC,
-          email: `${leadTC.toLowerCase().replace(/[^a-z0-9]+/g, '.')}@its.jnj.com`,
-        },
-        {
-          persona: 'Audit Manager',
-          functionName: funcLabel,
-          name: leadMgr,
-          email: `${leadMgr.toLowerCase().replace(/[^a-z0-9]+/g, '.')}@its.jnj.com`,
-        },
-        {
-          persona: 'Audit Director',
-          functionName: funcLabel,
-          name: leadDir,
-          email: `${leadDir.toLowerCase().replace(/[^a-z0-9]+/g, '.')}@its.jnj.com`,
-        },
-        {
-          persona: 'Vice President',
-          functionName: funcLabel,
-          name: leadVP,
-          email: `${leadVP.toLowerCase().replace(/[^a-z0-9]+/g, '.')}@its.jnj.com`,
-        }
-      );
     }
 
     const bizOwnerName =
@@ -853,39 +856,76 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
         persona: 'Primary Business Owner',
         functionName: funcLabel,
         name: bizOwnerName,
-        email: `${bizOwnerName.toLowerCase().replace(/[^a-z0-9]+/g, '.')}@its.jnj.com`,
+        email: issue.primaryBusinessOwnerEmail || '',
       });
     }
 
-    const staffName =
-      rawAssignments.find((a) => a.persona.toLowerCase().includes('staff'))?.name ||
-      issue.createdBy ||
-      'Alex Rivera';
-    const tcName =
-      rawAssignments.find((a) => a.persona.toLowerCase().includes('coordinator'))?.name ||
-      leadTC;
-    const mgrName =
-      rawAssignments.find((a) => a.persona.toLowerCase().includes('manager'))?.name ||
-      leadMgr;
-    const dirName =
-      rawAssignments.find((a) => a.persona.toLowerCase().includes('director'))?.name ||
-      leadDir;
-    const vpName =
-      rawAssignments.find((a) => a.persona.toLowerCase().includes('vice president'))?.name ||
-      leadVP;
+    if (Array.isArray(issue.findingOwners)) {
+      issue.findingOwners.forEach((fo: any) => {
+        if (fo?.ownerName && fo.ownerName !== bizOwnerName) {
+          rawAssignments.push({
+            persona: 'Secondary Business Owner',
+            functionName: funcLabel,
+            name: fo.ownerName,
+            email: fo.ownerEmail || '',
+          });
+        }
+      });
+    }
+
+    const staffName = findByRole('auditor', issueDomain) || issue.createdBy || 'Unassigned';
+    const tcName = findByRole('team-coordinator', issueDomain) || 'Unassigned';
+    const mgrName = findByRole('manager', issueDomain) || 'Unassigned';
+    const dirName = findByRole('director', issueDomain) || 'Unassigned';
+    const vpName = findByRole('vp', issueDomain) || 'Unassigned';
     const bizName =
       issue.businessResponseAddedOnBehalfBy ||
       issue.businessResponseProvidedBy ||
       bizOwnerName ||
       'Business Owner';
 
+    // Match live Dataverse audit logs (iar_issuelogses) to find exact actor and timestamp per stage
+    const findStageTransitionLog = (targetStates: string[]) => {
+      const sortedDesc = [...issueLogs].sort(
+        (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+      );
+      return sortedDesc.find((l) => {
+        const nextVal = String(l.newState || '').toLowerCase();
+        return targetStates.some((t) => nextVal.includes(t));
+      });
+    };
+
+    const staffLog = findStageTransitionLog(['pending tc', 'in progress tc']);
+    const tcLog = findStageTransitionLog(['pending manager', 'in progress manager']);
+    const bizLog = findStageTransitionLog(['pending manager']);
+    const mgrLog = findStageTransitionLog([
+      'review completed manager',
+      'waiting for other',
+      'ready for director',
+      'pending director',
+    ]);
+    const dirLog = findStageTransitionLog(
+      hasCriticalIssue ? ['pending vp'] : ['completed', 'signed off']
+    );
+    const vpLog = findStageTransitionLog(['completed', 'signed off']);
+
     const hasBizResponse = Boolean(
       (issue.businessManagementResponse || issue.managementResponse || '').trim()
     );
 
     const isStageDone = (label: string) =>
-      label.includes('Completed') || label.includes('Cleared') || label.includes('Signed Off');
+      label.includes('Completed') ||
+      label.includes('Cleared') ||
+      label.includes('Ready for Director') ||
+      label.includes('Signed Off');
 
+    const isStageActive = (label: string) =>
+      label.includes('In Progress') ||
+      label.includes('In Review') ||
+      label.includes('Re-evaluation') ||
+      label.includes('Biz Response');
+
+    // Exact workflow stage order: Staff -> TC -> Manager -> Business Response -> Director -> VP Sign-Off (if Critical)
     const issueStageRows = [
       {
         step: 1,
@@ -895,10 +935,12 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
         color: stages.staff.color,
         bg: stages.staff.bg,
         isDone: isStageDone(stages.staff.label),
-        isActive: stages.staff.label.includes('In Progress'),
-        completedBy: isStageDone(stages.staff.label) ? staffName : '—',
+        isActive: isStageActive(stages.staff.label),
+        completedBy: isStageDone(stages.staff.label)
+          ? staffLog?.performedByUserName || staffName
+          : '—',
         completedAt: isStageDone(stages.staff.label)
-          ? issue.createdAt || 'Oct 24, 2026, 09:30 AM'
+          ? formatWorkflowTimestamp(staffLog?.timestamp || issue.createdAt)
           : '—',
       },
       {
@@ -909,9 +951,13 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
         color: stages.tc.color,
         bg: stages.tc.bg,
         isDone: isStageDone(stages.tc.label),
-        isActive: stages.tc.label.includes('In Progress'),
-        completedBy: isStageDone(stages.tc.label) ? tcName : '—',
-        completedAt: isStageDone(stages.tc.label) ? 'Oct 25, 2026, 02:15 PM' : '—',
+        isActive: isStageActive(stages.tc.label),
+        completedBy: isStageDone(stages.tc.label)
+          ? tcLog?.performedByUserName || tcName
+          : '—',
+        completedAt: isStageDone(stages.tc.label)
+          ? formatWorkflowTimestamp(tcLog?.timestamp)
+          : '—',
       },
       {
         step: 3,
@@ -921,41 +967,50 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
         color: stages.manager.color,
         bg: stages.manager.bg,
         isDone: isStageDone(stages.manager.label),
-        isActive:
-          stages.manager.label.includes('In Progress') ||
-          stages.manager.label.includes('Biz Response'),
-        completedBy: isStageDone(stages.manager.label) ? mgrName : '—',
-        completedAt: isStageDone(stages.manager.label) ? 'Oct 26, 2026, 04:45 PM' : '—',
+        isActive: isStageActive(stages.manager.label),
+        completedBy: isStageDone(stages.manager.label)
+          ? mgrLog?.performedByUserName || mgrName
+          : '—',
+        completedAt: isStageDone(stages.manager.label)
+          ? formatWorkflowTimestamp(mgrLog?.timestamp)
+          : '—',
       },
       {
         step: 4,
+        stage: 'Business Response',
+        status: stages.business.label.replace(/^[✓⏳↺]\s*/, ''),
+        rawLabel: stages.business.label,
+        color: stages.business.color,
+        bg: stages.business.bg,
+        isDone: !stages.isExcluded && (hasBizResponse || isStageDone(stages.business.label)),
+        isActive: !stages.isExcluded && isStageActive(stages.business.label),
+        completedBy:
+          !stages.isExcluded && (hasBizResponse || isStageDone(stages.business.label))
+            ? bizName
+            : '—',
+        completedAt:
+          !stages.isExcluded && (hasBizResponse || isStageDone(stages.business.label))
+            ? formatWorkflowTimestamp(
+                issue.businessResponseAddedOnBehalfAt ||
+                  issue.businessResponseProvidedAt ||
+                  bizLog?.timestamp
+              )
+            : '—',
+      },
+      {
+        step: 5,
         stage: 'Director Review',
         status: stages.director.label.replace(/^[✓⏳↺]\s*/, ''),
         rawLabel: stages.director.label,
         color: stages.director.color,
         bg: stages.director.bg,
         isDone: isStageDone(stages.director.label),
-        isActive: stages.director.label.includes('In Progress'),
-        completedBy: isStageDone(stages.director.label) ? dirName : '—',
-        completedAt: isStageDone(stages.director.label) ? 'Oct 27, 2026, 11:20 AM' : '—',
-      },
-      {
-        step: 5,
-        stage: 'Business Response',
-        status: hasBizResponse
-          ? 'Completed'
-          : stages.business.label.replace(/^[✓⏳↺]\s*/, ''),
-        rawLabel: hasBizResponse ? '✓ Completed' : stages.business.label,
-        color: hasBizResponse ? '#087D0D' : stages.business.color,
-        bg: hasBizResponse ? '#F0FDF4' : stages.business.bg,
-        isDone: hasBizResponse || isStageDone(stages.business.label),
-        isActive: !hasBizResponse && stages.business.label.includes('In Progress'),
-        completedBy: hasBizResponse ? bizName : '—',
-        completedAt: hasBizResponse
-          ? issue.businessResponseAddedOnBehalfAt ||
-            issue.businessResponseProvidedAt ||
-            issue.updatedAt ||
-            'Oct 28, 2026, 02:30 PM'
+        isActive: isStageActive(stages.director.label),
+        completedBy: isStageDone(stages.director.label)
+          ? dirLog?.performedByUserName || dirName
+          : '—',
+        completedAt: isStageDone(stages.director.label)
+          ? formatWorkflowTimestamp(dirLog?.timestamp || (!hasCriticalIssue ? issue.updatedAt : null))
           : '—',
       },
       {
@@ -965,12 +1020,16 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
         rawLabel: stages.vp.label,
         color: stages.vp.color,
         bg: stages.vp.bg,
-        isDone: isStageDone(stages.vp.label),
-        isActive: stages.vp.label.includes('In Review'),
-        completedBy: isStageDone(stages.vp.label) ? vpName : '—',
-        completedAt: isStageDone(stages.vp.label)
-          ? issue.updatedAt || 'Oct 29, 2026, 01:00 PM'
-          : '—',
+        isDone: hasCriticalIssue && isStageDone(stages.vp.label),
+        isActive: hasCriticalIssue && isStageActive(stages.vp.label),
+        completedBy:
+          hasCriticalIssue && isStageDone(stages.vp.label)
+            ? vpLog?.performedByUserName || vpName
+            : '—',
+        completedAt:
+          hasCriticalIssue && isStageDone(stages.vp.label)
+            ? formatWorkflowTimestamp(vpLog?.timestamp || issue.updatedAt)
+            : '—',
       },
     ];
 
@@ -1135,6 +1194,32 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
                   gap: '16px',
                 }}
               >
+                {stages.isExcluded && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '8px 12px',
+                      borderRadius: '6px',
+                      backgroundColor: '#FEF2F2',
+                      border: '1px solid #FECACA',
+                      color: '#991B1B',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                    }}
+                  >
+                    <Ban style={{ width: '14px', height: '14px', flexShrink: 0 }} />
+                    <span>
+                      This finding is currently Excluded from active workflow progression. Use &ldquo;Include Issue&rdquo; to restore it.
+                    </span>
+                  </div>
+                )}
+                {isLoadingLogs && (
+                  <div style={{ fontSize: '11.5px', color: '#64748B', fontStyle: 'italic' }}>
+                    Syncing completion history from Dataverse audit logs...
+                  </div>
+                )}
                 <div
                   style={{
                     display: 'grid',
@@ -1457,7 +1542,13 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {rawAssignments.map((item, idx) => {
+                    {rawAssignments.length === 0 ? (
+                      <tr>
+                        <td colSpan={3} style={{ padding: '20px 16px', textAlign: 'center', color: '#64748B' }}>
+                          No users assigned to this engagement in Security Assignments.
+                        </td>
+                      </tr>
+                    ) : rawAssignments.map((item, idx) => {
                       const isITRow = item.functionName.toLowerCase() === 'it';
                       return (
                         <tr
@@ -1488,9 +1579,11 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
                           <td style={{ padding: '11px 16px' }}>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
                               <span style={{ fontWeight: 600, color: '#1E293B' }}>{item.name}</span>
-                              <span style={{ fontSize: '11.5px', color: '#64748B' }}>
-                                {item.email}
-                              </span>
+                              {item.email && (
+                                <span style={{ fontSize: '11.5px', color: '#64748B' }}>
+                                  {item.email}
+                                </span>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1592,7 +1685,8 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
                 }}
               >
                 <span>
-                  {auditTitle} ({realIssues.length} Findings)
+                  {auditTitle} ({activeRealIssues.length} Active {activeRealIssues.length === 1 ? 'Finding' : 'Findings'}
+                  {excludedRealCount > 0 ? ` • ${excludedRealCount} Excluded` : ''})
                 </span>
                 <span>•</span>
                 <span>Current Queue:</span>
@@ -1669,226 +1763,259 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
               })}
             </>
           ) : (
-            /* EXECUTIVE SUMMARY WORKFLOW (4 DYNAMIC PIPELINE STAGES) */
-            <div
-              style={{
-                backgroundColor: '#FFFFFF',
-                border: '1px solid #E2E8F0',
-                borderRadius: '10px',
-                padding: '20px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '16px',
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  borderBottom: '1px solid #F1F5F9',
-                  paddingBottom: '10px',
-                }}
-              >
+            /* EXECUTIVE SUMMARY WORKFLOW (STANDARD 5-TIER PIPELINE: STAFF -> TC -> MANAGER -> DIRECTOR -> VP IF CRITICAL) */
+            (() => {
+              const execRawStatus = String(
+                currentJob.execWorkflowStatus ||
+                  currentJob.execStatus ||
+                  currentJob.subStatus ||
+                  currentJob.workflowStatus ||
+                  currentJob.status ||
+                  ''
+              ).toLowerCase();
+              const isExecCompleted =
+                workflowState.status === 'Completed' || execRawStatus === 'completed' || execRawStatus === 'signed off';
+              const execTierRank = isExecCompleted
+                ? 6
+                : execRawStatus.includes('vp')
+                  ? 5
+                  : execRawStatus.includes('director')
+                    ? 4
+                    : execRawStatus.includes('manager') || execRawStatus.includes('mgr')
+                      ? 3
+                      : execRawStatus.includes('tc') || execRawStatus.includes('coordinator')
+                        ? 2
+                        : 1;
+
+              const execStages = [
+                {
+                  step: 1,
+                  title: 'Staff Drafting',
+                  isDone: execTierRank > 1,
+                  isActive: execTierRank === 1,
+                  statusText: execTierRank > 1 ? 'Completed' : 'In Progress',
+                },
+                {
+                  step: 2,
+                  title: 'TC Review',
+                  isDone: execTierRank > 2,
+                  isActive: execTierRank === 2,
+                  statusText: execTierRank > 2 ? 'Completed' : execTierRank === 2 ? 'In Progress' : 'Pending',
+                },
+                {
+                  step: 3,
+                  title: 'Manager Review',
+                  isDone: execTierRank > 3,
+                  isActive: execTierRank === 3,
+                  statusText: execTierRank > 3 ? 'Completed' : execTierRank === 3 ? 'In Progress' : 'Pending',
+                },
+                {
+                  step: 4,
+                  title: 'Director Review',
+                  isDone: execTierRank > 4,
+                  isActive: execTierRank === 4,
+                  statusText:
+                    execTierRank > 4
+                      ? !hasCriticalIssue && isExecCompleted
+                        ? 'Signed Off'
+                        : 'Completed'
+                      : execTierRank === 4
+                        ? 'In Progress'
+                        : 'Pending',
+                },
+                {
+                  step: 5,
+                  title: 'VP Sign-Off',
+                  isDone: hasCriticalIssue && execTierRank > 5,
+                  isActive: hasCriticalIssue && execTierRank === 5,
+                  statusText: !hasCriticalIssue
+                    ? 'Not Required'
+                    : execTierRank > 5
+                      ? 'Signed Off'
+                      : execTierRank === 5
+                        ? 'In Progress'
+                        : 'Pending',
+                },
+              ];
+
+              return (
                 <div
                   style={{
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    color: '#0F172A',
+                    backgroundColor: '#FFFFFF',
+                    border: '1px solid #E2E8F0',
+                    borderRadius: '10px',
+                    padding: '20px',
                     display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
+                    flexDirection: 'column',
+                    gap: '16px',
                   }}
                 >
-                  <ShieldCheck style={{ width: '16px', height: '16px', color: '#000099' }} />
-                  <span>Executive Summary Clearance Pipeline</span>
-                </div>
-                <span
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    color: '#000099',
-                    backgroundColor: '#EFF6FF',
-                    padding: '2px 10px',
-                    borderRadius: '999px',
-                    border: '1px solid #BFDBFE',
-                  }}
-                >
-                  Current Queue: {workflowState.queue}
-                </span>
-              </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      borderBottom: '1px solid #F1F5F9',
+                      paddingBottom: '10px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '13px',
+                        fontWeight: 700,
+                        color: '#0F172A',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                      }}
+                    >
+                      <ShieldCheck style={{ width: '16px', height: '16px', color: '#000099' }} />
+                      <span>Executive Summary Clearance Pipeline</span>
+                    </div>
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        color: '#000099',
+                        backgroundColor: '#EFF6FF',
+                        padding: '2px 10px',
+                        borderRadius: '999px',
+                        border: '1px solid #BFDBFE',
+                      }}
+                    >
+                      Current Queue: {workflowState.queue}
+                    </span>
+                  </div>
 
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  position: 'relative',
-                }}
-              >
-                {[
-                  {
-                    step: 1,
-                    title: 'AI Draft',
-                    isDone: true,
-                    isActive: false,
-                    statusText: 'Synthesized',
-                  },
-                  {
-                    step: 2,
-                    title: 'Manager Review',
-                    isDone:
-                      workflowState.queue === 'Director' ||
-                      workflowState.queue === 'Vice President' ||
-                      workflowState.status === 'Completed',
-                    isActive:
-                      workflowState.queue === 'Staff' || workflowState.queue.includes('Manager'),
-                    statusText:
-                      workflowState.queue === 'Staff' || workflowState.queue.includes('Manager')
-                        ? 'Active Now'
-                        : 'Completed',
-                  },
-                  {
-                    step: 3,
-                    title: 'Director Review',
-                    isDone:
-                      workflowState.queue === 'Vice President' ||
-                      workflowState.status === 'Completed',
-                    isActive: workflowState.queue === 'Director',
-                    statusText:
-                      workflowState.queue === 'Director'
-                        ? 'Active Now'
-                        : workflowState.queue === 'Vice President' ||
-                            workflowState.status === 'Completed'
-                          ? 'Completed'
-                          : 'Pending',
-                  },
-                  {
-                    step: 4,
-                    title: 'VP Sign-Off',
-                    isDone: workflowState.status === 'Completed',
-                    isActive: workflowState.queue === 'Vice President',
-                    statusText:
-                      workflowState.status === 'Completed'
-                        ? 'Signed Off'
-                        : workflowState.queue === 'Vice President'
-                          ? 'Active Now'
-                          : 'Not Started',
-                  },
-                ].map((stg, i, arr) => {
-                  const borderColor = stg.isDone
-                    ? '#16A34A'
-                    : stg.isActive
-                      ? '#000099'
-                      : '#CBD5E1';
-                  const headerBg = stg.isDone
-                    ? '#F0FDF4'
-                    : stg.isActive
-                      ? '#EFF6FF'
-                      : '#F8FAFC';
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      position: 'relative',
+                    }}
+                  >
+                    {execStages.map((stg, i, arr) => {
+                      const isSkipped = stg.statusText === 'Not Required';
+                      const borderColor = isSkipped
+                        ? '#E2E8F0'
+                        : stg.isDone
+                          ? '#16A34A'
+                          : stg.isActive
+                            ? '#000099'
+                            : '#CBD5E1';
+                      const headerBg = isSkipped
+                        ? '#F8FAFC'
+                        : stg.isDone
+                          ? '#F0FDF4'
+                          : stg.isActive
+                            ? '#EFF6FF'
+                            : '#F8FAFC';
 
-                  return (
-                    <React.Fragment key={stg.title}>
-                      <div
-                        style={{
-                          width: '180px',
-                          backgroundColor: '#FFFFFF',
-                          border: `1.5px solid ${borderColor}`,
-                          borderRadius: '8px',
-                          overflow: 'hidden',
-                          boxShadow: stg.isActive
-                            ? '0 4px 12px rgba(0, 0, 153, 0.1)'
-                            : '0 1px 3px rgba(0, 0, 0, 0.04)',
-                        }}
-                      >
-                        <div
-                          style={{
-                            padding: '10px 12px',
-                            backgroundColor: headerBg,
-                            borderBottom: '1px solid #E2E8F0',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                          }}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <span
-                              style={{
-                                width: '22px',
-                                height: '22px',
-                                borderRadius: '50%',
-                                backgroundColor: stg.isDone
-                                  ? '#16A34A'
-                                  : stg.isActive
-                                    ? '#000099'
-                                    : '#94A3B8',
-                                color: '#FFFFFF',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                fontSize: '11px',
-                                fontWeight: 700,
-                              }}
-                            >
-                              {stg.isDone ? (
-                                <CheckCircle2 style={{ width: '13px', height: '13px' }} />
-                              ) : stg.isActive ? (
-                                <Clock style={{ width: '13px', height: '13px' }} />
-                              ) : (
-                                stg.step
-                              )}
-                            </span>
-                            <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A' }}>
-                              {stg.title}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div
-                          style={{
-                            padding: '8px 12px',
-                            fontSize: '11.5px',
-                            fontWeight: 600,
-                            color: stg.isDone ? '#087D0D' : stg.isActive ? '#000099' : '#64748B',
-                          }}
-                        >
-                          {stg.statusText}
-                        </div>
-                      </div>
-
-                      {i < arr.length - 1 && (
-                        <div
-                          style={{
-                            flex: 1,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            color: stg.isDone ? '#16A34A' : '#CBD5E1',
-                            minWidth: '20px',
-                          }}
-                        >
+                      return (
+                        <React.Fragment key={stg.title}>
                           <div
                             style={{
-                              height: '2px',
-                              flex: 1,
-                              backgroundColor: stg.isDone ? '#16A34A' : '#CBD5E1',
+                              width: '154px',
+                              backgroundColor: '#FFFFFF',
+                              border: `1.5px solid ${borderColor}`,
+                              borderRadius: '8px',
+                              overflow: 'hidden',
+                              boxShadow: stg.isActive
+                                ? '0 4px 12px rgba(0, 0, 153, 0.1)'
+                                : '0 1px 3px rgba(0, 0, 0, 0.04)',
                             }}
-                          />
-                          <ArrowRight
-                            style={{
-                              width: '14px',
-                              height: '14px',
-                              marginLeft: '-4px',
-                              flexShrink: 0,
-                            }}
-                          />
-                        </div>
-                      )}
-                    </React.Fragment>
-                  );
-                })}
-              </div>
-            </div>
+                          >
+                            <div
+                              style={{
+                                padding: '10px 12px',
+                                backgroundColor: headerBg,
+                                borderBottom: '1px solid #E2E8F0',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <span
+                                  style={{
+                                    width: '20px',
+                                    height: '20px',
+                                    borderRadius: '50%',
+                                    backgroundColor: stg.isDone
+                                      ? '#16A34A'
+                                      : stg.isActive
+                                        ? '#000099'
+                                        : '#94A3B8',
+                                    color: '#FFFFFF',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    fontSize: '10.5px',
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  {stg.isDone ? (
+                                    <CheckCircle2 style={{ width: '12px', height: '12px' }} />
+                                  ) : stg.isActive ? (
+                                    <Clock style={{ width: '12px', height: '12px' }} />
+                                  ) : (
+                                    stg.step
+                                  )}
+                                </span>
+                                <span style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A' }}>
+                                  {stg.title}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div
+                              style={{
+                                padding: '8px 12px',
+                                fontSize: '11.5px',
+                                fontWeight: 600,
+                                color: isSkipped ? '#64748B' : stg.isDone ? '#087D0D' : stg.isActive ? '#000099' : '#64748B',
+                              }}
+                            >
+                              {stg.statusText}
+                            </div>
+                          </div>
+
+                          {i < arr.length - 1 && (
+                            <div
+                              style={{
+                                flex: 1,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                color: stg.isDone ? '#16A34A' : '#CBD5E1',
+                                minWidth: '16px',
+                              }}
+                            >
+                              <div
+                                style={{
+                                  height: '2px',
+                                  flex: 1,
+                                  backgroundColor: stg.isDone ? '#16A34A' : '#CBD5E1',
+                                }}
+                              />
+                              <ArrowRight
+                                style={{
+                                  width: '14px',
+                                  height: '14px',
+                                  marginLeft: '-4px',
+                                  flexShrink: 0,
+                                }}
+                              />
+                            </div>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()
           )}
         </div>
       </div>

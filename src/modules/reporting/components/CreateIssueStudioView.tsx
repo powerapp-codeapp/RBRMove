@@ -35,6 +35,7 @@ export interface CreateIssueStudioViewProps {
   testProcedure: string;
   onTestProcedureChange: (val: string) => void;
   testProcedureOptions: TestProcedureOption[];
+  isProceduresLoading?: boolean;
   selectedFunction: 'IT' | 'FinOps';
   onFunctionChange: (func: 'IT' | 'FinOps') => void;
   originalIssue: string;
@@ -66,6 +67,7 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
   testProcedure,
   onTestProcedureChange,
   testProcedureOptions,
+  isProceduresLoading = false,
   selectedFunction,
   onFunctionChange,
   originalIssue,
@@ -147,8 +149,8 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
             }}
           >
             {/* Row 1: Test Procedure & Function */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1.25fr 0.75fr', gap: '16px', alignItems: 'flex-start' }}>
-              <div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 0.75fr)', gap: '16px', alignItems: 'flex-start' }}>
+              <div style={{ minWidth: 0 }}>
                 <SharedSelect
                   label="Test Procedure"
                   value={testProcedure}
@@ -157,6 +159,14 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
                     value: opt.value,
                     label: opt.label,
                   }))}
+                  loading={isProceduresLoading}
+                  placeholder={
+                    isProceduresLoading
+                      ? 'Loading active procedures...'
+                      : testProcedureOptions.length === 0
+                        ? 'No active procedures found'
+                        : 'Select Test Procedure'
+                  }
                   required
                 />
               </div>

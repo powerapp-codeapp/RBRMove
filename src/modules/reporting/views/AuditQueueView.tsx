@@ -35,7 +35,7 @@ import {
 } from '../../../components/shared';
 
 export const AuditQueueView: React.FC = () => {
-  const { setSelectedEngagementId, setActiveReportingView, setActiveEngagement } = useEngagement();
+  const { setSelectedEngagementId, setActiveReportingView, setActiveEngagement, setSelectedIssueId } = useEngagement();
   const { currentUser, activeRole, isAdmin, isImpersonating } = useUserSession();
   const userRole =
     currentUser?.role && currentUser.role !== 'Global Audit Administrator'
@@ -147,7 +147,7 @@ export const AuditQueueView: React.FC = () => {
   } | null>(null);
 
   // Navigation handlers
-  const handleWorkOnReport = (job: any, type: 'audit' | 'executive') => {
+  const handleWorkOnReport = (job: any, type: 'audit' | 'executive', targetIssueId?: string) => {
     if (type === 'executive') {
       const activeIssuesCount = Array.isArray(job.issuesList)
         ? job.issuesList.filter((iss: any) => iss.status !== 'Excluded' && iss.status !== 822500009).length
@@ -165,6 +165,7 @@ export const AuditQueueView: React.FC = () => {
 
     setSelectedEngagementId(job.id);
     setActiveEngagement(job);
+    setSelectedIssueId(type === 'audit' ? (targetIssueId || null) : null);
     setActiveReportingView(type === 'audit' ? 'audit-studio' : 'executive-studio');
   };
 
@@ -546,21 +547,26 @@ export const AuditQueueView: React.FC = () => {
                 }
               />
             ) : (
-              filteredJobs.map((job) => (
-                <AuditQueueCardRow
-                  key={job.id}
-                  job={job}
-                  userRole={getUserRoleOnEngagement(job, currentUser.email, currentUser.userId, currentUser.name) || userRole}
-                  isBusinessRole={isBusinessRole}
-                  auditTab={auditTab}
-                  isExpanded={expandedRowId === job.id}
-                  onToggleExpand={() => setExpandedRowId((prev) => (prev === job.id ? null : job.id))}
-                  expandedInnerTab={expandedInnerTabs[job.id] || 'all'}
-                  onChangeInnerTab={(tabId) => setExpandedInnerTabs((prev) => ({ ...prev, [job.id]: tabId }))}
-                  onWorkOnReport={handleWorkOnReport}
-                  onOpenCreateForJob={handleOpenCreateForJob}
-                />
-              ))
+              filteredJobs.map((job) => {
+                const roleOnEng = getUserRoleOnEngagement(job, currentUser.email, currentUser.userId, currentUser.name);
+                const rowUnassignedAdmin = Boolean(isAdmin && !isImpersonating && !roleOnEng);
+                return (
+                  <AuditQueueCardRow
+                    key={job.id}
+                    job={job}
+                    userRole={roleOnEng || userRole}
+                    isBusinessRole={isBusinessRole}
+                    isUnassignedAdmin={rowUnassignedAdmin}
+                    auditTab={auditTab}
+                    isExpanded={expandedRowId === job.id}
+                    onToggleExpand={() => setExpandedRowId((prev) => (prev === job.id ? null : job.id))}
+                    expandedInnerTab={expandedInnerTabs[job.id] || 'all'}
+                    onChangeInnerTab={(tabId) => setExpandedInnerTabs((prev) => ({ ...prev, [job.id]: tabId }))}
+                    onWorkOnReport={handleWorkOnReport}
+                    onOpenCreateForJob={handleOpenCreateForJob}
+                  />
+                );
+              })
             )}
           </div>
         </div>
