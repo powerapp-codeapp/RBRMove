@@ -36,7 +36,7 @@ import {
 
 export const AuditQueueView: React.FC = () => {
   const { setSelectedEngagementId, setActiveReportingView, setActiveEngagement, setSelectedIssueId } = useEngagement();
-  const { currentUser, activeRole, isAdmin, isImpersonating } = useUserSession();
+  const { currentUser, isAdmin, isImpersonating } = useUserSession();
   const userRole =
     currentUser?.role && currentUser.role !== 'Global Audit Administrator'
       ? currentUser.role
@@ -95,13 +95,10 @@ export const AuditQueueView: React.FC = () => {
     );
   }, [jobs, hasFullPortfolioAccess, currentUser.email, currentUser.userId, currentUser.name]);
 
-  // 2. Engagements requiring action for this user / persona
+  // 2. Engagements requiring action for this user / persona (strictly per-engagement role)
   const userActionJobs = useMemo(() => {
     return userAssociatedJobs.filter((job) => {
-      // Check user's assigned role on this specific engagement; if unassigned admin, do not masquerade
-      const roleOnEng =
-        getUserRoleOnEngagement(job, currentUser.email, currentUser.userId, currentUser.name) ||
-        (isAdmin && !isImpersonating ? null : userRole);
+      const roleOnEng = getUserRoleOnEngagement(job, currentUser.email, currentUser.userId, currentUser.name);
       if (!roleOnEng) return false;
 
       const { baseRole } = getRoleDetails(roleOnEng);
@@ -114,7 +111,7 @@ export const AuditQueueView: React.FC = () => {
       }
       return isAuditNeedingAction(job, roleOnEng, currentUser.email, currentUser.userId, currentUser.name);
     });
-  }, [userAssociatedJobs, currentUser.email, currentUser.userId, currentUser.name, userRole, isAdmin, isImpersonating]);
+  }, [userAssociatedJobs, currentUser.email, currentUser.userId, currentUser.name]);
 
   const activeTabJobs = auditTab === 'my-actions' ? userActionJobs : userAssociatedJobs;
 
@@ -197,6 +194,14 @@ export const AuditQueueView: React.FC = () => {
           selectedJobForIssue.assignedUsers || []
         );
 
+        const roleOnSelectedJob = getUserRoleOnEngagement(
+          selectedJobForIssue,
+          currentUser.email,
+          currentUser.userId,
+          currentUser.name
+        );
+        const roleDomainOnSelectedJob = roleOnSelectedJob ? getRoleDetails(roleOnSelectedJob).domain : '';
+
         const newIssue = created?.issue || {
           id: created?.iar_issuesid || `ISSUE-${Date.now().toString().slice(-4)}`,
           title: newIssueData.title || 'New Finding',
@@ -204,10 +209,10 @@ export const AuditQueueView: React.FC = () => {
           criticality: newIssueData.criticality || '',
           status: newIssueData.status || (statusAction === 'submit' ? 'Pending TC' : 'Pending Staff'),
           currentLevel: newIssueData.status || (statusAction === 'submit' ? 'Pending TC' : 'Pending Staff'),
-          createdBy: currentUser?.name || activeRole?.label || 'Auditor',
-          lastEditedBy: currentUser?.name || activeRole?.label || 'Auditor',
+          createdBy: currentUser?.name || 'Auditor',
+          lastEditedBy: currentUser?.name || 'Auditor',
           lastUpdated: new Date().toISOString().split('T')[0],
-          tech: newIssueData.function || activeRole?.domain || 'IT',
+          tech: newIssueData.function || (roleDomainOnSelectedJob === 'FinOps' ? 'FinOps' : 'IT'),
           ...newIssueData
         };
 
@@ -569,12 +574,15 @@ export const AuditQueueView: React.FC = () => {
               filteredJobs.map((job) => {
                 const roleOnEng = getUserRoleOnEngagement(job, currentUser.email, currentUser.userId, currentUser.name);
                 const rowUnassignedAdmin = Boolean(isAdmin && !isImpersonating && !roleOnEng);
+                const rowIsBusiness = roleOnEng
+                  ? getRoleDetails(roleOnEng).baseRole === 'primary-business-contact'
+                  : isBusinessRole;
                 return (
                   <AuditQueueCardRow
                     key={job.id}
                     job={job}
                     userRole={roleOnEng || (rowUnassignedAdmin ? '' : userRole)}
-                    isBusinessRole={isBusinessRole}
+                    isBusinessRole={rowIsBusiness}
                     isUnassignedAdmin={rowUnassignedAdmin}
                     auditTab={auditTab}
                     isExpanded={expandedRowId === job.id}
@@ -600,7 +608,7 @@ export const AuditQueueView: React.FC = () => {
             engagementName={selectedJobForIssue.title || selectedJobForIssue.engagementName || selectedJobForIssue.name}
             userRole={
               getUserRoleOnEngagement(selectedJobForIssue, currentUser.email, currentUser.userId, currentUser.name) ||
-              userRole
+              ''
             }
             currentUser={currentUser}
             onSave={handleSaveNewIssue}

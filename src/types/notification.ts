@@ -31,6 +31,9 @@ export interface NotificationNavigationContext {
   issueId?: string;
   fieldKey?: string;
   tab?: 'workpaper' | 'comments' | 'overview' | 'executive';
+  engagementName?: string;
+  issueTitle?: string;
+  senderName?: string;
 }
 
 export interface IARNotification {

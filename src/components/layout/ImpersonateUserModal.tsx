@@ -28,7 +28,9 @@ export const ImpersonateUserModal: React.FC<ImpersonateUserModalProps> = ({ isOp
   if (!isOpen) return null;
 
   const handleSelectUser = (user: UserSession) => {
-    if (user.email === realUser.email) {
+    const selectedEmail = (user.email || '').toLowerCase().trim();
+    const realEmail = (realUser.email || '').toLowerCase().trim();
+    if (selectedEmail && realEmail && selectedEmail === realEmail) {
       exitImpersonation();
     } else {
       startImpersonation(user);
@@ -195,7 +197,9 @@ export const ImpersonateUserModal: React.FC<ImpersonateUserModalProps> = ({ isOp
             </div>
           ) : (
             filteredUsers.map((user) => {
-              const isCurrentActive = currentUser.email.toLowerCase() === user.email.toLowerCase();
+              const isCurrentActive =
+                Boolean(user.email && currentUser.email) &&
+                currentUser.email.toLowerCase().trim() === user.email.toLowerCase().trim();
 
               return (
                 <div

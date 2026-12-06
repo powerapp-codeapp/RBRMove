@@ -14,7 +14,6 @@ export const UserRoleMenu: React.FC = () => {
   const {
     currentUser,
     realUser,
-    activeRole,
     isAdmin,
     isImpersonating,
     exitImpersonation
@@ -60,12 +59,12 @@ export const UserRoleMenu: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Display role label: If admin (and not impersonating), show Admin; otherwise show user's resolved role or active persona
-  const displayRoleTitle = isImpersonating
-    ? (currentUser.role || activeRole.label)
+  // Header shows identity (and Admin badge when not impersonating); audit roles are strictly resolved per engagement
+  const profileButtonTitle = isImpersonating
+    ? `Viewing as: ${currentUser.name}`
     : isAdmin
-      ? 'Global Audit Administrator'
-      : (currentUser.role || activeRole.label);
+      ? `${currentUser.name} (Global Audit Administrator)`
+      : currentUser.name;
 
   return (
     <>
@@ -73,7 +72,7 @@ export const UserRoleMenu: React.FC = () => {
         <button
           onClick={() => setIsOpen(!isOpen)}
           className="jnj-user-profile-button"
-          title={isImpersonating ? `Viewing as: ${currentUser.name}` : `${currentUser.name} (${displayRoleTitle})`}
+          title={profileButtonTitle}
           style={{
             display: 'flex',
             alignItems: 'center',

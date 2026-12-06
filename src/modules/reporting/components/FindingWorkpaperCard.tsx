@@ -72,7 +72,7 @@ interface FindingWorkpaperCardProps {
   testProcedureOptions?: { value: string; label: string }[];
   onSaveBusinessResponseOnBehalf?: (
     issueId: string,
-    payload: { reason: string; response: string; attachment?: string; targetDate?: string }
+    payload: { reason: string; response: string; attachment?: string; attachmentFile?: File | null }
   ) => Promise<void>;
 }
 
@@ -420,7 +420,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
           if (currentUser?.name) {
             fallbackList.unshift({
               value: currentUser.userId || 'current-user',
-              label: `${currentUser.name} (${currentUser.role || 'Auditor'})`,
+              label: `${currentUser.name} (${userRole || 'Auditor'})`,
             });
           }
           setSystemUsers(
@@ -439,7 +439,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
           if (currentUser?.name) {
             fallbackList.unshift({
               value: currentUser.userId || 'current-user',
-              label: `${currentUser.name} (${currentUser.role || 'Auditor'})`,
+              label: `${currentUser.name} (${userRole || 'Auditor'})`,
             });
           }
           setSystemUsers(
@@ -494,7 +494,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
           'U';
 
         engagementMembers.push({
-          userId: u.userId || u.id || u.email || `ENG-USR-${idx + 1}`,
+          userId: (u as any).systemUserId || u.userId || u.id || u.email || `ENG-USR-${idx + 1}`,
           name: cleanName,
           role: u.roleName || u.roleAbbr || u.roleId || 'Auditor',
           avatar: initials,
@@ -536,9 +536,9 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       : undefined;
 
     return {
-      userId: currentUser?.userId || matchedMember?.userId || matchedMember?.id || 'USR-001',
+      userId: currentUser?.userId || (matchedMember as any)?.systemUserId || matchedMember?.userId || matchedMember?.id || 'USR-001',
       name: currentUser?.name || matchedMember?.displayName || matchedMember?.name || 'Current Auditor',
-      role: userRole || matchedMember?.roleName || matchedMember?.roleAbbr || 'Auditor',
+      role: matchedMember?.roleName || userRole || matchedMember?.roleAbbr || 'Auditor',
       avatar: (currentUser?.name || 'CA')
         .split(' ')
         .map((n) => n[0])
@@ -696,10 +696,13 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     reason: '',
     response: '',
     attachment: '',
+    attachmentFile: null,
   });
   const [bizOnBehalfErrors, setBizOnBehalfErrors] = useState<BizOnBehalfErrors>({});
 
+  // Staff role (tier 1) cannot add/edit on-behalf business management responses
   const canAddBizOnBehalf =
+    userTier !== 1 &&
     canEdit &&
     !isExcluded &&
     issue.status !== 'Completed' &&
@@ -707,14 +710,22 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     (!isLocked || isLockedByCurrentUser);
 
   const isBizResponseEmpty = !(issue.businessManagementResponse || issue.managementResponse || '').trim();
+  const canViewBizTab = !isBizResponseEmpty || userTier !== 1;
+
+  useEffect(() => {
+    if (!canViewBizTab && activeSectionTab === 'biz') {
+      setActiveSectionTab('all');
+    }
+  }, [canViewBizTab, activeSectionTab]);
 
   const handleToggleBizOnBehalf = (checked: boolean) => {
     if (checked) {
+      if (!canAddBizOnBehalf) return;
       setBizOnBehalfDraft({
         reason: issue.businessManagementReason || '',
         response: issue.businessManagementResponse || issue.managementResponse || '',
         attachment: issue.businessManagementAttachment || '',
-        targetDate: issue.agreedRemediationDate || issue.remediationTargetDate || '',
+        attachmentFile: null,
       });
       setBizOnBehalfErrors({});
       setIsEditingBizOnBehalf(true);
@@ -725,6 +736,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   };
 
   const handleSaveBizOnBehalf = async () => {
+    if (!canAddBizOnBehalf) return;
     const errors: BizOnBehalfErrors = {};
 
     if (!bizOnBehalfDraft.response.trim()) {
@@ -744,7 +756,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
         reason: bizOnBehalfDraft.reason.trim(),
         response: bizOnBehalfDraft.response.trim(),
         attachment: bizOnBehalfDraft.attachment.trim(),
-        targetDate: bizOnBehalfDraft.targetDate?.trim(),
+        attachmentFile: bizOnBehalfDraft.attachmentFile || null,
       });
     } else {
       const nowFormatted = new Date().toLocaleString('en-US', {
@@ -768,8 +780,6 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
         businessResponseAddedOnBehalfBy: currentCommentUser.name || currentUser?.name || 'Auditor',
         businessResponseAddedOnBehalfRole: currentCommentUser.role || currentUser?.role || userRole || 'Auditor',
         businessResponseAddedOnBehalfAt: nowFormatted,
-        agreedRemediationDate: bizOnBehalfDraft.targetDate?.trim() || issue.agreedRemediationDate,
-        remediationTargetDate: bizOnBehalfDraft.targetDate?.trim() || issue.remediationTargetDate,
       });
     }
 
@@ -1243,6 +1253,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
         canExclude={canExclude}
         isFieldDisabled={isFieldDisabled}
         canShowIssueButtons={canShowIssueButtons}
+        showBizTab={canViewBizTab}
         activeSectionTab={activeSectionTab}
         onTabChange={(tab) => setActiveSectionTab(tab)}
         onToggleCollapse={onToggleCollapse}
@@ -1341,8 +1352,8 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
           />
         )}
 
-        {/* 4. BUSINESS MANAGEMENT RESPONSE */}
-        {(activeSectionTab === 'all' || activeSectionTab === 'biz') && (
+        {/* 4. BUSINESS MANAGEMENT RESPONSE (shown to Staff strictly read-only once filled by upper level) */}
+        {(activeSectionTab === 'all' || activeSectionTab === 'biz') && canViewBizTab && (
           <WorkpaperBusinessResponseTab
             issue={issue}
             isBizResponseEmpty={isBizResponseEmpty}

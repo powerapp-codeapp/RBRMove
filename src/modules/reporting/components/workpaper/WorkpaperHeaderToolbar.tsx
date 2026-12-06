@@ -56,6 +56,7 @@ interface WorkpaperHeaderToolbarProps {
   canExclude: boolean;
   isFieldDisabled: boolean;
   canShowIssueButtons: boolean;
+  showBizTab?: boolean;
   activeSectionTab: SectionTab;
   onTabChange: (tab: SectionTab) => void;
   onToggleCollapse?: (collapsed: boolean) => void;
@@ -96,6 +97,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
   canExclude,
   isFieldDisabled,
   canShowIssueButtons,
+  showBizTab = true,
   activeSectionTab,
   onTabChange,
   onToggleCollapse,
@@ -366,7 +368,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
         {/* Left Side: Section Filter Tabs */}
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap' }}>
           <SharedListBoxFilter<SectionTab>
-            options={SECTION_TAB_OPTIONS}
+            options={showBizTab ? SECTION_TAB_OPTIONS : SECTION_TAB_OPTIONS.filter((opt) => opt.value !== 'biz')}
             value={activeSectionTab}
             onChange={onTabChange}
             size="small"

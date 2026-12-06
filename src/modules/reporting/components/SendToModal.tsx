@@ -5,6 +5,7 @@ import { SharedButton } from '../../../components/shared/buttons/SharedButton';
 import { SharedTextArea } from '../../../components/shared/inputs/SharedTextArea';
 import { SharedRecipientSelect } from '../../../components/shared/inputs/SharedRecipientSelect';
 import { deriveReevaluationStatusForRole } from '../../../services/dataverseReportingService';
+import { getRoleDetails } from '../utils/reportingWorkflowEngine';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
 
 export interface AssignedTeamMember {
@@ -25,6 +26,7 @@ interface SendToModalProps {
   issue: Issue | null;
   assignedUsers?: AssignedTeamMember[];
   currentUser?: { name?: string; role?: string; email?: string; userId?: string };
+  userRole?: string;
   onConfirmSendTo: (issueId: string, recipient: AssignedTeamMember, remarks: string) => Promise<void> | void;
 }
 
@@ -34,6 +36,7 @@ export const SendToModal: React.FC<SendToModalProps> = ({
   issue,
   assignedUsers = [],
   currentUser,
+  userRole,
   onConfirmSendTo,
 }) => {
   const [selectedRecipientId, setSelectedRecipientId] = useState<string>('');
@@ -122,7 +125,8 @@ export const SendToModal: React.FC<SendToModalProps> = ({
       .filter((u) => !u.isCurrent);
   }, [assignedUsers, defaultRoster, currentUser]);
 
-  const isDirectorOrVP = (currentUser?.role || '').toLowerCase().includes('director') || (currentUser?.role || '').toLowerCase().includes('vp');
+  const { baseRole: senderBaseRole } = getRoleDetails(userRole || currentUser?.role || '');
+  const isDirectorOrVP = senderBaseRole === 'director' || senderBaseRole === 'vp';
 
   useEffect(() => {
     if (isOpen) {

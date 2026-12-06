@@ -9,6 +9,7 @@ import {
   Paperclip,
   Edit3,
 } from 'lucide-react';
+import { Iar_issuesesService } from '../../../../generated/services/Iar_issuesesService';
 import type { Issue } from '../../../../types/dataverse.types';
 import { SharedTextArea, SharedButton } from '../../../../components/shared';
 
@@ -200,79 +201,83 @@ export const WorkpaperBusinessResponseTab: React.FC<WorkpaperBusinessResponseTab
         )}
       </div>
 
-      {/* Case 1: Business Response is empty -> Show "Add Business Response On-Behalf" toggle */}
+      {/* Case 1: Business Response is empty */}
       {isBizResponseEmpty ? (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '10px',
-            padding: '12px 14px',
-            backgroundColor: '#F8FAFC',
-            borderRadius: '6px',
-            border: '1px dashed #CBD5E1',
-          }}
-        >
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isEditingBizOnBehalf}
-            disabled={!canAddBizOnBehalf}
-            onClick={() => {
-              if (canAddBizOnBehalf) {
-                onToggleBizOnBehalf(!isEditingBizOnBehalf);
-              }
-            }}
+        canAddBizOnBehalf ? (
+          <div
             style={{
-              width: '36px',
-              height: '20px',
-              borderRadius: '999px',
-              backgroundColor: isEditingBizOnBehalf ? '#000099' : '#CBD5E1',
-              border: 'none',
-              padding: '2px',
-              cursor: canAddBizOnBehalf ? 'pointer' : 'not-allowed',
-              opacity: canAddBizOnBehalf ? 1 : 0.6,
-              display: 'inline-flex',
+              display: 'flex',
               alignItems: 'center',
-              transition: 'background-color 0.18s ease',
-              flexShrink: 0,
+              gap: '10px',
+              padding: '12px 14px',
+              backgroundColor: '#F8FAFC',
+              borderRadius: '6px',
+              border: '1px dashed #CBD5E1',
             }}
           >
-            <span
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isEditingBizOnBehalf}
+              onClick={() => onToggleBizOnBehalf(!isEditingBizOnBehalf)}
               style={{
-                width: '16px',
-                height: '16px',
-                borderRadius: '50%',
-                backgroundColor: '#FFFFFF',
-                transform: isEditingBizOnBehalf ? 'translateX(16px)' : 'translateX(0)',
-                transition: 'transform 0.18s ease',
-                boxShadow: '0 1px 2px rgba(0, 0, 0, 0.2)',
-              }}
-            />
-          </button>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-            <span
-              onClick={() => {
-                if (canAddBizOnBehalf) {
-                  onToggleBizOnBehalf(!isEditingBizOnBehalf);
-                }
-              }}
-              style={{
-                fontSize: '13px',
-                fontWeight: 600,
-                color: '#1E293B',
-                cursor: canAddBizOnBehalf ? 'pointer' : 'not-allowed',
-                opacity: canAddBizOnBehalf ? 1 : 0.6,
-                userSelect: 'none',
+                width: '36px',
+                height: '20px',
+                borderRadius: '999px',
+                backgroundColor: isEditingBizOnBehalf ? '#000099' : '#CBD5E1',
+                border: 'none',
+                padding: '2px',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                transition: 'background-color 0.18s ease',
+                flexShrink: 0,
               }}
             >
-              Add Business Response On-Behalf
-            </span>
-            <span style={{ fontSize: '11.5px', color: '#64748B' }}>
-              Record official management response and corrective actions agreed with the auditee offline.
-            </span>
+              <span
+                style={{
+                  width: '16px',
+                  height: '16px',
+                  borderRadius: '50%',
+                  backgroundColor: '#FFFFFF',
+                  transform: isEditingBizOnBehalf ? 'translateX(16px)' : 'translateX(0)',
+                  transition: 'transform 0.18s ease',
+                  boxShadow: '0 1px 2px rgba(0, 0, 0, 0.2)',
+                }}
+              />
+            </button>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+              <span
+                onClick={() => onToggleBizOnBehalf(!isEditingBizOnBehalf)}
+                style={{
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  color: '#1E293B',
+                  cursor: 'pointer',
+                  userSelect: 'none',
+                }}
+              >
+                Add Business Response On-Behalf
+              </span>
+              <span style={{ fontSize: '11.5px', color: '#64748B' }}>
+                Record official management response and corrective actions agreed with the auditee offline.
+              </span>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div
+            style={{
+              padding: '12px 14px',
+              backgroundColor: '#F8FAFC',
+              borderRadius: '6px',
+              border: '1px dashed #CBD5E1',
+              fontSize: '12px',
+              color: '#64748B',
+            }}
+          >
+            No business management response has been submitted yet.
+          </div>
+        )
       ) : (
         /* Case 2: Business Response is present -> Show read-only field + attribution details */
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -313,7 +318,29 @@ export const WorkpaperBusinessResponseTab: React.FC<WorkpaperBusinessResponseTab
 
           {/* Attached offline evidence pill */}
           {issue.businessManagementAttachment && (
-            <div
+            <button
+              type="button"
+              onClick={async () => {
+                const cleanGuid = String(issue.id || '').replace(/[{}]/g, '').trim();
+                if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanGuid)) return;
+                try {
+                  const res = await Iar_issuesesService.downloadFile(cleanGuid, 'iar_businessmanagementattachment');
+                  if (res?.data) {
+                    const bytes = new Uint8Array(res.data);
+                    const blob = new Blob([bytes.buffer]);
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = issue.businessManagementAttachment || 'attachment';
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                  }
+                } catch (err) {
+                  console.warn('[WorkpaperBusinessResponseTab] Attachment download failed:', err);
+                }
+              }}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -326,11 +353,15 @@ export const WorkpaperBusinessResponseTab: React.FC<WorkpaperBusinessResponseTab
                 fontSize: '12px',
                 color: '#1E40AF',
                 fontWeight: 500,
+                cursor: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(issue.id || '').replace(/[{}]/g, '').trim())
+                  ? 'pointer'
+                  : 'default',
               }}
+              title="Download offline evidence attachment"
             >
               <Paperclip size={13} />
               <span>Offline Evidence Attachment: <strong>{issue.businessManagementAttachment}</strong></span>
-            </div>
+            </button>
           )}
 
           {/* Submitter Attribution Details */}

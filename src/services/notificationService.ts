@@ -7,6 +7,7 @@
 import { Iar_usernotificationsesService } from '../generated/services/Iar_usernotificationsesService';
 import type { Iar_usernotificationses } from '../generated/models/Iar_usernotificationsesModel';
 import { resolveUserGuid } from './dataverseReportingService';
+import { stripHtmlToText } from '../utils/richTextUtils';
 import {
   NOTIFICATION_TYPE_CODES,
   NOTIFICATION_SEVERITY_CODES,
@@ -63,9 +64,10 @@ function mapDataverseToNotification(rec: Iar_usernotificationses): IARNotificati
   const anyRec = rec as any;
   const createdOn = rec.createdon || '';
   const senderDisplay =
-    anyRec.iar_sendername ||
     anyRec['_iar_sender_value@OData.Community.Display.V1.FormattedValue'] ||
     anyRec._iar_sender_value_name ||
+    anyRec.iar_sender?.fullname ||
+    navContext?.senderName ||
     undefined;
   const engagementDisplay =
     anyRec['_iar_engagementid_value@OData.Community.Display.V1.FormattedValue'] ||
@@ -215,41 +217,86 @@ export class NotificationService {
       severityCode = NOTIFICATION_SEVERITY_CODES.CRITICAL;
     }
 
-    // Resolve recipient GUID
-    let recipientGuid = input.recipientGuid;
-    if (!recipientGuid && input.recipientEmail) {
-      recipientGuid = await resolveUserGuid({ email: input.recipientEmail });
-    }
-    const cleanRecipientGuid = recipientGuid ? recipientGuid.replace(/[{}]/g, '').trim() : '';
-
-    const payload: any = {
-      iar_notificationid: notifNum,
-      iar_title: input.title,
-      iar_message: input.message,
-      iar_workflowremarks: input.workflowRemarks,
-      iar_type: typeCode as any,
-      iar_severity: severityCode as any,
-      iar_isread: false,
-      iar_recipientemail: (input.recipientEmail || '').trim().toLowerCase(),
-      iar_navigationcontext: input.navigationContext ? JSON.stringify(input.navigationContext) : undefined,
-      iar_commentid: input.commentId,
-      iar_fieldkey: input.fieldKey,
-      statecode: 0 as any
+    const truncateSafe = (val: string | undefined, maxLen: number): string => {
+      const plain = stripHtmlToText(val || '').replace(/\s+/g, ' ').trim();
+      if (plain.length <= maxLen) return plain;
+      return `${plain.slice(0, Math.max(0, maxLen - 3)).trimEnd()}...`;
     };
 
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanRecipientGuid)) {
-      payload['iar_Recipient@odata.bind'] = `/systemusers(${cleanRecipientGuid})`;
-    }
-
-    // Bind other lookups if valid GUIDs provided
     const isValidGuid = (v?: string) =>
       Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v.replace(/[{}]/g, '').trim()));
 
-    if (isValidGuid(input.senderGuid)) {
-      payload['iar_Sender@odata.bind'] = `/systemusers(${input.senderGuid!.replace(/[{}]/g, '').trim()})`;
+    // Resolve recipient GUID
+    let recipientGuid = input.recipientGuid;
+    if (!isValidGuid(recipientGuid) && input.recipientEmail) {
+      recipientGuid = await resolveUserGuid({ email: input.recipientEmail });
     }
-    if (input.senderName) {
-      payload.iar_sendername = input.senderName;
+    const cleanRecipientGuid = isValidGuid(recipientGuid) ? recipientGuid!.replace(/[{}]/g, '').trim() : '';
+
+    // Resolve sender GUID for iar_Sender lookup (backup to formatted annotation & navContext.senderName)
+    let senderGuid = input.senderGuid;
+    if (!isValidGuid(senderGuid) && input.senderName) {
+      senderGuid = await resolveUserGuid({ name: input.senderName });
+    }
+    const cleanSenderGuid = isValidGuid(senderGuid) ? senderGuid!.replace(/[{}]/g, '').trim() : '';
+
+    // Build iar_navigationcontext JSON safely within Dataverse 500-char limit (includes senderName fallback)
+    let navContextStr: string | undefined;
+    const baseNav: Record<string, any> = {
+      ...(input.navigationContext || {}),
+      ...(input.senderName ? { senderName: truncateSafe(input.senderName, 80) } : {}),
+    };
+    const fullNavObj = {
+      ...baseNav,
+      ...(input.engagementName ? { engagementName: truncateSafe(input.engagementName, 120) } : {}),
+      ...(input.issueTitle ? { issueTitle: truncateSafe(input.issueTitle, 120) } : {}),
+    };
+    const fullNavJson = JSON.stringify(fullNavObj);
+    if (fullNavJson.length <= 500) {
+      navContextStr = fullNavJson;
+    } else {
+      const compactNavJson = JSON.stringify(baseNav);
+      navContextStr = compactNavJson.length <= 500 ? compactNavJson : JSON.stringify({
+        engagementId: baseNav.engagementId,
+        issueId: baseNav.issueId,
+        tab: baseNav.tab,
+        ...(baseNav.senderName ? { senderName: String(baseNav.senderName).slice(0, 60) } : {}),
+      }).slice(0, 500);
+    }
+
+    const cleanRecipientEmail = (input.recipientEmail || '').trim().toLowerCase().slice(0, 100);
+    const payload: any = {
+      iar_notificationid: notifNum,
+      iar_title: truncateSafe(input.title, 200) || 'IAR Notification',
+      iar_message: truncateSafe(input.message, 2000),
+      iar_type: typeCode as any,
+      iar_severity: severityCode as any,
+      iar_isread: false,
+      iar_recipientemail: cleanRecipientEmail,
+      statecode: 0 as any
+    };
+
+    if (input.workflowRemarks) {
+      payload.iar_workflowremarks = truncateSafe(input.workflowRemarks, 2000);
+    }
+    if (navContextStr) {
+      payload.iar_navigationcontext = navContextStr;
+    }
+    if (input.commentId) {
+      payload.iar_commentid = String(input.commentId).slice(0, 100);
+    }
+    if (input.fieldKey) {
+      payload.iar_fieldkey = String(input.fieldKey).slice(0, 100);
+    }
+
+    if (cleanRecipientGuid) {
+      payload['iar_Recipient@odata.bind'] = `/systemusers(${cleanRecipientGuid})`;
+    } else {
+      console.warn('[NotificationService] Could not resolve recipient systemuser GUID for notification:', cleanRecipientEmail);
+    }
+
+    if (cleanSenderGuid) {
+      payload['iar_Sender@odata.bind'] = `/systemusers(${cleanSenderGuid})`;
     }
     if (isValidGuid(input.engagementGuid)) {
       payload['iar_EngagementID@odata.bind'] = `/iar_engagementses(${input.engagementGuid!.replace(/[{}]/g, '').trim()})`;
@@ -259,13 +306,14 @@ export class NotificationService {
     }
 
     try {
-      const res = await Iar_usernotificationsesService.create(payload);
-      if (res && res.data) {
+      const res: any = await Iar_usernotificationsesService.create(payload);
+      if (res && res.success !== false && res.data) {
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('iar:notifications-updated'));
         }
         return mapDataverseToNotification(res.data);
       }
+      console.warn('[NotificationService] Dataverse create rejected:', res?.error || res);
     } catch (err) {
       console.warn('[NotificationService] Dataverse create failed:', err);
     }

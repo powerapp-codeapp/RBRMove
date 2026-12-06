@@ -2,7 +2,6 @@ import React, { useRef } from 'react';
 import { FileText, Trash2, Upload } from 'lucide-react';
 import { SharedButton } from '../../../../components/shared/buttons/SharedButton';
 import { SharedTextArea } from '../../../../components/shared/inputs/SharedTextArea';
-import { SharedTextInput } from '../../../../components/shared/inputs/SharedTextInput';
 import { SharedFieldLabel } from '../../../../components/shared/common/SharedFieldLabel';
 import { stripHtmlToText } from '../../../../utils/richTextUtils';
 
@@ -10,7 +9,7 @@ export interface BizOnBehalfDraft {
   reason: string;
   response: string;
   attachment: string;
-  targetDate?: string;
+  attachmentFile?: File | null;
 }
 
 export interface BizOnBehalfErrors {
@@ -138,18 +137,7 @@ export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDi
           errorMessage={errors.response}
         />
 
-        {/* 3. Agreed Remediation Target Date */}
-        <SharedTextInput
-          type="date"
-          label="Agreed Remediation Target Date"
-          value={draft.targetDate || ''}
-          onChange={(val) => {
-            onChangeDraft((prev) => ({ ...prev, targetDate: val }));
-          }}
-          placeholder="YYYY-MM-DD"
-        />
-
-        {/* 4. Attachment (Proof of Offline Conversation) */}
+        {/* 3. Attachment (Proof of Offline Conversation) */}
         <div style={{ display: 'flex', flexDirection: 'column' }}>
           <SharedFieldLabel>Attachment</SharedFieldLabel>
 
@@ -160,9 +148,14 @@ export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDi
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (file) {
-                onChangeDraft((prev) => ({ ...prev, attachment: file.name }));
+                onChangeDraft((prev) => ({
+                  ...prev,
+                  attachment: file.name,
+                  attachmentFile: file,
+                }));
                 if (errors.attachment) onClearError('attachment');
               }
+              e.target.value = '';
             }}
           />
 
@@ -213,7 +206,13 @@ export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDi
 
               <button
                 type="button"
-                onClick={() => onChangeDraft((prev) => ({ ...prev, attachment: '' }))}
+                onClick={() =>
+                  onChangeDraft((prev) => ({
+                    ...prev,
+                    attachment: '',
+                    attachmentFile: null,
+                  }))
+                }
                 style={{
                   border: 'none',
                   background: 'none',

@@ -154,7 +154,7 @@ export interface DataversePageQueryOptions {
  * Retrieves every page from a Dataverse `getAll` service call by following `skipToken`
  * with `maxPageSize: 5000` (overcoming the Power Apps SDK default 500-row page cap).
  */
-async function fetchAllDataversePages<T = any>(
+export async function fetchAllDataversePages<T = any>(
   fetchPage: (opts: DataversePageQueryOptions) => Promise<any>,
   options: { maxPageSize?: number; filter?: string; orderBy?: string[]; select?: string[]; opName?: string } = {}
 ): Promise<{ success: boolean; data: T[]; error?: any }> {
@@ -1523,6 +1523,8 @@ export interface CreateDataverseIssueInput {
   initialAgreedRemediationDate?: string;
   businessManagementReason?: string;
   businessManagementResponse?: string;
+  businessManagementAttachment?: string;
+  businessManagementAttachmentFile?: File | null;
   managementResponse?: string;
   findingOwnerIds?: string[];
   supportingContactIds?: string[];
@@ -1657,6 +1659,36 @@ export async function resolveUserGuid(user?: { userId?: string; name?: string; e
  * - Pending VP -> Vice President (e.g. Elena Rostova)
  * - Completed -> QA Archive
  */
+/**
+ * Resolves the actor's assigned role on a specific engagement by matching email, systemUserId/userId,
+ * or display name against engagement-scoped assignedUsers, preventing global/other-engagement role leakage.
+ */
+function resolveActorRoleFromEngagement(
+  user?: { userId?: string; name?: string; email?: string; role?: string },
+  assignedUsers?: any[],
+  fallbackRole = ''
+): string {
+  if (Array.isArray(assignedUsers) && assignedUsers.length > 0 && user) {
+    const uEmail = (user.email || '').trim().toLowerCase();
+    const uId = extractCleanGuid(user.userId || '').toLowerCase();
+    const uName = (user.name || '').trim().toLowerCase();
+    const matched = assignedUsers.find((a: any) => {
+      const aEmail = String(a.email || '').trim().toLowerCase();
+      const aId = extractCleanGuid(a.systemUserId || a.userId || a.id || '').toLowerCase();
+      const aName = String(a.displayName || a.name || '').trim().toLowerCase();
+      return (
+        (uEmail && aEmail && uEmail === aEmail) ||
+        (uId && aId && uId === aId) ||
+        (uName && aName && uName === aName)
+      );
+    });
+    if (matched) {
+      return String(matched.roleName || matched.roleId || matched.roleAbbr || '').trim() || fallbackRole;
+    }
+  }
+  return String(user?.role || '').trim() || fallbackRole;
+}
+
 export async function resolveTargetOwnerForStatusAsync(
   targetStatusText: string,
   assignedUsers?: any[],
@@ -2041,6 +2073,20 @@ export async function createDataverseIssue(
     }
   }
 
+  // Step 1e: Upload offline On-Behalf Business Response attachment to iar_businessmanagementattachment (File column)
+  if (isGuid(cleanCreatedGuid) && input.businessManagementAttachmentFile instanceof File) {
+    try {
+      await Iar_issuesesService.upload(
+        cleanCreatedGuid,
+        'iar_businessmanagementattachment',
+        input.businessManagementAttachmentFile,
+        input.businessManagementAttachmentFile.name
+      );
+    } catch (uploadErr) {
+      console.warn('[DataverseReportingService] Notice uploading attachment on issue create:', uploadErr);
+    }
+  }
+
   // Step 2: Insert immutable audit trail entry in iar_issuelogses
   if (createdId && cleanEngId.includes('-')) {
     try {
@@ -2203,6 +2249,7 @@ export async function createDataverseIssue(
     revisedRemediationDate: input.revisedRemediationDate || '',
     businessManagementReason: input.businessManagementReason || '',
     businessManagementResponse: input.businessManagementResponse || input.managementResponse || '',
+    businessManagementAttachment: input.businessManagementAttachment || input.businessManagementAttachmentFile?.name || '',
     managementResponse: input.businessManagementResponse || input.managementResponse || '',
     activeAiVersionNumber: input.activeAiVersionNumber || 1,
     primaryBusinessOwnerId: input.primaryBusinessOwnerId,
@@ -3098,6 +3145,7 @@ export async function createDataverseComment(
         content: (commentData.content || '').trim(),
         authorId: resolvedAuthorGuid,
         authorName: commentData.authorName || 'Current Auditor',
+        authorRole: commentData.authorRole,
         taggedUserId: resolvedTaggedGuid || null,
         taggedUserName: commentData.taggedUserName || null,
         isResolved: false,
@@ -3283,12 +3331,14 @@ async function resolveIssueGuidAndEngagementGuid(issueId: string, engagementId?:
 export async function acquireIssueLock(
   issueId: string,
   engagementId?: string,
-  user?: { userId?: string; name?: string; email?: string; role?: string }
+  user?: { userId?: string; name?: string; email?: string; role?: string },
+  assignedUsers?: any[]
 ): Promise<IssueLock> {
   const { cleanIssueGuid, cleanEngGuid } = await resolveIssueGuidAndEngagementGuid(issueId, engagementId);
   const cleanUserGuid = await resolveUserGuid(user);
   const nowIso = new Date().toISOString();
   const userName = user?.name || 'Current Auditor';
+  const lockActorRole = resolveActorRoleFromEngagement(user, assignedUsers, 'Auditor');
 
   console.info(`[DataverseReportingService] Acquiring lock for issue ${cleanIssueGuid} by ${userName} (${cleanUserGuid})`);
 
@@ -3347,7 +3397,7 @@ export async function acquireIssueLock(
       userId: cleanUserGuid || user?.userId,
       name: userName,
       email: user?.email,
-      role: user?.role || 'Auditor',
+      role: lockActorRole,
       avatar: userName.slice(0, 2).toUpperCase(),
       avatarBg: '#000099',
       timestamp: 'just now',
@@ -3790,7 +3840,7 @@ export async function callBackIssue(
   const { cleanIssueGuid, cleanEngGuid } = await resolveIssueGuidAndEngagementGuid(issueId, engagementId);
   const cleanCallerUserGuid = await resolveUserGuid(callerUser);
   const callerName = callerUser?.name || 'Reviewer';
-  const callerRole = callerUser?.role || 'Staff Auditor';
+  const callerRole = resolveActorRoleFromEngagement(callerUser, assignedUsers, 'Staff Auditor');
   const { baseRole: callerBaseRole } = getRoleDetails(callerRole);
 
   // Determine target status: default to Re-evaluation [Caller Role]
@@ -4037,7 +4087,7 @@ export async function sendToPeer(
   const cleanRecipientGuid = await resolveUserGuid(recipient ? { userId: recipient.userId || recipient.id, name: recipient.name || recipient.displayName, email: recipient.email } : undefined);
   
   const senderName = senderUser?.name || 'Auditor';
-  const senderRole = senderUser?.role || 'Reviewer';
+  const senderRole = resolveActorRoleFromEngagement(senderUser, assignedUsers, 'Reviewer');
   const { baseRole: senderBaseRole } = getRoleDetails(senderRole);
   const recipientName = recipient?.displayName || recipient?.name || 'Peer Reviewer';
   const recipientRole = recipient?.roleName || recipient?.roleId || 'Auditor';
@@ -4486,7 +4536,7 @@ export async function advanceIssueWorkflow(
   const { cleanIssueGuid, cleanEngGuid } = await resolveIssueGuidAndEngagementGuid(issueId, engagementId);
   const cleanUserGuid = await resolveUserGuid(user);
   const actorName = user?.name || 'Reviewer';
-  const actorRole = user?.role || 'Staff Auditor';
+  const actorRole = resolveActorRoleFromEngagement(user, assignedUsers, 'Staff Auditor');
 
   const targetInfo = targetStatusText && STATUS_TEXT_TO_CODE[targetStatusText] !== undefined
     ? { statusCode: STATUS_TEXT_TO_CODE[targetStatusText], statusText: targetStatusText }
@@ -4818,6 +4868,7 @@ export async function saveBusinessResponseOnBehalf(
     businessManagementResponse: string;
     businessManagementReason: string;
     businessManagementAttachment?: string;
+    attachmentFile?: File | null;
     agreedRemediationDate?: string;
   } = { businessManagementResponse: '', businessManagementReason: '' },
   currentIssue?: Issue,
@@ -4826,7 +4877,7 @@ export async function saveBusinessResponseOnBehalf(
   const { cleanIssueGuid, cleanEngGuid } = await resolveIssueGuidAndEngagementGuid(issueId, engagementId);
   const cleanUserGuid = extractCleanGuid(user?.userId);
   const actorName = user?.name || user?.email || 'Auditor';
-  const actorRole = user?.role || 'Auditor';
+  const actorRole = resolveActorRoleFromEngagement(user, assignedUsers, 'Auditor');
   const nowIso = new Date().toISOString();
   const nowFormatted = new Date().toLocaleString('en-US', {
     month: 'short',
@@ -4880,6 +4931,19 @@ export async function saveBusinessResponseOnBehalf(
         15000,
         'Iar_issuesesService.update(saveBusinessResponseOnBehalf)'
       );
+
+      if (responsePayload.attachmentFile instanceof File) {
+        try {
+          await Iar_issuesesService.upload(
+            cleanIssueGuid,
+            'iar_businessmanagementattachment',
+            responsePayload.attachmentFile,
+            responsePayload.attachmentFile.name
+          );
+        } catch (uploadErr) {
+          console.warn('[DataverseReportingService] Notice uploading on-behalf attachment:', uploadErr);
+        }
+      }
 
       // Create immutable version snapshot in iar_issuelogses with iar_logsubtype = 10 (Business Response)
       const logPayload: any = {
@@ -4974,7 +5038,11 @@ export async function saveBusinessResponseOnBehalf(
     id: issueId,
     businessManagementResponse: responsePayload.businessManagementResponse.trim(),
     businessManagementReason: responsePayload.businessManagementReason.trim(),
-    businessManagementAttachment: responsePayload.businessManagementAttachment?.trim() || currentIssue?.businessManagementAttachment || '',
+    businessManagementAttachment:
+      responsePayload.businessManagementAttachment?.trim() ||
+      responsePayload.attachmentFile?.name ||
+      currentIssue?.businessManagementAttachment ||
+      '',
     managementResponse: responsePayload.businessManagementResponse.trim(),
     businessResponseStatus: 'Completed',
     businessResponseBy: 'Audit Team',
@@ -5011,7 +5079,7 @@ export async function signOffAuditReport(
   isExecutiveReportStarted?: boolean
 ): Promise<{ updatedIssues: Issue[]; reportStatus: number }> {
   const actorName = user?.name || 'Reviewer';
-  const actorRole = user?.role || 'Audit Director';
+  const actorRole = resolveActorRoleFromEngagement(user, assignedUsers, 'Audit Director');
 
   // 1. Advance all active issues to Completed
   const updatedIssues = await batchAdvanceEngagementIssues(
@@ -5019,7 +5087,7 @@ export async function signOffAuditReport(
     issues,
     'Completed',
     remarks || `Audit report officially signed off and sealed by ${actorName} (${actorRole})`,
-    user,
+    { ...user, role: actorRole },
     assignedUsers
   );
 

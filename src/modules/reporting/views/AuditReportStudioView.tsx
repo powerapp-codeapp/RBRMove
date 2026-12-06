@@ -58,12 +58,23 @@ export const AuditReportStudioView: React.FC = () => {
       const assignedRole = getUserRoleOnEngagement(activeEngagement, currentUser.email, currentUser.userId, currentUser.name);
       if (assignedRole) return assignedRole;
     }
-    // 2. Fallback to user's primary role if not generic admin label
+    if (isUnassignedAdmin) {
+      return 'Global Audit Administrator';
+    }
+    // 2. Fallback to user's primary role if running standalone without assignment
     if (currentUser?.role && currentUser.role !== 'Global Audit Administrator') {
       return currentUser.role;
     }
-    return 'it-manager';
-  }, [activeEngagement, currentUser.email, currentUser.userId, currentUser.role]);
+    return '';
+  }, [activeEngagement, currentUser.email, currentUser.userId, currentUser.name, currentUser.role, isUnassignedAdmin]);
+
+  const engagementActorUser = useMemo(
+    () => ({
+      ...currentUser,
+      role: currentRole || currentUser?.role || '',
+    }),
+    [currentUser, currentRole]
+  );
 
   // Dynamic test procedures from active engagement
   const testProcedureOptions = useMemo(() => {
@@ -379,11 +390,11 @@ export const AuditReportStudioView: React.FC = () => {
     if (target?.issue) {
       await updateDataverseIssueFields(target.issue, target.engId, {
         includeStatus,
-        actorUser: currentUser,
+        actorUser: engagementActorUser,
       }).catch(() => { });
       setPersistedSaveTick((t) => t + 1);
     }
-  }, [selectedEngagementId, activeEngagement, currentUser]);
+  }, [selectedEngagementId, activeEngagement, engagementActorUser]);
 
   // Flush any buffered edits on unmount or engagement change
   useEffect(() => {
@@ -522,7 +533,7 @@ export const AuditReportStudioView: React.FC = () => {
       const updated = await dataverseService.excludeIssue(
         issueId,
         engId,
-        currentUser,
+        engagementActorUser,
         reason
       );
 
@@ -581,7 +592,7 @@ export const AuditReportStudioView: React.FC = () => {
       const updated = await dataverseService.includeIssue(
         issueId,
         engId,
-        currentUser,
+        engagementActorUser,
         `Restored and included in report by ${currentUser?.name || 'Reviewer'}`,
         'Pending Staff',
         assignedUsers,
@@ -713,7 +724,7 @@ export const AuditReportStudioView: React.FC = () => {
     if (!target || target.isLocked) return;
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
     try {
-      const lockRes = await acquireIssueLock(issueId, engId, currentUser);
+      const lockRes = await acquireIssueLock(issueId, engId, engagementActorUser, (activeEngagement as any)?.assignedUsers);
       const updatedTarget: Issue = {
         ...target,
         isLocked: true,
@@ -804,7 +815,7 @@ export const AuditReportStudioView: React.FC = () => {
         severity: 'info',
       });
     } else {
-      const lockRes = await acquireIssueLock(issueId, engId, currentUser);
+      const lockRes = await acquireIssueLock(issueId, engId, engagementActorUser, (activeEngagement as any)?.assignedUsers);
       const updatedTarget: Issue = {
         ...target,
         isLocked: true,
@@ -830,7 +841,7 @@ export const AuditReportStudioView: React.FC = () => {
     const nextFn: 'IT' | 'FinOps' = currentFn === 'IT' ? 'FinOps' : 'IT';
 
     try {
-      await dataverseService.toggleIssueFunction(issueId, engId, currentUser, nextFn);
+      await dataverseService.toggleIssueFunction(issueId, engId, engagementActorUser, nextFn);
 
       const updatedTarget: Issue = {
         ...target,
@@ -872,7 +883,7 @@ export const AuditReportStudioView: React.FC = () => {
       const updated = await dataverseService.callBackIssue(
         issueId,
         engId,
-        currentUser,
+        engagementActorUser,
         reason,
         targetStatus,
         issues,
@@ -934,7 +945,7 @@ export const AuditReportStudioView: React.FC = () => {
       const updated = await dataverseService.sendToPeer(
         issueId,
         engId,
-        currentUser,
+        engagementActorUser,
         recipient,
         remarks,
         issues,
@@ -1022,7 +1033,7 @@ export const AuditReportStudioView: React.FC = () => {
           engId,
           issues,
           remarks,
-          currentUser,
+          engagementActorUser,
           assignedUsers
         );
         // Batch update state
@@ -1066,7 +1077,7 @@ export const AuditReportStudioView: React.FC = () => {
         engId,
         targetStatus,
         remarks,
-        currentUser,
+        engagementActorUser,
         assignedUsers,
         selectedIssue
       );
@@ -1281,6 +1292,20 @@ export const AuditReportStudioView: React.FC = () => {
   const handleAddComment = async (fieldKey: string, fieldLabel: string, content: string, taggedUser?: CommentUser) => {
     if (!selectedIssue) return;
 
+    const engUsers: any[] = Array.isArray((activeEngagement as any)?.assignedUsers)
+      ? (activeEngagement as any).assignedUsers
+      : [];
+    const cEmail = (currentUser?.email || '').trim().toLowerCase();
+    const cId = (currentUser?.userId || '').replace(/[{}]/g, '').trim().toLowerCase();
+    const cName = (currentUser?.name || '').trim().toLowerCase();
+    const matchedEngUser = engUsers.find((u: any) => {
+      const uEmail = String(u.email || '').trim().toLowerCase();
+      const uId = String(u.systemUserId || u.userId || u.id || '').replace(/[{}]/g, '').trim().toLowerCase();
+      const uName = String(u.displayName || u.name || '').trim().toLowerCase();
+      return (cEmail && uEmail === cEmail) || (cId && uId === cId) || (cName && uName === cName);
+    });
+    const resolvedEngCommentRole = matchedEngUser?.roleName || currentRole || undefined;
+
     try {
       const newComment = await dataverseService.addComment({
         issueId: selectedIssue.id,
@@ -1290,6 +1315,7 @@ export const AuditReportStudioView: React.FC = () => {
         authorId: currentUser?.userId || 'USR-001',
         authorName: currentUser?.name || 'Current Auditor',
         authorEmail: currentUser?.email,
+        authorRole: resolvedEngCommentRole,
         taggedUserId: taggedUser?.userId,
         taggedUserName: taggedUser?.name,
         taggedUserEmail: (taggedUser as any)?.email,
@@ -1297,7 +1323,13 @@ export const AuditReportStudioView: React.FC = () => {
         issueTitle: selectedIssue.title,
       });
 
-      setComments((prev) => [...prev, newComment]);
+      setComments((prev) => [
+        ...prev,
+        {
+          ...newComment,
+          authorRole: (newComment as any).authorRole || resolvedEngCommentRole,
+        },
+      ]);
       setToastMessage({ message: `Comment posted on ${fieldLabel}`, severity: 'info' });
     } catch (err: any) {
       console.error('[AuditReportStudioView] Error adding comment:', err);
@@ -1351,7 +1383,7 @@ export const AuditReportStudioView: React.FC = () => {
         issues,
         'Pending Director',
         remarks || `Audit Report batch submitted to Audit Director by ${currentUser?.name || 'Manager'}`,
-        currentUser,
+        engagementActorUser,
         assignedUsers
       );
       setIssues((prev) =>
@@ -1393,7 +1425,7 @@ export const AuditReportStudioView: React.FC = () => {
         issues,
         'Pending Business',
         remarks || `Audit findings submitted to Business Management by ${currentUser?.name || 'Director'}`,
-        currentUser,
+        engagementActorUser,
         assignedUsers
       );
       setIssues((prev) =>
@@ -1435,7 +1467,7 @@ export const AuditReportStudioView: React.FC = () => {
   // Business Management Response On-Behalf Submission Handler
   const handleSaveBusinessResponseOnBehalf = async (
     issueId: string,
-    responseData: { reason: string; response: string; attachment?: string; targetDate?: string }
+    responseData: { reason: string; response: string; attachment?: string; attachmentFile?: File | null }
   ) => {
     const cleanId = extractCleanGuid(issueId).toLowerCase();
     const target = issues.find((i) => i.id === issueId || (cleanId && extractCleanGuid(i.id).toLowerCase() === cleanId));
@@ -1447,12 +1479,12 @@ export const AuditReportStudioView: React.FC = () => {
       const updated = await dataverseService.saveBusinessResponseOnBehalf(
         issueId,
         engId,
-        currentUser,
+        engagementActorUser,
         {
           businessManagementResponse: responseData.response,
           businessManagementReason: responseData.reason,
           businessManagementAttachment: responseData.attachment,
-          agreedRemediationDate: responseData.targetDate,
+          attachmentFile: responseData.attachmentFile || null,
         },
         target,
         assignedUsers
@@ -1497,10 +1529,10 @@ export const AuditReportStudioView: React.FC = () => {
         businessResponseProvidedBy: currentUser?.name || 'Auditor',
         businessResponseProvidedAt: new Date().toISOString(),
         businessResponseAddedOnBehalfBy: currentUser?.name || 'Auditor',
-        businessResponseAddedOnBehalfRole: currentUser?.role || 'Auditor',
+        businessResponseAddedOnBehalfRole: currentRole || 'Auditor',
         businessResponseAddedOnBehalfAt: nowFormatted,
-        agreedRemediationDate: responseData.targetDate || target.agreedRemediationDate,
-        remediationTargetDate: responseData.targetDate || target.remediationTargetDate,
+        agreedRemediationDate: target.agreedRemediationDate,
+        remediationTargetDate: target.remediationTargetDate,
         status: target.status === 'Pending Business' ? 'Pending Manager' : target.status,
       };
       handleUpdateIssue(updated);
@@ -1520,7 +1552,7 @@ export const AuditReportStudioView: React.FC = () => {
         issues,
         'Pending VP',
         remarks || `Escalated to Vice President by ${currentUser?.name || 'Director'}`,
-        currentUser,
+        engagementActorUser,
         assignedUsers
       );
       setIssues((prev) =>
@@ -1560,7 +1592,7 @@ export const AuditReportStudioView: React.FC = () => {
       const { updatedIssues } = await dataverseService.signOffAuditReport(
         engId,
         issues,
-        currentUser,
+        engagementActorUser,
         remarks || `Audit report officially completed and signed off by ${currentUser?.name || 'Reviewer'}`,
         assignedUsers
       );

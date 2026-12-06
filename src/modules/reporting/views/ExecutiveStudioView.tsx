@@ -57,8 +57,11 @@ export const ExecutiveStudioView: React.FC = () => {
       const assignedRole = getUserRoleOnEngagement(activeEngagement, currentUser.email, currentUser.userId, currentUser.name);
       if (assignedRole) return assignedRole;
     }
-    return currentUser?.role || 'it-manager';
-  }, [activeEngagement, currentUser.email, currentUser.userId, currentUser.name, currentUser?.role]);
+    if (isUnassignedAdmin) {
+      return 'Global Audit Administrator';
+    }
+    return currentUser?.role || '';
+  }, [activeEngagement, currentUser.email, currentUser.userId, currentUser.name, currentUser?.role, isUnassignedAdmin]);
 
   const [execData, setExecData] = useState<ExecutiveSummaryData>(() =>
     generateExecutiveSummaryData(activeEngagement || { id: selectedEngagementId || 'REP-2026-881' })

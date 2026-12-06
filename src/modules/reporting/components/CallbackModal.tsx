@@ -4,6 +4,7 @@ import type { Issue } from '../../../types/dataverse.types';
 import { SharedButton } from '../../../components/shared/buttons/SharedButton';
 import { SharedTextArea } from '../../../components/shared/inputs/SharedTextArea';
 import { deriveReevaluationStatusForRole } from '../../../services/dataverseReportingService';
+import { getRoleDetails } from '../utils/reportingWorkflowEngine';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
 
 interface CallbackModalProps {
@@ -39,7 +40,8 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
 
   const effectiveRole = userRole || currentUser?.role || 'Staff Auditor';
   const targetInfo = deriveReevaluationStatusForRole(effectiveRole);
-  const isDirectorOrVP = effectiveRole.toLowerCase().includes('director') || effectiveRole.toLowerCase().includes('vp');
+  const { baseRole: effectiveBaseRole } = getRoleDetails(effectiveRole);
+  const isDirectorOrVP = effectiveBaseRole === 'director' || effectiveBaseRole === 'vp';
 
   const handleConfirm = async () => {
     if (!reason.trim()) {

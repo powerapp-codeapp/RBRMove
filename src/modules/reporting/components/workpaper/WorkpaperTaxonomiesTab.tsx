@@ -131,23 +131,23 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
         placeholder="Select Supporting Contact(s)..."
       />
 
-      {/* 4. Reason to add Management response + Embedded On-Behalf Response Option */}
-      <div
-        style={{
-          backgroundColor: '#F8FAFC',
-          border: '1px solid #E2E8F0',
-          borderRadius: '8px',
-          padding: '16px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '12px',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>
-            Management Response & On-Behalf Entry
-          </div>
-          {onOpenBizOnBehalf && canAddBizOnBehalf && (
+      {/* 4. On-Behalf Management Response Trigger Card (hidden for Staff / read-only personas) */}
+      {onOpenBizOnBehalf && canAddBizOnBehalf && (
+        <div
+          style={{
+            backgroundColor: '#F8FAFC',
+            border: '1px solid #E2E8F0',
+            borderRadius: '8px',
+            padding: '16px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+            <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>
+              Management Response & On-Behalf Entry
+            </div>
             <SharedButton
               variant="outline"
               size="small"
@@ -163,41 +163,30 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
             >
               {hasBizResponse ? 'Edit On-Behalf Response' : 'Add Response on Behalf'}
             </SharedButton>
+          </div>
+
+          {hasBizResponse && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '6px 10px',
+                backgroundColor: '#EFF6FF',
+                border: '1px solid #BFDBFE',
+                borderRadius: '6px',
+                fontSize: '12px',
+                color: '#000099',
+              }}
+            >
+              <CheckCircle2 size={14} color="#000099" />
+              <span>
+                Management response recorded ({issue.businessResponseBy || 'Audit Team'}).
+              </span>
+            </div>
           )}
         </div>
-
-        <SharedRichTextInput
-          label="Reason to add Management response"
-          value={issue.businessManagementReason || ''}
-          onChange={(val) => onFieldChange('businessManagementReason', val)}
-          placeholder="Mandatory only if the response is added/edited by any other persona..."
-          disabled={isFieldDisabled}
-          minHeight={80}
-          extraHeaderActions={renderCommentTrigger('businessManagementReason', 'Reason to add Management response')}
-        />
-
-        {hasBizResponse && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '6px 10px',
-              backgroundColor: '#EFF6FF',
-              border: '1px solid #BFDBFE',
-              borderRadius: '6px',
-              fontSize: '12px',
-              color: '#000099',
-            }}
-          >
-            <CheckCircle2 size={14} color="#000099" />
-            <span>
-              Management response recorded ({issue.businessResponseBy || 'Audit Team'}). Target Date:{' '}
-              <strong>{issue.agreedRemediationDate || issue.remediationTargetDate || 'Not set'}</strong>
-            </span>
-          </div>
-        )}
-      </div>
+      )}
 
       {/* 5. Details */}
       <SharedRichTextInput
@@ -423,21 +412,7 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
         extraHeaderActions={renderCommentTrigger('recommendationDetails', 'Recommendation Details')}
       />
 
-      {/* 23. Management Response */}
-      <SharedRichTextInput
-        label="Management Response"
-        value={issue.businessManagementResponse || issue.managementResponse || ''}
-        onChange={(val) => {
-          onFieldChange('businessManagementResponse', val);
-          onFieldChange('managementResponse', val);
-        }}
-        placeholder="Formal business management response narrative..."
-        disabled={isFieldDisabled}
-        minHeight={90}
-        extraHeaderActions={renderCommentTrigger('businessManagementResponse', 'Management Response')}
-      />
-
-      {/* 24. Workflow */}
+      {/* 23. Workflow */}
       <SharedRichTextInput
         label="Workflow"
         value={issue.workflow || ''}

@@ -284,6 +284,7 @@ export const StudioDialogContainer: React.FC<StudioDialogContainerProps> = ({
         issue={sendToTargetIssue}
         assignedUsers={activeEngagement?.assignedUsers || []}
         currentUser={currentUser}
+        userRole={currentRole}
         onConfirmSendTo={onConfirmSendTo}
       />
 

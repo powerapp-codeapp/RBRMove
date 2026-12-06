@@ -142,6 +142,7 @@ class DataverseService implements IDataProvider {
   addComment(
     comment: Parameters<IDataProvider['addComment']>[0] & {
       engagementId?: string;
+      authorRole?: string;
       authorEmail?: string;
       taggedUserEmail?: string;
       engagementName?: string;

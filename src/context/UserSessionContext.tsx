@@ -5,6 +5,7 @@ import { SystemusersService } from '../generated/services/SystemusersService';
 import { Iar_securityassignmentsesService } from '../generated/services/Iar_securityassignmentsesService';
 import { Iar_tmrolesesService } from '../generated/services/Iar_tmrolesesService';
 import { getRoleDetails } from '../modules/reporting/utils/reportingWorkflowEngine';
+import { fetchAllDataversePages } from '../services/dataverseReportingService';
 import { getContext } from '@microsoft/power-apps/app';
 
 export const APPLICATION_ROLES: ApplicationRole[] = [
@@ -139,8 +140,18 @@ export const UserSessionProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
         const [adminRes, usersRes, asgRes, tmRolesRes] = await Promise.allSettled([
           withTimeout(Iar_administratorsesService.getAll()),
-          withTimeout(SystemusersService.getAll()),
-          withTimeout(Iar_securityassignmentsesService.getAll()),
+          withTimeout(
+            fetchAllDataversePages(
+              (opts: any) => SystemusersService.getAll(opts),
+              { maxPageSize: 5000, opName: 'UserSession.Systemusers.getAll' }
+            )
+          ),
+          withTimeout(
+            fetchAllDataversePages(
+              (opts: any) => Iar_securityassignmentsesService.getAll(opts),
+              { maxPageSize: 5000, opName: 'UserSession.SecurityAssignments.getAll' }
+            )
+          ),
           withTimeout(Iar_tmrolesesService.getAll())
         ]);
 
@@ -340,7 +351,7 @@ export const UserSessionProvider: React.FC<{ children: React.ReactNode }> = ({ c
             ...prev,
             userId: matchedRealSysUser?.systemuserid || prev.userId,
             isAdmin: isUserAdmin,
-            role: isUserAdmin ? 'Global Audit Administrator' : (realRoleName || prev.role),
+            role: isUserAdmin ? 'Global Audit Administrator' : '',
             baseRole: realRoleDetails.baseRole as any,
             function: (realRoleDetails.domain === 'FinOps' ? 'FinOps' : 'IT') as any
           }));
@@ -393,7 +404,7 @@ export const UserSessionProvider: React.FC<{ children: React.ReactNode }> = ({ c
             userId: matchedSysUser?.systemuserid || a.iar_securityassignmentsid || email,
             name: fullName,
             email: matchedSysUser?.internalemailaddress || email,
-            role: roleTitle,
+            role: '',
             baseRole: roleDetails.baseRole as any,
             avatar: initials,
             department: 'Global Audit & Assurance (GA&A)',
@@ -501,11 +512,11 @@ export const UserSessionProvider: React.FC<{ children: React.ReactNode }> = ({ c
     if (impersonatedUser) {
       return impersonatedUser;
     }
-    const matchedRole = APPLICATION_ROLES.find(r => r.id === activeRoleId) || APPLICATION_ROLES[2];
+    const matchedRole = APPLICATION_ROLES.find(r => r.id === activeRoleId);
     return {
       ...realUser,
-      role: realUser.isAdmin ? 'Global Audit Administrator' : (realUser.role || matchedRole.label),
-      baseRole: realUser.baseRole || matchedRole.baseRole
+      role: realUser.isAdmin ? 'Global Audit Administrator' : (matchedRole?.label || realUser.role || ''),
+      baseRole: matchedRole?.baseRole || realUser.baseRole
     };
   }, [impersonatedUser, realUser, activeRoleId]);
 

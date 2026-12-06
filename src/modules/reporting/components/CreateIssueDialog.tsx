@@ -30,6 +30,11 @@ import {
   AiVersionCompareModal,
   type AiFields,
 } from './AiVersionCompareModal';
+import {
+  WorkpaperRespondOnBehalfDialog,
+  type BizOnBehalfDraft,
+  type BizOnBehalfErrors,
+} from './workpaper/WorkpaperRespondOnBehalfDialog';
 import type { IssueAdditionalFieldsState } from './IssueAdditionalFieldsSection';
 
 interface CreateIssueDialogProps {
@@ -220,6 +225,67 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const [recommendationTitle, setRecommendationTitle] = useState<string>('');
   const [recommendationDetails, setRecommendationDetails] = useState<string>('');
   const [managementResponse, setManagementResponse] = useState<string>('');
+  const [bizAttachment, setBizAttachment] = useState<string>('');
+  const [bizAttachmentFile, setBizAttachmentFile] = useState<File | null>(null);
+  const [isBizOnBehalfOpen, setIsBizOnBehalfOpen] = useState<boolean>(false);
+  const [bizOnBehalfDraft, setBizOnBehalfDraft] = useState<BizOnBehalfDraft>({
+    reason: '',
+    response: '',
+    attachment: '',
+    attachmentFile: null,
+  });
+  const [bizOnBehalfErrors, setBizOnBehalfErrors] = useState<BizOnBehalfErrors>({});
+
+  const creatorBaseRole = useMemo(() => {
+    const resolvedRole =
+      (job ? getUserRoleOnEngagement(job, currentUser?.email, currentUser?.userId, currentUser?.name) : null) ||
+      userRole;
+    return getRoleDetails(resolvedRole).baseRole;
+  }, [job, currentUser?.email, currentUser?.userId, currentUser?.name, userRole]);
+
+  const canAddBizOnBehalf =
+    creatorBaseRole !== 'auditor' &&
+    creatorBaseRole !== 'unknown' &&
+    creatorBaseRole !== 'primary-business-contact';
+
+  const handleOpenBizOnBehalf = () => {
+    if (!canAddBizOnBehalf) return;
+    setBizOnBehalfDraft({
+      reason: reasonToAddManagementResponse,
+      response: managementResponse,
+      attachment: bizAttachment,
+      attachmentFile: bizAttachmentFile,
+    });
+    setBizOnBehalfErrors({});
+    setIsBizOnBehalfOpen(true);
+  };
+
+  const handleSaveBizOnBehalf = () => {
+    const errs: BizOnBehalfErrors = {};
+    if (!bizOnBehalfDraft.reason.trim()) {
+      errs.reason = 'Please provide the reason for adding this response on behalf of the Business Manager.';
+    }
+    if (!bizOnBehalfDraft.response.trim()) {
+      errs.response = 'Please enter the Business Management Response.';
+    }
+    if (Object.keys(errs).length > 0) {
+      setBizOnBehalfErrors(errs);
+      return;
+    }
+    setReasonToAddManagementResponse(bizOnBehalfDraft.reason.trim());
+    setManagementResponse(bizOnBehalfDraft.response.trim());
+    setBizAttachment(bizOnBehalfDraft.attachment.trim());
+    setBizAttachmentFile(bizOnBehalfDraft.attachmentFile || null);
+    setBizOnBehalfErrors({});
+    setIsBizOnBehalfOpen(false);
+  };
+
+  const handleClearBizOnBehalf = () => {
+    setReasonToAddManagementResponse('');
+    setManagementResponse('');
+    setBizAttachment('');
+    setBizAttachmentFile(null);
+  };
   const [workflow, setWorkflow] = useState<string>('');
   const [initialAgreedRemediationDate, setInitialAgreedRemediationDate] = useState<string>('');
   const [revisedRemediationDate, setRevisedRemediationDate] = useState<string>('');
@@ -514,6 +580,10 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       setPrimaryBusinessOwner('');
       setSecondaryBusinessOwners([]);
       setReasonToAddManagementResponse('');
+      setBizAttachment('');
+      setBizAttachmentFile(null);
+      setIsBizOnBehalfOpen(false);
+      setBizOnBehalfErrors({});
       setAccountableFunction('');
 
       // Classifications & Taxonomies blank reset
@@ -1267,6 +1337,8 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         recommendationDetails: recommendationDetails || aiData.recommendation.trim() || undefined,
         managementResponse: managementResponse || undefined,
         businessManagementResponse: managementResponse || undefined,
+        businessManagementAttachment: bizAttachment || undefined,
+        businessManagementAttachmentFile: bizAttachmentFile || undefined,
         workflow: workflow || undefined,
         initialAgreedRemediationDate: initialAgreedRemediationDate || undefined,
         agreedRemediationDate: initialAgreedRemediationDate || undefined,
@@ -1311,6 +1383,9 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     setIsAiGenerated(false);
     setIsAiLoading(false);
     setIsCompareDialogOpen(false);
+    setIsBizOnBehalfOpen(false);
+    setBizAttachment('');
+    setBizAttachmentFile(null);
     setSecondaryBusinessOwners([]);
     onClose();
   };
@@ -1331,6 +1406,10 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
 
     reasonToAddManagementResponse,
     setReasonToAddManagementResponse,
+    canAddBizOnBehalf,
+    businessManagementAttachment: bizAttachment,
+    onOpenBizOnBehalf: handleOpenBizOnBehalf,
+    onClearBizOnBehalf: handleClearBizOnBehalf,
 
     details,
     setDetails,
@@ -1455,6 +1534,17 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
           onCancel={() => setIsConfirmDialogOpen(false)}
           variant="warning"
         />
+
+        <WorkpaperRespondOnBehalfDialog
+          isOpen={isBizOnBehalfOpen}
+          onClose={() => setIsBizOnBehalfOpen(false)}
+          findingTitle={originalIssue.trim() || resolvedEngagementName || 'New Audit Finding'}
+          draft={bizOnBehalfDraft}
+          errors={bizOnBehalfErrors}
+          onChangeDraft={setBizOnBehalfDraft}
+          onClearError={(field) => setBizOnBehalfErrors((prev) => ({ ...prev, [field]: undefined }))}
+          onSave={handleSaveBizOnBehalf}
+        />
       </>
     );
   }
@@ -1529,6 +1619,17 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       <GuidelinesDrawer
         open={isGuidelinesDrawerOpen}
         onClose={() => setIsGuidelinesDrawerOpen(false)}
+      />
+
+      <WorkpaperRespondOnBehalfDialog
+        isOpen={isBizOnBehalfOpen}
+        onClose={() => setIsBizOnBehalfOpen(false)}
+        findingTitle={aiData.updatedIssueHeader || originalIssue.trim() || resolvedEngagementName || 'New Audit Finding'}
+        draft={bizOnBehalfDraft}
+        errors={bizOnBehalfErrors}
+        onChangeDraft={setBizOnBehalfDraft}
+        onClearError={(field) => setBizOnBehalfErrors((prev) => ({ ...prev, [field]: undefined }))}
+        onSave={handleSaveBizOnBehalf}
       />
 
       <SharedToast

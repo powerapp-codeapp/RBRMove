@@ -27,20 +27,20 @@ const formatDisplayRoleName = (rawRole?: string): string => {
   if (!rawRole) return 'Auditor';
   const r = rawRole.trim();
   const rLower = r.toLowerCase();
-  if (rLower === 'it-auditor' || rLower === 'ita') return 'IT Auditor';
-  if (rLower === 'finops-auditor' || rLower === 'fia') return 'Financial Auditor';
+  if (rLower === 'it-auditor' || rLower === 'ita' || rLower === 'its' || rLower === 'tm-2' || rLower === 'it staff' || rLower === 'it aud') return 'IT Staff Auditor';
+  if (rLower === 'finops-auditor' || rLower === 'fia' || rLower === 'fis' || rLower === 'tm-3' || rLower === 'fin staff' || rLower === 'fin aud') return 'Financial Staff Auditor';
   if (rLower === 'auditor' || rLower === 'staff') return 'Staff Auditor';
-  if (rLower === 'it-team-coordinator' || rLower === 'ittc') return 'IT Team Coordinator';
-  if (rLower === 'finops-team-coordinator' || rLower === 'fitc') return 'Financial Team Coordinator';
+  if (rLower === 'it-team-coordinator' || rLower === 'ittc' || rLower === 'itt' || rLower === 'tm-4' || rLower === 'it tc') return 'IT Team Coordinator';
+  if (rLower === 'finops-team-coordinator' || rLower === 'fitc' || rLower === 'fit' || rLower === 'tm-5' || rLower === 'fin tc') return 'Financial Team Coordinator';
   if (rLower === 'team-coordinator' || rLower === 'tc') return 'Team Coordinator';
-  if (rLower === 'it-manager' || rLower === 'itm') return 'IT Audit Manager';
-  if (rLower === 'finops-manager' || rLower === 'fim') return 'Financial Audit Manager';
+  if (rLower === 'it-manager' || rLower === 'itm' || rLower === 'tm-6' || rLower === 'it mgr') return 'IT Audit Manager';
+  if (rLower === 'finops-manager' || rLower === 'fim' || rLower === 'tm-7' || rLower === 'fin mgr') return 'Financial Audit Manager';
   if (rLower === 'manager' || rLower === 'mgr') return 'Audit Manager';
-  if (rLower === 'it-director' || rLower === 'itd') return 'IT Audit Director';
-  if (rLower === 'finops-director' || rLower === 'fid') return 'Financial Audit Director';
+  if (rLower === 'it-director' || rLower === 'itd' || rLower === 'tm-8' || rLower === 'it dir') return 'IT Audit Director';
+  if (rLower === 'finops-director' || rLower === 'fid' || rLower === 'tm-9' || rLower === 'fin dir') return 'Financial Audit Director';
   if (rLower === 'director' || rLower === 'dir') return 'Audit Director';
-  if (rLower === 'it-vp' || rLower === 'itv') return 'IT Vice President';
-  if (rLower === 'finops-vp' || rLower === 'fvp') return 'Financial Audit VP';
+  if (rLower === 'it-vp' || rLower === 'itv' || rLower === 'tm-10' || rLower === 'it vp') return 'IT Vice President';
+  if (rLower === 'finops-vp' || rLower === 'fvp' || rLower === 'tm-12' || rLower === 'fin vp') return 'Financial Audit VP';
   if (rLower === 'vp') return 'Vice President';
   return r;
 };
@@ -242,11 +242,11 @@ export const FieldCommentPopover: React.FC<FieldCommentPopoverProps> = ({
               c.taggedUserId && (c.taggedUserId === currentUser.userId || c.taggedUserName === currentUser.name);
             const canResolve = !c.taggedUserId || isTaggedToCurrentUser;
 
-            // Resolve actual role of the comment author from engagement availableUsers or currentUser
-            const authorIdLower = (c.authorId || '').trim().toLowerCase();
+            // Resolve actual role of the comment author from engagement availableUsers or currentUser (engagement-scoped)
+            const authorIdLower = (c.authorId || '').replace(/[{}]/g, '').trim().toLowerCase();
             const authorNameLower = (c.authorName || '').trim().toLowerCase();
             const matchedAuthor = availableUsers.find((u) => {
-              const uIdLower = (u.userId || '').trim().toLowerCase();
+              const uIdLower = (u.userId || '').replace(/[{}]/g, '').trim().toLowerCase();
               const uNameLower = (u.name || '').trim().toLowerCase();
               if (authorIdLower && uIdLower && authorIdLower === uIdLower) return true;
               if (
@@ -261,11 +261,14 @@ export const FieldCommentPopover: React.FC<FieldCommentPopoverProps> = ({
               return false;
             });
 
+            const currentIdLower = (currentUser.userId || '').replace(/[{}]/g, '').trim().toLowerCase();
+            const currentNameLower = (currentUser.name || '').trim().toLowerCase();
             const isCurrentUserAuthor =
-              (authorIdLower && authorIdLower === (currentUser.userId || '').trim().toLowerCase()) ||
+              (authorIdLower && currentIdLower && authorIdLower === currentIdLower) ||
               (authorNameLower &&
-                (authorNameLower === (currentUser.name || '').trim().toLowerCase() ||
-                  authorNameLower.includes((currentUser.name || '').trim().toLowerCase())));
+                currentNameLower &&
+                (authorNameLower === currentNameLower ||
+                  authorNameLower.includes(currentNameLower)));
 
             const resolvedAuthorRole = formatDisplayRoleName(
               matchedAuthor?.role ||
