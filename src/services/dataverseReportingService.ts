@@ -11,6 +11,8 @@ import { Iar_tmrolesesService } from '../generated/services/Iar_tmrolesesService
 import { SystemusersService } from '../generated/services/SystemusersService';
 import { Iar_issuesesService } from '../generated/services/Iar_issuesesService';
 import { Iar_issueownersesService } from '../generated/services/Iar_issueownersesService';
+import { Iar_issuebusinessownersesService } from '../generated/services/Iar_issuebusinessownersesService';
+import { Iar_aiissuegeneratedlogsesService } from '../generated/services/Iar_aiissuegeneratedlogsesService';
 import { Iar_proceduresesService } from '../generated/services/Iar_proceduresesService';
 import { Iar_taxonomiesesService } from '../generated/services/Iar_taxonomiesesService';
 import { Iar_issuelogsesService } from '../generated/services/Iar_issuelogsesService';
@@ -63,10 +65,21 @@ export function getCachedReportingPayload(): DataverseReportingPayload | null {
 }
 
 function formatDateTimeSafe(val: any): string {
-  if (!val) return '2026-08-04 14:30:00';
+  if (!val) return '';
   if (typeof val === 'string') return val.replace('T', ' ').slice(0, 19);
   if (val instanceof Date) return val.toISOString().replace('T', ' ').slice(0, 19);
   return String(val);
+}
+
+function computeAgingFromTimestamp(rawDate?: any): string {
+  if (!rawDate) return '';
+  const ts = new Date(rawDate).getTime();
+  if (Number.isNaN(ts)) return '';
+  const diffMs = Math.max(0, Date.now() - ts);
+  const totalHours = diffMs / (1000 * 60 * 60);
+  const days = Math.floor(totalHours / 24);
+  const hours = (totalHours % 24).toFixed(2);
+  return `${days} ${days === 1 ? 'day' : 'days'} ${hours} Hours`;
 }
 
 function extractDataverseArray(res: any): any[] {
@@ -579,8 +592,8 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
     };
 
     // Helper to extract assessment year from assessment record
-    const getAssessmentYear = (asm: any, idx?: number): string => {
-      if (!asm) return '2026';
+    const getAssessmentYear = (asm: any): string => {
+      if (!asm) return '';
 
       // 1. Direct value match for 4-digit years 2020-2035 on ANY property
       for (const [, v] of Object.entries(asm)) {
@@ -608,13 +621,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
         if (m) return m[0];
       }
 
-      // 4. Check known TeamMate IDs
-      const name = String(getProp(asm, 'iar_name', 'name') || '').trim();
-      if (name === '113' || name === 'ASM-2024') return '2024';
-      if (name === '138' || name === 'ASM-2025') return '2025';
-      if (name === '143' || name === 'ASM-2026') return '2026';
-
-      // 5. Check start date
+      // 4. Check start date
       const startDate = getProp(asm, 'iar_startdate', 'startdate');
       if (startDate) {
         const d = new Date(startDate);
@@ -624,7 +631,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
         }
       }
 
-      // 6. Check end date
+      // 5. Check end date
       const endDate = getProp(asm, 'iar_enddate', 'enddate');
       if (endDate) {
         const d = new Date(endDate);
@@ -634,13 +641,12 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
         }
       }
 
-      // 7. If index provided among assessments: 0 -> 2024, 1 -> 2025, 2 -> 2026
-      if (idx !== undefined && idx >= 0) {
-        const defaultYears = ['2024', '2025', '2026', '2027'];
-        if (defaultYears[idx]) return defaultYears[idx];
-      }
+      // 6. Check iar_name for a 4-digit year
+      const nameStr = String(getProp(asm, 'iar_name', 'name') || '').trim();
+      const nameYearMatch = nameStr.match(/\b(202[0-9]|203[0-5])\b/);
+      if (nameYearMatch) return nameYearMatch[0];
 
-      return '2026';
+      return '';
     };
 
     // Helper lookup dictionaries for assessments
@@ -648,8 +654,8 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
     const assessmentByYear = new Map<string, any>();
     const asmDetailsForDiag: string[] = [];
 
-    liveAssessments.forEach((asm: any, idx: number) => {
-      const year = getAssessmentYear(asm, idx);
+    liveAssessments.forEach((asm: any) => {
+      const year = getAssessmentYear(asm);
       asm._resolvedYear = year;
 
       // Index every possible ID and name attribute on the assessment record
@@ -686,7 +692,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
         assessmentByYear.set(year, asm);
       }
 
-      asmDetailsForDiag.push(`[#${idx + 1}] ID:${rawId || 'N/A'} Name:${rawName || 'N/A'} Title:${rawTitle || 'N/A'} -> Year:${year}`);
+      asmDetailsForDiag.push(`ID:${rawId || 'N/A'} Name:${rawName || 'N/A'} Title:${rawTitle || 'N/A'} -> Year:${year || 'N/A'}`);
     });
 
     const userByEmail = new Map<string, any>();
@@ -922,15 +928,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
             assessmentMap.get(normalizeId(fkName));
         }
 
-        // Priority 4: Match TeamMate Assessment ID conventions (113 -> 2024, 138 -> 2025, 143 -> 2026)
-        if (!matchedAsm) {
-          const combinedKeys = `${fkName} ${fkGuid} ${odataBindGuid}`.toLowerCase();
-          if (combinedKeys.includes('113')) matchedAsm = assessmentByYear.get('2024');
-          else if (combinedKeys.includes('138')) matchedAsm = assessmentByYear.get('2025');
-          else if (combinedKeys.includes('143')) matchedAsm = assessmentByYear.get('2026');
-        }
-
-        // Priority 5: Scan any other properties mentioning assessment on this engagement
+        // Priority 4: Scan any other properties mentioning assessment on this engagement
         if (!matchedAsm) {
           for (const [k, v] of Object.entries(eng)) {
             if ((k.toLowerCase().includes('assess') || k.toLowerCase().includes('asm')) && v) {
@@ -944,9 +942,9 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
           }
         }
 
-        // Priority 6: If still unmatched, fall back to matching liveAssessments by year in engagement code
+        // Priority 5: If still unmatched, fall back to matching liveAssessments by 4-digit year in engagement code
         if (!matchedAsm) {
-          const yearInCode = String(engCode || '').match(/^202[0-9]/)?.[0];
+          const yearInCode = String(engCode || '').match(/^20[2-3][0-9]/)?.[0];
           if (yearInCode && assessmentByYear.has(yearInCode)) {
             matchedAsm = assessmentByYear.get(yearInCode);
           }
@@ -961,12 +959,14 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
           );
         }
 
-        const asmYear = matchedAsm?._resolvedYear || (liveAssessments.length > 0 ? (liveAssessments[0] as any)._resolvedYear : '2026');
-        const asmId = getProp(matchedAsm, 'iar_assessmentid', 'iar_assessmentsid', 'assessmentid', 'id') || fkGuid || `ASM-${asmYear}`;
-        const asmName = getProp(matchedAsm, 'iar_assessmenttitle', 'assessmenttitle', 'title') || `${asmYear} Internal Audit Assessments`;
-        const asmStatus = getProp(matchedAsm, 'iar_assessmentstate', 'assessmentstate', 'status') || 'Open';
+        const asmYear = matchedAsm?._resolvedYear || '';
+        const asmId = getProp(matchedAsm, 'iar_assessmentid', 'iar_assessmentsid', 'assessmentid', 'id') || fkGuid || '';
+        const asmName = getProp(matchedAsm, 'iar_assessmenttitle', 'assessmenttitle', 'title') || fkName || '';
+        const asmStatus = getProp(matchedAsm, 'iar_assessmentstate', 'iar_assessmentstatename', 'assessmentstate', 'status') || '';
 
-        distribution[asmYear] = (distribution[asmYear] || 0) + 1;
+        if (asmYear) {
+          distribution[asmYear] = (distribution[asmYear] || 0) + 1;
+        }
 
         // 2. Resolve Security Assignments for this engagement
         const engAssignments = liveAssignments.filter((asg: any) => matchAssignmentToEngagement(asg, eng));
@@ -1026,7 +1026,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
           } else if (email) {
             userName = email.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
           } else {
-            userName = 'Assigned Auditor';
+            userName = 'Unassigned';
           }
 
           const userInitials =
@@ -1039,7 +1039,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
             systemUserId: matchedUser?.systemuserid || null,
             asgId: asgId,
             name: userName,
-            displayName: userName.includes('Tamilselvan') ? 'Tamilselvan' : userName,
+            displayName: userName,
             email: email,
             initials: userInitials,
             roleId: String(tmRole?.iar_logickey || tmRoleId || tmRoleName || 'it-auditor').toLowerCase(),
@@ -1114,14 +1114,16 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
             const ownerId = iss._iar_currentowner_value ? normalizeId(iss._iar_currentowner_value) : '';
             const ownerUser = ownerId ? userById.get(ownerId) : null;
 
-            // Creator resolution
+            // Creator & Modifier resolution
             const creatorId = iss._createdby_value ? normalizeId(iss._createdby_value) : '';
             const creatorUser = creatorId ? userById.get(creatorId) : null;
+            const modifierId = iss._modifiedby_value ? normalizeId(iss._modifiedby_value) : '';
+            const modifierUser = modifierId ? userById.get(modifierId) : null;
 
             let resolvedIssueOwner = ownerUser?.fullname || '';
             if (!resolvedIssueOwner) {
               if (statusText.toLowerCase().includes('business')) {
-                resolvedIssueOwner = pboUser?.fullname || 'Business Contact';
+                resolvedIssueOwner = pboUser?.fullname || 'Unassigned';
               } else if (assignedUsersList.length > 0) {
                 // Find user in assignedUsersList matching current review level and function domain
                 const sLower = statusText.toLowerCase();
@@ -1212,6 +1214,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
               id: iss.iar_issuesid,
               jobId: engCode,
               engagementId: engId,
+              engagementName: engName,
               title: iss.iar_issuetitle || iss.iar_name || 'Untitled Issue',
               header: iss.iar_issuetitle || iss.iar_name || 'Untitled Issue',
               status: isExcluded ? 'Excluded' : statusText,
@@ -1276,8 +1279,9 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
               soxReportable: resolveTaxonomyValue(iss._iar_soxreportable_value || iss.iar_soxreportable, iss.iar_soxreportablename),
               primaryBusinessOwnerId: pboId,
               primaryBusinessOwnerName: pboName,
+              primaryBusinessOwnerEmail: pboUser?.internalemailaddress || '',
               businessContactName: pboName,
-              accountableContact: pboName || 'Business Owner',
+              accountableContact: pboName || '',
               accountableFunction: resolveTaxonomyValue(iss._iar_accountablefunction_value || iss.iar_accountablefunction, iss.iar_accountablefunctionname),
               accountableProcessArea: resolveTaxonomyValue(iss._iar_processarea_value || iss.iar_processarea, iss.iar_processareaname),
               processArea: resolveTaxonomyValue(iss._iar_processarea_value || iss.iar_processarea, iss.iar_processareaname),
@@ -1298,10 +1302,10 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
               primaryContact: pboName,
               owner: resolvedIssueOwner,
               currentOwner: resolvedIssueOwner,
-              createdBy: creatorUser?.fullname || 'Auditor',
-              lastEditedBy: creatorUser?.fullname || 'Auditor',
-              createdAt: iss.createdon || new Date().toISOString(),
-              updatedAt: iss.modifiedon || new Date().toISOString(),
+              createdBy: creatorUser?.fullname || '',
+              lastEditedBy: modifierUser?.fullname || creatorUser?.fullname || '',
+              createdAt: iss.createdon || '',
+              updatedAt: iss.modifiedon || '',
               findingOwners: matchingOwners,
               activeAiVersionNumber: 1
             };
@@ -1341,8 +1345,8 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
           fileName: engName,
           engagement: engName,
           engagementName: engName,
-          plant: 'Enterprise Operations',
-          year: parseInt(asmYear, 10) || 2026,
+          plant: getProp(eng, 'iar_plant', 'plant', 'iar_auditableentity', 'iar_auditableentityname') || '',
+          year: asmYear ? parseInt(asmYear, 10) : undefined,
           assessmentYear: asmYear,
           assessmentId: asmId,
           assessmentName: asmName,
@@ -1357,7 +1361,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
           testProcedures: engProcedures,
           roster: roster,
           assignedUsers: assignedUsersList,
-          lastUpdated: formatDateTimeSafe(eng.modifiedon)
+          lastUpdated: formatDateTimeSafe(eng.modifiedon || eng.createdon)
         };
 
         // 6. Calculate Workflow State (Owners, Queues, Breakdown)
@@ -1371,7 +1375,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
           currentOwners: wf.owners,
           ownersByRole: wf.ownersByRole,
           queueVariant: wf.queueVariant,
-          aging: mappedReportStatus.status === 'Not Started' ? '1 day 2.15 Hours' : (mappedReportStatus.status === 'Completed' ? '11 days 4.00 Hours' : '3 days 5.20 Hours')
+          aging: computeAgingFromTimestamp(eng.createdon || eng.modifiedon)
         });
       } catch (engErr) {
         console.warn(`[DataverseReportingService] Skipped engagement ${eng.iar_engagementsid} due to parse error:`, engErr);
@@ -1379,11 +1383,11 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
     }
 
     // Format assessment options for filter select
-    const formattedAssessments = liveAssessments.map((asm: any, idx: number) => {
-      const year = asm._resolvedYear || getAssessmentYear(asm, idx);
-      const rawId = getProp(asm, 'iar_assessmentid', 'assessmentid', 'id') || `ASM-${year}`;
-      const rawTitle = getProp(asm, 'iar_assessmenttitle', 'assessmenttitle', 'title') || `${year} Internal Audit Assessments`;
-      const rawState = getProp(asm, 'iar_assessmentstate', 'assessmentstate', 'status') || 'Open';
+    const formattedAssessments = liveAssessments.map((asm: any) => {
+      const year = asm._resolvedYear || getAssessmentYear(asm);
+      const rawId = getProp(asm, 'iar_assessmentid', 'iar_assessmentsid', 'assessmentid', 'id') || '';
+      const rawTitle = getProp(asm, 'iar_assessmenttitle', 'assessmenttitle', 'title') || '';
+      const rawState = getProp(asm, 'iar_assessmentstate', 'iar_assessmentstatename', 'assessmentstate', 'status') || '';
       return {
         id: rawId,
         name: rawTitle,
@@ -1522,10 +1526,49 @@ export interface CreateDataverseIssueInput {
   managementResponse?: string;
   findingOwnerIds?: string[];
   supportingContactIds?: string[];
+  secondaryBusinessOwnerIds?: string[];
+  aiSessionLogIds?: string[];
   status?: string;
   activeAiVersionNumber?: number;
   workflowRemarks?: string;
   reportRef?: number;
+}
+
+/**
+ * Fetches all active systemusers across Dataverse with full skipToken pagination (`maxPageSize: 5000`),
+ * removing the 100-row / 500-row ceiling for people pickers.
+ */
+export async function fetchAllActiveSystemUsers(): Promise<Array<{ value: string; label: string; email: string }>> {
+  try {
+    let res = await fetchAllDataversePages<any>(
+      (opts) => SystemusersService.getAll(opts),
+      {
+        filter: 'isdisabled eq false',
+        maxPageSize: 5000,
+        opName: 'SystemusersService.getAll(active)',
+      }
+    );
+    if (!res.success) {
+      res = await fetchAllDataversePages<any>(
+        (opts) => SystemusersService.getAll(opts),
+        { maxPageSize: 5000, opName: 'SystemusersService.getAll(allFallback)' }
+      );
+    }
+    const seen = new Set<string>();
+    const options: Array<{ value: string; label: string; email: string }> = [];
+    (res.data || []).forEach((u: any) => {
+      const id = extractCleanGuid(u.systemuserid || u.id);
+      const label = String(u.fullname || u.name || u.internalemailaddress || '').trim();
+      const email = String(u.internalemailaddress || u.domainname || '').trim();
+      if (!id || !label || seen.has(id)) return;
+      seen.add(id);
+      options.push({ value: id, label, email });
+    });
+    return options.sort((a, b) => a.label.localeCompare(b.label));
+  } catch (err) {
+    console.warn('[DataverseReportingService] Failed fetching all systemusers:', err);
+    return [];
+  }
 }
 
 const ISSUE_STATUS_TO_DATAVERSE_CODE: Record<string, number> = {
@@ -1634,7 +1677,33 @@ export async function resolveTargetOwnerForStatusAsync(
     if (!finalGuid && bizName && bizName !== 'Unassigned') {
       finalGuid = await resolveUserGuid({ name: bizName });
     }
-    const bizEmail = (issue as any)?.primaryBusinessOwnerEmail || (issue as any)?.businessContactEmail || (issue as any)?.businessEmail;
+    let bizEmail =
+      (issue as any)?.primaryBusinessOwnerEmail ||
+      (issue as any)?.businessContactEmail ||
+      (issue as any)?.businessEmail ||
+      '';
+    if (!bizEmail && (finalGuid || (bizName && bizName !== 'Unassigned'))) {
+      try {
+        const usersRes = await SystemusersService.getAll();
+        const usersList = extractDataverseArray(usersRes as any);
+        const matchedBiz = usersList.find((u: any) => {
+          const ug = extractCleanGuid(u.systemuserid || u.id).toLowerCase();
+          const fn = String(u.fullname || '').trim().toLowerCase();
+          return (
+            (finalGuid && ug === finalGuid.toLowerCase()) ||
+            (bizName && bizName !== 'Unassigned' && fn === bizName.trim().toLowerCase())
+          );
+        });
+        if (matchedBiz) {
+          bizEmail = matchedBiz.internalemailaddress || matchedBiz.domainname || '';
+          if (!finalGuid) {
+            finalGuid = extractCleanGuid(matchedBiz.systemuserid || matchedBiz.id);
+          }
+        }
+      } catch {
+        // ignore systemuser lookup notice
+      }
+    }
     return {
       ownerName: bizName,
       ownerGuid: finalGuid,
@@ -1707,6 +1776,71 @@ export async function resolveTargetOwnerForStatusAsync(
 }
 
 /**
+ * Resolves human-readable engagement name & issue title from hints, in-memory cache,
+ * or Dataverse lookups so notifications never surface raw GUIDs or placeholder labels.
+ */
+async function resolveNotificationDisplayNames(
+  engId?: string,
+  issueId?: string,
+  engNameHint?: string,
+  issueTitleHint?: string
+): Promise<{ engagementName: string; issueTitle: string }> {
+  const isGenericEng = !engNameHint || ['audit engagement', 'engagement'].includes(engNameHint.trim().toLowerCase());
+  const isGuidLike = (v?: string) => Boolean(v && /^[0-9a-f-]{32,38}$/i.test(v.replace(/[{}]/g, '').trim()));
+  let engagementName = !isGenericEng && !isGuidLike(engNameHint) ? engNameHint!.trim() : '';
+  let issueTitle = issueTitleHint && !isGuidLike(issueTitleHint) ? stripHtmlToText(issueTitleHint).trim() : '';
+
+  const cleanEng = extractCleanGuid(engId || '').toLowerCase();
+  const cleanIss = extractCleanGuid(issueId || '').toLowerCase();
+
+  if (_cachedReportingPayload?.jobs && (!engagementName || !issueTitle)) {
+    const matchedJob = _cachedReportingPayload.jobs.find(
+      (j: any) =>
+        (cleanEng && extractCleanGuid(j.id).toLowerCase() === cleanEng) ||
+        (engId && (j.id === engId || j.jobId === engId))
+    );
+    if (matchedJob) {
+      if (!engagementName) {
+        engagementName = matchedJob.engagementName || matchedJob.fileName || matchedJob.engagement || '';
+      }
+      if (!issueTitle && cleanIss && Array.isArray(matchedJob.issuesList)) {
+        const matchedIss = matchedJob.issuesList.find(
+          (i: any) => extractCleanGuid(i.id).toLowerCase() === cleanIss || i.id === issueId
+        );
+        if (matchedIss) {
+          issueTitle = stripHtmlToText(matchedIss.title || matchedIss.header || '');
+        }
+      }
+    }
+  }
+
+  if (!engagementName && isGuid(cleanEng)) {
+    try {
+      const engRes: any = await withTimeout(Iar_engagementsesService.get(cleanEng), 8000, 'Iar_engagementsesService.get(notif)');
+      const engData = engRes?.data || engRes;
+      engagementName = engData?.iar_engagementname || engData?.iar_name || '';
+    } catch {
+      // safe ignore
+    }
+  }
+
+  if (!issueTitle && isGuid(cleanIss)) {
+    try {
+      const issRes: any = await withTimeout(Iar_issuesesService.get(cleanIss), 8000, 'Iar_issuesesService.get(notif)');
+      const issData = issRes?.data || issRes;
+      issueTitle = stripHtmlToText(issData?.iar_issuetitle || issData?.iar_name || '');
+    } catch {
+      // safe ignore
+    }
+  }
+
+  return {
+    engagementName: engagementName || 'Audit Engagement',
+    issueTitle: issueTitle || 'Audit Finding',
+  };
+}
+
+/**
  * Creates an audit finding record in Dataverse (iar_issueses), logs the creation in iar_issuelogses,
  * and updates engagement reportstatus to 'Audit Report Inprogress' (822500001) if currently Not Started.
  */
@@ -1728,17 +1862,17 @@ export async function createDataverseIssue(
     currentUser
   );
 
-  // Build Dataverse record payload
+  // Build Dataverse record payload (do not fabricate optional narrative/taxonomy strings when blank)
   const newIssueRecord: any = {
     iar_issueid: issueNameCode,
     iar_issuetitle: input.title.trim(),
     iar_description: (input.description || input.originalIssue || input.title).trim(),
     iar_originalissue: (input.originalIssue || input.description || input.title).trim(),
-    iar_rootcause: (input.rootCause || `${input.issueCauseType || 'Process Gap'} identified during fieldwork.`).trim(),
-    iar_impact: (input.impact || `Operational risk categorized as ${input.criticality || 'Major'}.`).trim(),
-    iar_recommendation: (input.recommendation || 'Remediate identified control variance.').trim(),
+    iar_rootcause: (input.rootCause || '').trim(),
+    iar_impact: (input.impact || '').trim(),
+    iar_recommendation: (input.recommendation || '').trim(),
     iar_recommendationtitle: (input.recommendationTitle || '').trim(),
-    iar_recommendationdetails: (input.recommendationDetails || input.recommendation || 'Remediate identified control variance.').trim(),
+    iar_recommendationdetails: (input.recommendationDetails || input.recommendation || '').trim(),
     iar_noncompliancereferences: (input.nonComplianceReferences || 'Standard S-15: Operational Governance (STD-IAPP-S15)').trim(),
     iar_details: (input.details || '').trim(),
     iar_workflow: (input.workflow || '').trim(),
@@ -1845,14 +1979,15 @@ export async function createDataverseIssue(
   const createdId = createdIssueResult?.iar_issuesid || createdIssueResult?.id;
 
   // Step 1b: If findingOwnerIds are provided, insert child records into iar_issueownerses
-  if (createdId && Array.isArray(input.findingOwnerIds) && input.findingOwnerIds.length > 0) {
+  const cleanCreatedGuid = extractCleanGuid(createdId || '');
+  if (isGuid(cleanCreatedGuid) && Array.isArray(input.findingOwnerIds) && input.findingOwnerIds.length > 0) {
     for (let i = 0; i < input.findingOwnerIds.length; i++) {
       const ownerId = extractCleanGuid(input.findingOwnerIds[i]);
       if (isGuid(ownerId)) {
         try {
           await Iar_issueownersesService.create({
             iar_ioid: `IO-${Date.now().toString().slice(-6)}-${i + 1}`,
-            'iar_IssueID@odata.bind': `/iar_issueses(${createdId})`,
+            'iar_IssueID@odata.bind': `/iar_issueses(${cleanCreatedGuid})`,
             'iar_OwnerName@odata.bind': `/systemusers(${ownerId})`,
             iar_owneremail: '',
             statecode: 0,
@@ -1860,6 +1995,47 @@ export async function createDataverseIssue(
           });
         } catch (ioErr) {
           console.warn('[DataverseReportingService] Failed creating owner in iar_issueownerses:', ioErr);
+        }
+      }
+    }
+  }
+
+  // Step 1c: Persist secondary business owners (Supporting Contacts) in iar_issuebusinessownerses
+  const secondaryIds = Array.isArray(input.secondaryBusinessOwnerIds) && input.secondaryBusinessOwnerIds.length > 0
+    ? input.secondaryBusinessOwnerIds
+    : (Array.isArray(input.supportingContactIds) ? input.supportingContactIds : []);
+  if (isGuid(cleanCreatedGuid) && secondaryIds.length > 0) {
+    for (let i = 0; i < secondaryIds.length; i++) {
+      const secGuid = extractCleanGuid(secondaryIds[i]);
+      if (isGuid(secGuid)) {
+        try {
+          await Iar_issuebusinessownersesService.create({
+            iar_iboid: `IBO-${Date.now().toString().slice(-6)}-${i + 1}`,
+            'iar_IssueID@odata.bind': `/iar_issueses(${cleanCreatedGuid})`,
+            'iar_SecondaryOwner@odata.bind': `/systemusers(${secGuid})`,
+            iar_isdelegated: false,
+            statecode: 0 as any,
+            statuscode: 1 as any,
+          });
+        } catch (iboErr) {
+          console.warn('[DataverseReportingService] Failed creating secondary business owner in iar_issuebusinessownerses:', iboErr);
+        }
+      }
+    }
+  }
+
+  // Step 1d: Link AI generation session logs to created issue & mark status = 4 (Issue Created)
+  if (isGuid(cleanCreatedGuid) && Array.isArray(input.aiSessionLogIds) && input.aiSessionLogIds.length > 0) {
+    for (const rawAiLogId of input.aiSessionLogIds) {
+      const cleanAiLogGuid = extractCleanGuid(rawAiLogId);
+      if (isGuid(cleanAiLogGuid)) {
+        try {
+          await Iar_aiissuegeneratedlogsesService.update(cleanAiLogGuid, {
+            iar_aigenerationstatus: 4 as any, // Issue Created
+            'iar_IssueID@odata.bind': `/iar_issueses(${cleanCreatedGuid})`,
+          });
+        } catch (aiLinkErr) {
+          console.warn('[DataverseReportingService] Notice binding created issue to AI session log:', aiLinkErr);
         }
       }
     }
@@ -1892,6 +2068,8 @@ export async function createDataverseIssue(
   }
 
   // Step 3: Advance parent engagement status and handle late-added finding unbundling
+  const readyForDirectorSiblingIds: string[] = [];
+  const unbundledSiblingIds: string[] = [];
   if (cleanEngId.includes('-')) {
     try {
       const engRes: any = await Iar_engagementsesService.get(cleanEngId);
@@ -1899,7 +2077,7 @@ export async function createDataverseIssue(
       const currentReportStatus = engData?.iar_reportstatus;
 
       // If Not Started or Audit Report Completed, set/revert to Audit Report Inprogress (822500001)
-      if (currentReportStatus === 822500000 || currentReportStatus === 822500004) {
+      if (currentReportStatus === 822500000 || currentReportStatus === 822500004 || currentReportStatus === 822500002) {
         await Iar_engagementsesService.update(cleanEngId, {
           iar_reportstatus: 822500001 as any
         });
@@ -1909,7 +2087,7 @@ export async function createDataverseIssue(
       // transition any waiting sibling issues in Review Completed Manager (822500003) to Ready for Director Submission as well
       if (statusCode === 822500004) {
         const issuesRes: any = await Iar_issuesesService.getAll({
-          filter: `_iar_engagementid_value eq '${cleanEngId}' and statecode eq 0`
+          filter: `_iar_engagementid_value eq ${cleanEngId} and statecode eq 0`
         });
         const siblingList = extractDataverseArray(issuesRes as any);
         for (const sib of siblingList) {
@@ -1932,6 +2110,7 @@ export async function createDataverseIssue(
             await Iar_issuesesService.update(sibId, sibPatch).catch((e) =>
               console.warn(`Notice advancing sibling issue ${sibId} to Ready for Director Submission:`, e)
             );
+            readyForDirectorSiblingIds.push(extractCleanGuid(sibId) || sibId);
           }
         }
       }
@@ -1941,7 +2120,7 @@ export async function createDataverseIssue(
       // All existing active completed sibling issues revert to Review Completed Manager (822500003)
       if (currentReportStatus === 822500004 || currentReportStatus === 822500002) {
         const issuesRes: any = await Iar_issuesesService.getAll({
-          filter: `_iar_engagementid_value eq '${cleanEngId}' and statecode eq 0`
+          filter: `_iar_engagementid_value eq ${cleanEngId} and statecode eq 0`
         });
         const siblingList = extractDataverseArray(issuesRes as any);
         for (const sib of siblingList) {
@@ -1951,6 +2130,7 @@ export async function createDataverseIssue(
               iar_issuestatus: 822500003 as any, // Review Completed Manager
               iar_workflowremarks: 'Reverted to Review Completed Manager following addition of new finding'
             }).catch(e => console.warn(`Notice unbundling sibling issue ${sibId}:`, e));
+            unbundledSiblingIds.push(extractCleanGuid(sibId) || sibId);
           }
         }
       }
@@ -1959,11 +2139,21 @@ export async function createDataverseIssue(
     }
   }
 
-  // Step 4: Dispatch notification to the target queue owner if advancing past draft
-  if (targetOwner.ownerEmail && (rawStatus.includes('Pending') || rawStatus.includes('Review Completed'))) {
+  // Step 4: Dispatch notification to the target queue owner if advancing past draft (Submit)
+  const isDraftStatus =
+    rawStatus.toLowerCase().includes('in progress') ||
+    rawStatus.toLowerCase().includes('draft');
+  if (targetOwner.ownerEmail && !isDraftStatus) {
+    const { engagementName: resolvedEngName, issueTitle: resolvedIssTitle } =
+      await resolveNotificationDisplayNames(
+        cleanEngId,
+        createdId,
+        (input as any).engagementName,
+        input.title
+      );
     NotificationService.notifyQueueArrival({
-      issueTitle: input.title.trim(),
-      targetRole: targetOwner.ownerName || 'Auditor',
+      issueTitle: resolvedIssTitle,
+      targetRole: targetOwner.ownerName || 'Reviewer',
       track: input.function === 'FinOps' ? 'FinOps' : 'IT',
       statusLabel: rawStatus,
       recipientEmail: targetOwner.ownerEmail,
@@ -1971,6 +2161,8 @@ export async function createDataverseIssue(
       senderName: currentUser?.name || 'Auditor',
       senderGuid: currentUser?.userId,
       engagementId: cleanEngId,
+      engagementName: resolvedEngName,
+      issueId: createdId,
       remarks: input.workflowRemarks || `New ${input.function || 'IT'} finding authored by ${currentUser?.name || 'Auditor'}`
     }).catch(e => console.warn('Notice dispatching queue notification:', e));
   }
@@ -1988,18 +2180,18 @@ export async function createDataverseIssue(
     function: input.function === 'FinOps' ? 'FinOps' : 'IT',
     reportRef: input.reportRef || 1,
     reportReference: input.reportRef || 1,
-    testProcedureCode: input.testProcedureCode || 'TP-101',
-    testProcedureTitle: input.testProcedureTitle || 'Audit Procedure',
+    testProcedureCode: input.testProcedureCode || '',
+    testProcedureTitle: input.testProcedureTitle || '',
     testProcedureId: input.testProcedureId,
     originalIssue: (input.originalIssue || input.description || input.title).trim(),
     description: (input.description || input.originalIssue || input.title).trim(),
     issueNarrative: (input.description || input.originalIssue || input.title).trim(),
-    rootCause: (input.rootCause || `${input.issueCauseType || 'Process Gap'} identified during fieldwork.`).trim(),
+    rootCause: (input.rootCause || '').trim(),
     rootCauseType: input.issueCauseType,
-    impact: (input.impact || `Operational risk categorized as ${input.criticality || 'Major'}.`).trim(),
-    recommendation: (input.recommendation || 'Remediate identified control variance.').trim(),
+    impact: (input.impact || '').trim(),
+    recommendation: (input.recommendation || '').trim(),
     recommendationTitle: input.recommendationTitle || '',
-    recommendationDetails: input.recommendationDetails || input.recommendation || 'Remediate identified control variance.',
+    recommendationDetails: input.recommendationDetails || input.recommendation || '',
     nonComplianceReferences: (input.nonComplianceReferences || 'Standard S-15: Operational Governance (STD-IAPP-S15)').trim(),
     details: input.details || '',
     workflow: input.workflow || '',
@@ -2016,7 +2208,7 @@ export async function createDataverseIssue(
     primaryBusinessOwnerId: input.primaryBusinessOwnerId,
     primaryBusinessOwnerName: input.primaryBusinessOwnerName,
     businessContactName: input.primaryBusinessOwnerName,
-    accountableContact: input.primaryBusinessOwnerName || 'Business Owner',
+    accountableContact: input.primaryBusinessOwnerName || '',
     accountableFunction: input.accountableFunction,
     accountableProcessArea: input.accountableProcessArea,
     processArea: input.processArea,
@@ -2052,7 +2244,9 @@ export async function createDataverseIssue(
   return {
     ...createdIssueResult,
     currentOwner: targetOwner.ownerName,
-    issue: mappedUiIssue
+    issue: mappedUiIssue,
+    readyForDirectorSiblingIds,
+    unbundledSiblingIds,
   };
 }
 
@@ -2110,9 +2304,9 @@ export async function updateIssueCriticalityInDataverse(issueId: string, critica
 export async function updateDataverseIssueFields(
   issue: Issue,
   engagementId?: string,
-  options?: { includeStatus?: boolean }
+  options?: { includeStatus?: boolean; actorUser?: { userId?: string; name?: string; email?: string; role?: string } }
 ): Promise<void> {
-  const { cleanIssueGuid } = await resolveIssueGuidAndEngagementGuid(issue.id, engagementId || issue.engagementId);
+  const { cleanIssueGuid, cleanEngGuid } = await resolveIssueGuidAndEngagementGuid(issue.id, engagementId || issue.engagementId);
   if (!isGuid(cleanIssueGuid)) return;
 
   try {
@@ -2184,6 +2378,24 @@ export async function updateDataverseIssueFields(
       payload['iar_PrimaryBusinessOwner@odata.bind'] = `/systemusers(${pboGuid})`;
     }
 
+    // Bind Test Procedure lookup if testProcedureId is available (or resolved by code from cached job)
+    let resolvedProcGuid = extractCleanGuid((issue as any).testProcedureId);
+    if (!isGuid(resolvedProcGuid) && issue.testProcedureCode && _cachedReportingPayload?.jobs) {
+      const normEng = extractCleanGuid(engagementId || issue.engagementId || '').toLowerCase();
+      const job = _cachedReportingPayload.jobs.find(
+        (j: any) => extractCleanGuid(j.id).toLowerCase() === normEng
+      );
+      const matchedProc = job?.testProcedures?.find(
+        (tp: any) =>
+          (tp.code && tp.code === issue.testProcedureCode) ||
+          (tp.iar_procedurecode && tp.iar_procedurecode === issue.testProcedureCode)
+      );
+      if (matchedProc?.id) resolvedProcGuid = extractCleanGuid(matchedProc.id);
+    }
+    if (isGuid(resolvedProcGuid)) {
+      payload['iar_TestProcedure@odata.bind'] = `/iar_procedureses(${resolvedProcGuid})`;
+    }
+
     // Bind taxonomy fields dynamically to payload
     const bindTaxonomyToPayload = (bindKey: string, val?: string, masterKey?: string) => {
       if (!val || !val.trim()) return;
@@ -2216,6 +2428,34 @@ export async function updateDataverseIssueFields(
 
     if (Object.keys(payload).length > 0) {
       await Iar_issuesesService.update(cleanIssueGuid, payload);
+    }
+
+    // Write Field Edits / Draft Save log entry to iar_issuelogses when explicitly saving from Center Pane
+    if (options?.includeStatus) {
+      const actorGuid = await resolveUserGuid(options.actorUser);
+      const logPayload: any = {
+        iar_issuelogid: `LOG-${Date.now().toString().slice(-6)}`,
+        iar_modules: 822500001 as any, // Audit Report
+        iar_logtype: 3 as any, // Field Edits
+        iar_logsubtype: 8 as any, // Normal Field
+        iar_fieldreference: 'Draft Save',
+        iar_fromdata: '',
+        iar_todata: String(issue.status || ''),
+        iar_workflowremarks: issue.workflowRemarks || `Draft saved by ${options.actorUser?.name || 'Auditor'}`,
+        iar_loggeddatetime: new Date().toISOString(),
+        'iar_IssueID@odata.bind': `/iar_issueses(${cleanIssueGuid})`,
+        statecode: 0 as any,
+        statuscode: 1 as any,
+      };
+      if (isGuid(cleanEngGuid)) {
+        logPayload['iar_EngagementID@odata.bind'] = `/iar_engagementses(${cleanEngGuid})`;
+      }
+      if (isGuid(actorGuid)) {
+        logPayload['iar_LoggedBy@odata.bind'] = `/systemusers(${actorGuid})`;
+      }
+      await Iar_issuelogsesService.create(logPayload).catch((logErr) =>
+        console.warn('[DataverseReportingService] Notice creating Draft Save log in iar_issuelogses:', logErr)
+      );
     }
   } catch (err) {
     console.warn('[DataverseReportingService] Notice updating issue fields on iar_issueses:', err);
@@ -2691,7 +2931,13 @@ export async function fetchCommentsForIssue(issueId: string, engagementId?: stri
  * Creates a new field-level comment record in iar_issuecommentses table.
  */
 export async function createDataverseComment(
-  commentData: Partial<IssueComment> & { engagementId?: string; authorEmail?: string }
+  commentData: Partial<IssueComment> & {
+    engagementId?: string;
+    authorEmail?: string;
+    taggedUserEmail?: string;
+    engagementName?: string;
+    issueTitle?: string;
+  }
 ): Promise<IssueComment> {
   const cleanIssueId = (commentData.issueId || '').replace(/[{}]/g, '').toLowerCase().trim();
   const cleanEngId = (commentData.engagementId || '').replace(/[{}]/g, '').toLowerCase().trim();
@@ -2763,6 +3009,7 @@ export async function createDataverseComment(
   // 3. Resolve author user GUID
   let resolvedAuthorGuid = isGuid(commentData.authorId) ? extractCleanGuid(commentData.authorId) : '';
   let resolvedTaggedGuid = isGuid(commentData.taggedUserId) ? extractCleanGuid(commentData.taggedUserId) : '';
+  let resolvedTaggedEmail = (commentData.taggedUserEmail || '').trim().toLowerCase();
 
   try {
     const usersRes = await SystemusersService.getAll();
@@ -2786,22 +3033,26 @@ export async function createDataverseComment(
       }
     }
 
-    if (commentData.taggedUserId || commentData.taggedUserName) {
-      if (!resolvedTaggedGuid) {
-        const tagNameToMatch = (commentData.taggedUserName || '').toLowerCase().trim();
-        const tagIdToMatch = (commentData.taggedUserId || '').toLowerCase().trim();
-        const matchedTag = usersList.find((u: any) => {
-          const ug = extractCleanGuid(u.systemuserid || u.id);
-          const em = String(u.internalemailaddress || '').toLowerCase().trim();
-          const fn = String(u.fullname || '').toLowerCase().trim();
-          return (
-            ug === tagIdToMatch ||
-            em === tagIdToMatch ||
-            (tagNameToMatch && (fn === tagNameToMatch || fn.includes(tagNameToMatch.split(' ')[0])))
-          );
-        });
-        if (matchedTag) {
+    if (commentData.taggedUserId || commentData.taggedUserName || resolvedTaggedEmail) {
+      const tagNameToMatch = (commentData.taggedUserName || '').toLowerCase().trim();
+      const tagIdToMatch = (resolvedTaggedGuid || commentData.taggedUserId || '').toLowerCase().trim();
+      const matchedTag = usersList.find((u: any) => {
+        const ug = extractCleanGuid(u.systemuserid || u.id);
+        const em = String(u.internalemailaddress || '').toLowerCase().trim();
+        const fn = String(u.fullname || '').toLowerCase().trim();
+        return (
+          (tagIdToMatch && ug === tagIdToMatch) ||
+          (resolvedTaggedEmail && em === resolvedTaggedEmail) ||
+          (tagIdToMatch && em === tagIdToMatch) ||
+          (tagNameToMatch && fn === tagNameToMatch)
+        );
+      });
+      if (matchedTag) {
+        if (!resolvedTaggedGuid) {
           resolvedTaggedGuid = extractCleanGuid(matchedTag.systemuserid || matchedTag.id);
+        }
+        if (!resolvedTaggedEmail) {
+          resolvedTaggedEmail = String(matchedTag.internalemailaddress || '').trim().toLowerCase();
         }
       }
     }
@@ -2855,6 +3106,34 @@ export async function createDataverseComment(
 
       // Also sync into mock provider cache so in-memory store remains updated
       mockDataverseProvider.addComment(savedComment);
+
+      // Dispatch @mention notification in Dataverse iar_usernotificationses for tagged user
+      const isSelfMention =
+        Boolean(resolvedTaggedEmail && commentData.authorEmail && resolvedTaggedEmail === commentData.authorEmail.trim().toLowerCase());
+      if (resolvedTaggedEmail && !isSelfMention) {
+        resolveNotificationDisplayNames(
+          resolvedEngagementGuid,
+          resolvedIssueGuid,
+          commentData.engagementName,
+          commentData.issueTitle
+        )
+          .then(({ engagementName, issueTitle }) =>
+            NotificationService.notifyCommentMention({
+              taggedUserEmail: resolvedTaggedEmail,
+              taggedUserGuid: resolvedTaggedGuid || undefined,
+              commentText: (commentData.content || '').trim(),
+              senderName: commentData.authorName || 'Auditor',
+              senderGuid: resolvedAuthorGuid || undefined,
+              engagementId: resolvedEngagementGuid,
+              engagementName,
+              issueId: resolvedIssueGuid,
+              issueTitle,
+              commentId: createdId,
+              fieldKey: commentData.fieldKey,
+            })
+          )
+          .catch((e) => console.warn('[DataverseReportingService] Notice dispatching comment mention notification:', e));
+      }
 
       return savedComment;
     } catch (err) {
@@ -3681,17 +3960,37 @@ export async function callBackIssue(
     }
   }
 
+  const targetCallbackIssue = (allEngagementIssues || []).find(
+    (i) => i.id === issueId || extractCleanGuid(i.id).toLowerCase() === cleanIssueGuid.toLowerCase()
+  );
+  const { engagementName: cbEngName, issueTitle: cbIssueTitle } = await resolveNotificationDisplayNames(
+    cleanEngGuid || engagementId,
+    cleanIssueGuid || issueId,
+    (targetCallbackIssue as any)?.engagementName,
+    targetCallbackIssue?.title
+  );
+
   // Notify calling user / previous reviewer
   if (callerUser?.email) {
     NotificationService.createNotification({
-      title: `Issue Called Back · ${targetInfo.statusText}`,
-      message: `You called back "${cleanIssueGuid}" to your review queue (${targetInfo.statusText}).`,
+      title: `${cbEngName} · ${cbIssueTitle}`,
+      message: `Issue "${cbIssueTitle}" called back to ${targetInfo.statusText}.`,
       workflowRemarks: reason,
       type: 'queue_transition',
       severity: 'info',
       recipientEmail: callerUser.email,
+      recipientGuid: cleanCallerUserGuid || undefined,
+      senderName: callerName,
+      senderGuid: cleanCallerUserGuid || undefined,
       engagementGuid: cleanEngGuid,
+      engagementName: cbEngName,
       issueGuid: cleanIssueGuid,
+      issueTitle: cbIssueTitle,
+      navigationContext: {
+        engagementId: cleanEngGuid || engagementId,
+        issueId: cleanIssueGuid || issueId,
+        tab: 'workpaper',
+      },
     }).catch((e) => console.warn('[DataverseReportingService] Notice creating callback notification:', e));
   }
 
@@ -3908,19 +4207,32 @@ export async function sendToPeer(
     }
   }
 
-  // Notify the recipient
+  // Notify the recipient with resolved engagement name, finding title, and function track
   if (recipient?.email) {
+    const targetSentIssue = (allEngagementIssues || []).find(
+      (i) => i.id === issueId || extractCleanGuid(i.id).toLowerCase() === cleanIssueGuid.toLowerCase()
+    );
+    const { engagementName: stEngName, issueTitle: stIssueTitle } = await resolveNotificationDisplayNames(
+      cleanEngGuid || engagementId,
+      cleanIssueGuid || issueId,
+      (targetSentIssue as any)?.engagementName,
+      targetSentIssue?.title
+    );
+    const rawFn = String((targetSentIssue as any)?.function || (targetSentIssue as any)?.tech || '').toUpperCase();
+    const resolvedTrack = rawFn.includes('FIN') ? 'FinOps' : 'IT';
     NotificationService.notifyQueueArrival({
       engagementId: cleanEngGuid || engagementId,
-      engagementName: 'Audit Engagement',
+      engagementName: stEngName,
       issueId: cleanIssueGuid || issueId,
-      issueTitle: cleanIssueGuid || 'Audit Finding',
+      issueTitle: stIssueTitle,
       recipientEmail: recipient.email,
+      recipientGuid: cleanRecipientGuid || undefined,
       targetRole: targetInfo.statusText,
-      track: 'IT',
+      track: resolvedTrack,
       statusLabel: targetInfo.statusText,
       remarks: remarks || `Handed over by ${senderName}`,
       senderName,
+      senderGuid: cleanSenderUserGuid || undefined,
     }).catch((e) => console.warn('[DataverseReportingService] Notice notifying recipient on sendToPeer:', e));
   }
 
@@ -4281,17 +4593,25 @@ export async function advanceIssueWorkflow(
       console.info(`[DataverseReportingService] Successfully created workflow submit audit log in iar_issuelogses`);
 
       if (targetOwner.ownerEmail) {
+        const { engagementName: advEngName, issueTitle: advIssTitle } = await resolveNotificationDisplayNames(
+          cleanEngGuid || engagementId,
+          cleanIssueGuid || issueId,
+          (currentIssue as any)?.engagementName,
+          currentIssue?.title
+        );
         NotificationService.notifyQueueArrival({
           engagementId: cleanEngGuid || engagementId || '',
-          engagementName: (currentIssue as any)?.engagementName || 'Audit Engagement',
+          engagementName: advEngName,
           issueId: cleanIssueGuid || issueId,
-          issueTitle: stripHtmlToText(currentIssue?.title) || 'Audit Finding',
+          issueTitle: advIssTitle,
           recipientEmail: targetOwner.ownerEmail,
+          recipientGuid: targetOwner.ownerGuid || undefined,
           targetRole: targetInfo.statusText,
           track: ((currentIssue as any)?.function === 822500000 || (currentIssue as any)?.track === 'IT' || (currentIssue as any)?.function === 'IT') ? 'IT' : 'FinOps',
           statusLabel: targetInfo.statusText,
           remarks: persistedRemarks,
           senderName: actorName,
+          senderGuid: cleanUserGuid || undefined,
         }).catch((e) => console.warn('[DataverseReportingService] Failed to notify queue arrival:', e));
       }
     } catch (err: any) {
@@ -4626,11 +4946,17 @@ export async function saveBusinessResponseOnBehalf(
         );
 
         if (nextOwner?.ownerEmail) {
+          const { engagementName: bizEngName, issueTitle: bizIssTitle } = await resolveNotificationDisplayNames(
+            cleanEngGuid || engagementId,
+            cleanIssueGuid || issueId,
+            (currentIssue as any)?.engagementName,
+            currentIssue?.title
+          );
           NotificationService.notifyBusinessResponse({
             engagementId: cleanEngGuid || engagementId,
-            engagementName: (currentIssue as any)?.engagementName || 'Audit Engagement',
+            engagementName: bizEngName,
             issueId: cleanIssueGuid || issueId,
-            issueTitle: stripHtmlToText(currentIssue?.title) || 'Audit Finding',
+            issueTitle: bizIssTitle,
             managerEmail: nextOwner.ownerEmail,
             businessContactName: `${actorName} (On Behalf)`,
             managementResponse: responsePayload.businessManagementResponse.trim(),
@@ -4713,6 +5039,32 @@ export async function signOffAuditReport(
     } catch (err) {
       console.warn(`[DataverseReportingService] Failed updating iar_engagementses report status:`, err);
     }
+  }
+
+  // 3. Dispatch Audit Report Milestone notification to all assigned engagement team members
+  const recipientEmails = Array.from(
+    new Set(
+      (assignedUsers || [])
+        .map((u: any) => String(u?.email || '').trim().toLowerCase())
+        .filter(Boolean)
+    )
+  );
+  if (recipientEmails.length > 0) {
+    const cleanActorGuid = await resolveUserGuid(user);
+    const { engagementName: signOffEngName } = await resolveNotificationDisplayNames(
+      cleanEngGuid || engagementId,
+      undefined,
+      (issues?.[0] as any)?.engagementName
+    );
+    NotificationService.notifyReportMilestone({
+      engagementId: cleanEngGuid || engagementId,
+      engagementName: signOffEngName,
+      milestoneType: 'audit_report_completed',
+      recipientEmails,
+      senderName: `${actorName} (${actorRole})`,
+      senderGuid: cleanActorGuid || undefined,
+      remarks: remarks || `Audit Report officially completed and signed off by ${actorName} (${actorRole})`,
+    }).catch((e) => console.warn('[DataverseReportingService] Failed to notify report sign-off milestone:', e));
   }
 
   return {

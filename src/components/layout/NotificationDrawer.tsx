@@ -13,6 +13,7 @@ import {
 import { useNotifications } from '../../services/hooks/useNotifications';
 import { useNavigation } from '../../context/NavigationContext';
 import { useEngagement } from '../../context/EngagementContext';
+import { extractCleanGuid, getCachedReportingPayload } from '../../services/dataverseReportingService';
 import type { IARNotification, NotificationType } from '../../types/notification';
 
 type FilterTab = 'all' | 'unread' | 'mentions';
@@ -24,7 +25,7 @@ export const NotificationDrawer: React.FC = () => {
 
   const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications(30000);
   const { setCurrentPhase } = useNavigation();
-  const { setSelectedEngagementId, setActiveReportingView, setSelectedIssueId } = useEngagement();
+  const { setSelectedEngagementId, setActiveReportingView, setSelectedIssueId, setActiveEngagement } = useEngagement();
 
   // Close flyout when clicking outside
   useEffect(() => {
@@ -49,7 +50,7 @@ export const NotificationDrawer: React.FC = () => {
   }, [notifications, activeTab]);
 
   const mentionsCount = useMemo(
-    () => notifications.filter(n => n.type === 'comment_mention' && !n.isRead).length,
+    () => notifications.filter(n => n.type === 'comment_mention').length,
     [notifications]
   );
 
@@ -66,6 +67,16 @@ export const NotificationDrawer: React.FC = () => {
 
     if (targetEngagementId) {
       setCurrentPhase('reporting');
+      const cached = getCachedReportingPayload();
+      const cleanTargetEng = extractCleanGuid(targetEngagementId).toLowerCase();
+      const matchedJob = cached?.jobs?.find(
+        (j: any) =>
+          (cleanTargetEng && extractCleanGuid(j.id).toLowerCase() === cleanTargetEng) ||
+          j.id === targetEngagementId
+      );
+      if (matchedJob) {
+        setActiveEngagement(matchedJob);
+      }
       setSelectedEngagementId(targetEngagementId);
 
       if (targetTab === 'executive') {

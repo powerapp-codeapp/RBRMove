@@ -179,8 +179,9 @@ export const AuditReportStudioView: React.FC = () => {
           if (autoSelectedEngRef.current !== engId) {
             autoSelectedEngRef.current = engId;
             const preferredId =
-              contextSelectedIssueId && sequenced.some((i) => i.id === contextSelectedIssueId)
-                ? contextSelectedIssueId
+              contextSelectedIssueId &&
+              sequenced.some((i) => i.id === contextSelectedIssueId || extractCleanGuid(i.id).toLowerCase() === extractCleanGuid(contextSelectedIssueId).toLowerCase())
+                ? (sequenced.find((i) => i.id === contextSelectedIssueId || extractCleanGuid(i.id).toLowerCase() === extractCleanGuid(contextSelectedIssueId).toLowerCase())?.id || sequenced[0].id)
                 : sequenced[0].id;
             setSelectedIssueId((prev) => prev || preferredId);
             if (contextSelectedIssueId && preferredId === contextSelectedIssueId) {
@@ -376,10 +377,13 @@ export const AuditReportStudioView: React.FC = () => {
       : pendingIssueUpdateRef.current;
     pendingIssueUpdateRef.current = null;
     if (target?.issue) {
-      await updateDataverseIssueFields(target.issue, target.engId, { includeStatus }).catch(() => { });
+      await updateDataverseIssueFields(target.issue, target.engId, {
+        includeStatus,
+        actorUser: currentUser,
+      }).catch(() => { });
       setPersistedSaveTick((t) => t + 1);
     }
-  }, [selectedEngagementId, activeEngagement]);
+  }, [selectedEngagementId, activeEngagement, currentUser]);
 
   // Flush any buffered edits on unmount or engagement change
   useEffect(() => {
@@ -1189,20 +1193,17 @@ export const AuditReportStudioView: React.FC = () => {
         jobId: engId,
         engagementId: engId,
         title: newIssueData.title || 'New Audit Finding',
-        testProcedureCode: newIssueData.testProcedureCode || 'TP-101',
+        testProcedureCode: newIssueData.testProcedureCode || '',
         criticality: (newIssueData.criticality || '') as any,
         status: targetStatus,
         currentLevel: targetStatus,
         currentOwner: created?.currentOwner || fallbackOwner,
-        issueNarrative:
-          (newIssueData as any).issueNarrative || 'Initial observations documented during field testing.',
-        rootCause: (newIssueData as any).rootCause || 'Under investigation.',
-        impact: (newIssueData as any).impact || 'Under assessment.',
-        recommendation: (newIssueData as any).recommendation || 'Standardize monitoring controls.',
-        accountableContact: (newIssueData as any).accountableContact || 'Business Owner',
-        agreedRemediationDate:
-          (newIssueData as any).agreedRemediationDate ||
-          new Date(Date.now() + 90 * 86400000).toISOString().split('T')[0],
+        issueNarrative: (newIssueData as any).issueNarrative || '',
+        rootCause: (newIssueData as any).rootCause || '',
+        impact: (newIssueData as any).impact || '',
+        recommendation: (newIssueData as any).recommendation || '',
+        accountableContact: (newIssueData as any).accountableContact || '',
+        agreedRemediationDate: (newIssueData as any).agreedRemediationDate || '',
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         activeAiVersionNumber: newIssueData.activeAiVersionNumber || 1,
@@ -1211,20 +1212,38 @@ export const AuditReportStudioView: React.FC = () => {
         ...newIssueData,
       };
 
-      const syncedCurrentActive =
-        issueToAdd.status === ('Ready for Director Submission' as any)
-          ? currentActiveIssues.map((sib) =>
-              sib.status === ('Review Completed Manager' as any) ||
-              sib.status === ('Manager Completed (Waiting for Other Issues)' as any)
-                ? {
-                    ...sib,
-                    status: 'Ready for Director Submission' as any,
-                    currentLevel: 'Ready for Director Submission',
-                    currentOwner: resolveRoleOwner('manager') || sib.currentOwner,
-                  }
-                : sib
-            )
-          : currentActiveIssues;
+      const unbundledSet = new Set(
+        (created?.unbundledSiblingIds || []).map((id: string) => id.toLowerCase())
+      );
+      const readyForDirSet = new Set(
+        (created?.readyForDirectorSiblingIds || []).map((id: string) => id.toLowerCase())
+      );
+
+      const syncedCurrentActive = currentActiveIssues.map((sib) => {
+        const sibId = String(sib.id || '').replace(/[{}]/g, '').toLowerCase();
+        if (unbundledSet.has(sibId)) {
+          return {
+            ...sib,
+            status: 'Review Completed Manager' as any,
+            currentLevel: 'Review Completed Manager',
+            currentOwner: resolveRoleOwner('manager') || sib.currentOwner,
+          };
+        }
+        if (
+          readyForDirSet.has(sibId) ||
+          (issueToAdd.status === ('Ready for Director Submission' as any) &&
+            (sib.status === ('Review Completed Manager' as any) ||
+              sib.status === ('Manager Completed (Waiting for Other Issues)' as any)))
+        ) {
+          return {
+            ...sib,
+            status: 'Ready for Director Submission' as any,
+            currentLevel: 'Ready for Director Submission',
+            currentOwner: resolveRoleOwner('manager') || sib.currentOwner,
+          };
+        }
+        return sib;
+      });
 
       const { nextActiveIssues } = insertIssueIntoCriticalityBucket(syncedCurrentActive, issueToAdd);
       const newIssues = [...nextActiveIssues, ...currentExcludedIssues];
@@ -1241,7 +1260,7 @@ export const AuditReportStudioView: React.FC = () => {
         } as any);
       }
 
-      const isSubmitted = statusAction === 'submit' || (issueToAdd.status && !issueToAdd.status.includes('Draft') && !issueToAdd.status.includes('Staff'));
+      const isSubmitted = statusAction === 'submit';
       setToastMessage({
         title: isSubmitted ? 'Finding Submitted Successfully' : 'Finding Saved as Draft',
         message: `Finding #${issueToAdd.id} (${stripHtmlToText(issueToAdd.title)}) recorded in Dataverse report.`,
@@ -1273,6 +1292,9 @@ export const AuditReportStudioView: React.FC = () => {
         authorEmail: currentUser?.email,
         taggedUserId: taggedUser?.userId,
         taggedUserName: taggedUser?.name,
+        taggedUserEmail: (taggedUser as any)?.email,
+        engagementName: (activeEngagement as any)?.engagementName || activeEngagement?.engagement || (activeEngagement as any)?.fileName,
+        issueTitle: selectedIssue.title,
       });
 
       setComments((prev) => [...prev, newComment]);

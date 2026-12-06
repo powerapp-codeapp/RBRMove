@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { GuidelinesDrawer } from './GuidelinesDrawer';
 import { getRoleDetails, getUserRoleOnEngagement } from '../utils/reportingWorkflowEngine';
 import {
@@ -13,9 +13,12 @@ import { SharedConfirmDialog, SharedToast } from '../../../components/shared';
 import { AIIssueGenerationService } from '../../../generated/services/AIIssueGenerationService';
 import { Iar_aiissuegeneratedlogsesService } from '../../../generated/services/Iar_aiissuegeneratedlogsesService';
 import { Iar_aigeneratedfieldlogsesService } from '../../../generated/services/Iar_aigeneratedfieldlogsesService';
-import { SystemusersService } from '../../../generated/services/SystemusersService';
+import { Iar_aigeneratedfieldeditlogsesService } from '../../../generated/services/Iar_aigeneratedfieldeditlogsesService';
 import { useTaxonomies } from '../../../services/taxonomyService';
-import { fetchProceduresForEngagement } from '../../../services/dataverseReportingService';
+import {
+  fetchProceduresForEngagement,
+  fetchAllActiveSystemUsers,
+} from '../../../services/dataverseReportingService';
 
 // Subcomponents
 import {
@@ -146,32 +149,17 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     return defaultFunction;
   }, [job, currentUser, userRole, defaultFunction]);
 
-  // Live System Users for Primary Business Owner (no hardcoded fallback names)
-  const [systemUsers, setSystemUsers] = useState<Array<{ value: string; label: string }>>([]);
+  // Live System Users for Primary/Secondary Business Owners (full paginated fetch, no hardcoded fallbacks)
+  const [systemUsers, setSystemUsers] = useState<Array<{ value: string; label: string; email?: string }>>([]);
 
   useEffect(() => {
     if (!open) return;
     let isSubscribed = true;
 
-    SystemusersService.getAll({ top: 100 })
-      .then((res: any) => {
+    fetchAllActiveSystemUsers()
+      .then((userOpts) => {
         if (!isSubscribed) return;
-        const arr = Array.isArray(res?.data)
-          ? res.data
-          : Array.isArray(res?.value)
-          ? res.value
-          : Array.isArray(res)
-          ? res
-          : [];
-        if (arr.length > 0) {
-          const userOpts = arr.map((u: any) => ({
-            value: u.systemuserid || u.id,
-            label: u.fullname || u.name || u.internalemailaddress || 'Corporate User',
-          }));
-          setSystemUsers(userOpts);
-        } else {
-          setSystemUsers([]);
-        }
+        setSystemUsers(userOpts);
       })
       .catch(() => {
         if (isSubscribed) {
@@ -292,14 +280,12 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   }, [getTaxonomyOpts, repeatFinding]);
 
   const soxReportableOptions = useMemo(() => {
-    const opts = getTaxonomyOpts('SOX_REPORTABLE');
-    if (opts && opts.length > 0) return opts;
-    return [
-      { value: 'Yes', label: 'Yes' },
-      { value: 'No', label: 'No' },
-      { value: 'TBD', label: 'TBD' }
-    ];
-  }, [getTaxonomyOpts]);
+    const opts = getTaxonomyOpts('SR');
+    if (soxReportable && !opts.some((o) => o.value === soxReportable)) {
+      return [{ value: soxReportable, label: soxReportable }, ...opts];
+    }
+    return opts;
+  }, [getTaxonomyOpts, soxReportable]);
 
   const itAssetAccountableSectorOptions = useMemo(() => {
     const opts = getTaxonomyOpts('IT_ASSET_ACCOUNTABLE_SECTOR');
@@ -349,6 +335,80 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [currentVersionNumber, setCurrentVersionNumber] = useState(1);
   const [aiSessionLogId, setAiSessionLogId] = useState<string>('');
+  const aiSessionLogIdsRef = useRef<string[]>([]);
+  const aiFieldLogIdsRef = useRef<Partial<Record<keyof AiFields, string>>>({});
+  const candidateFieldLogIdsRef = useRef<Partial<Record<keyof AiFields, string>>>({});
+  const previousFieldLogIdsRef = useRef<Partial<Record<keyof AiFields, string>>>({});
+  const baselineAiDataRef = useRef<AiFields | null>(null);
+  const candidateBaselineRef = useRef<AiFields | null>(null);
+  const fieldEditTypeRef = useRef<Partial<Record<keyof AiFields, 2 | 3 | 4>>>({});
+  const hasSavedIssueRef = useRef<boolean>(false);
+
+  const AI_FIELD_ENUM: Array<{ key: keyof AiFields; num: 1 | 2 | 3 | 4 | 5 | 6 }> = [
+    { key: 'updatedIssueHeader', num: 1 },
+    { key: 'description', num: 2 },
+    { key: 'rootCause', num: 3 },
+    { key: 'impact', num: 4 },
+    { key: 'recommendation', num: 5 },
+    { key: 'nonComplianceReferences', num: 6 },
+  ];
+
+  const buildAdditionalInfoPayload = (includeRemarks?: boolean): string =>
+    JSON.stringify({
+      criticality,
+      processArea,
+      issueCauseType,
+      soxReportable,
+      repeatFinding,
+      accountableFunction,
+      issueType,
+      issueSource,
+      keyTheme,
+      impactedRegion,
+      impactedSector,
+      impactedMrc,
+      itAssetAccountableSector,
+      quarterImpacted,
+      primaryBusinessOwner,
+      secondaryBusinessOwners,
+      initialAgreedRemediationDate,
+      revisedRemediationDate,
+      ...(includeRemarks ? { remarks: fieldRemarks } : {}),
+      created_by: currentUser?.email || currentUser?.name || userRole || '',
+      created_on: new Date().toISOString(),
+    });
+
+  const persistAiFieldLogSnapshots = async (
+    parentLogGuid: string,
+    fields: AiFields
+  ): Promise<Partial<Record<keyof AiFields, string>>> => {
+    const createdMap: Partial<Record<keyof AiFields, string>> = {};
+    if (!parentLogGuid) return createdMap;
+    try {
+      for (const item of AI_FIELD_ENUM) {
+        const fldRes: any = await Iar_aigeneratedfieldlogsesService.create({
+          iar_aigeneratedfieldlogid: `FLD-${Date.now().toString().slice(-6)}-${item.num}`,
+          iar_aigeneratedtext: fields[item.key] || '',
+          iar_fieldname: item.num as any,
+          iar_remark: fieldRemarks[item.key] || '',
+          'iar_AIGenerationID@odata.bind': `/iar_aiissuegeneratedlogses(${parentLogGuid})`,
+          statecode: 0 as any,
+          statuscode: 1 as any,
+        });
+        const newFldId = fldRes?.data?.iar_aigeneratedfieldlogsid;
+        if (newFldId) {
+          createdMap[item.key] = String(newFldId).replace(/[{}]/g, '').trim();
+        }
+      }
+
+      await Iar_aiissuegeneratedlogsesService.update(parentLogGuid, {
+        iar_aigenerationstatus: 2 as any,
+      });
+    } catch (fldErr) {
+      console.warn('[CreateIssueDialog] Logging field snapshots encountered error:', fldErr);
+    }
+    return createdMap;
+  };
 
   // Active AI Generated Fields (All 6 Fields)
   const [aiData, setAiData] = useState<AiFields>({
@@ -621,6 +681,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
 
     const logGenId = `GEN-${Date.now().toString().slice(-6)}`;
     let createdParentLogId = '';
+    const additionalInfoJson = buildAdditionalInfoPayload(false);
 
     // Step 1: Create parent log row in iar_aiissuegeneratedlogses (Pending)
     try {
@@ -632,17 +693,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         iar_versionnumber: 1,
         iar_function: selectedFunction === 'IT' ? 822500000 : 822500001,
         iar_originalissue: originalIssue.trim(),
-        iar_additionalinformation: JSON.stringify({
-          criticality,
-          processArea,
-          issueCauseType,
-          soxReportable,
-          repeatFinding,
-          accountableFunction,
-          impactedRegion,
-          impactedSector,
-          impactedMrc,
-        }),
+        iar_additionalinformation: additionalInfoJson,
         'iar_EngagementID@odata.bind': cleanEngId.includes('-')
           ? `/iar_engagementses(${cleanEngId})`
           : (undefined as any),
@@ -651,8 +702,11 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       } as any);
 
       if (parentLogRes?.data?.iar_aiissuegeneratedlogsid) {
-        createdParentLogId = parentLogRes.data.iar_aiissuegeneratedlogsid;
+        createdParentLogId = String(parentLogRes.data.iar_aiissuegeneratedlogsid).replace(/[{}]/g, '').trim();
         setAiSessionLogId(createdParentLogId);
+        if (!aiSessionLogIdsRef.current.includes(createdParentLogId)) {
+          aiSessionLogIdsRef.current.push(createdParentLogId);
+        }
       }
     } catch (logErr) {
       console.warn('[CreateIssueDialog] Log initialization in Dataverse had error, proceeding with flow:', logErr);
@@ -670,13 +724,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         boolean: selectedFunction === 'IT',
         text_4: originalIssue.trim(),
         text_5: 'Generation',
-        text_7: JSON.stringify({
-          criticality,
-          processArea,
-          issueCauseType,
-          soxReportable,
-          accountableFunction,
-        }),
+        text_7: additionalInfoJson,
       });
 
       if (flowRes?.data?.generateoutput) {
@@ -715,50 +763,10 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     }
 
     // Step 4: Record 6 field snapshots in iar_aigeneratedfieldlogses
-    if (createdParentLogId) {
-      try {
-        const fieldSnapshots = [
-          { name: 1, text: synthesizedResult.updatedIssueHeader },
-          { name: 2, text: synthesizedResult.description },
-          { name: 3, text: synthesizedResult.rootCause },
-          { name: 4, text: synthesizedResult.impact },
-          { name: 5, text: synthesizedResult.recommendation },
-          { name: 6, text: synthesizedResult.nonComplianceReferences },
-        ];
-
-        for (const snap of fieldSnapshots) {
-          await Iar_aigeneratedfieldlogsesService.create({
-            iar_aigeneratedfieldlogid: `FLD-${Date.now().toString().slice(-6)}-${snap.name}`,
-            iar_aigeneratedtext: snap.text,
-            iar_fieldname: snap.name as any,
-            iar_remark:
-              fieldRemarks[
-                snap.name === 1
-                  ? 'updatedIssueHeader'
-                  : snap.name === 2
-                  ? 'description'
-                  : snap.name === 3
-                  ? 'rootCause'
-                  : snap.name === 4
-                  ? 'impact'
-                  : snap.name === 5
-                  ? 'recommendation'
-                  : 'nonComplianceReferences'
-              ] || '',
-            'iar_AIGenerationID@odata.bind': `/iar_aiissuegeneratedlogses(${createdParentLogId})`,
-            statecode: 0 as any,
-            statuscode: 1 as any,
-          });
-        }
-
-        // Update parent log status to Success (2)
-        await Iar_aiissuegeneratedlogsesService.update(createdParentLogId, {
-          iar_aigenerationstatus: 2 as any,
-        });
-      } catch (fldErr) {
-        console.warn('[CreateIssueDialog] Logging field snapshots encountered error:', fldErr);
-      }
-    }
+    const fldMap = await persistAiFieldLogSnapshots(createdParentLogId, synthesizedResult);
+    aiFieldLogIdsRef.current = fldMap;
+    baselineAiDataRef.current = { ...synthesizedResult };
+    fieldEditTypeRef.current = {};
 
     setAiData(synthesizedResult);
     setIsAiGenerated(true);
@@ -779,8 +787,42 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const handleRegenerateAi = async () => {
     setIsAiLoading(true);
     setPreviousAiData({ ...aiData });
+    previousFieldLogIdsRef.current = { ...aiFieldLogIdsRef.current };
 
     const nextVer = currentVersionNumber + 1;
+    const regenGenId = `REG-${Date.now().toString().slice(-6)}`;
+    let createdRegenLogId = '';
+    const additionalInfoJson = buildAdditionalInfoPayload(true);
+
+    // Step 1: Create parent Regeneration log row in iar_aiissuegeneratedlogses (Pending)
+    try {
+      const cleanEngId = (engagementId || '').replace(/[{}]/g, '').trim();
+      const regenLogRes: any = await Iar_aiissuegeneratedlogsesService.create({
+        iar_aigenerationid: regenGenId,
+        iar_aigenerationstatus: 1 as any, // Pending
+        iar_type: 822500001 as any, // Regeneration
+        iar_versionnumber: nextVer,
+        iar_function: selectedFunction === 'IT' ? 822500000 : 822500001,
+        iar_originalissue: originalIssue.trim(),
+        iar_additionalinformation: additionalInfoJson,
+        'iar_EngagementID@odata.bind': cleanEngId.includes('-')
+          ? `/iar_engagementses(${cleanEngId})`
+          : (undefined as any),
+        statecode: 0 as any,
+        statuscode: 1 as any,
+      } as any);
+
+      if (regenLogRes?.data?.iar_aiissuegeneratedlogsid) {
+        createdRegenLogId = String(regenLogRes.data.iar_aiissuegeneratedlogsid).replace(/[{}]/g, '').trim();
+        setAiSessionLogId(createdRegenLogId);
+        if (!aiSessionLogIdsRef.current.includes(createdRegenLogId)) {
+          aiSessionLogIdsRef.current.push(createdRegenLogId);
+        }
+      }
+    } catch (logErr) {
+      console.warn('[CreateIssueDialog] Regeneration log initialization failed, proceeding with flow:', logErr);
+    }
+
     let regenerated: AiFields | null = null;
 
     try {
@@ -788,15 +830,11 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         text: resolvedEngagementName,
         text_1: engagementId,
         text_2: `${engagementId}_${Date.now()}`,
-        text_3: aiSessionLogId || `GEN-${Date.now().toString().slice(-6)}`,
+        text_3: createdRegenLogId || aiSessionLogId || regenGenId,
         boolean: selectedFunction === 'IT',
         text_4: originalIssue.trim(),
         text_5: 'Regeneration',
-        text_7: JSON.stringify({
-          criticality,
-          processArea,
-          remarks: fieldRemarks,
-        }),
+        text_7: additionalInfoJson,
       });
 
       if (flowRes?.data?.generateoutput) {
@@ -831,6 +869,10 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         nextVer
       );
     }
+
+    const candFldMap = await persistAiFieldLogSnapshots(createdRegenLogId, regenerated);
+    candidateFieldLogIdsRef.current = candFldMap;
+    candidateBaselineRef.current = { ...regenerated };
 
     setCandidateAiData(regenerated);
     setSelectedComparisonVersions({
@@ -880,6 +922,27 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
           : previousAiData.nonComplianceReferences,
     };
 
+    const nextActiveLogs: Partial<Record<keyof AiFields, string>> = {};
+    const nextBaseline: AiFields = { ...merged };
+    const nextEditTypes: Partial<Record<keyof AiFields, 2 | 3 | 4>> = {};
+
+    for (const item of AI_FIELD_ENUM) {
+      const k = item.key;
+      if (selectedComparisonVersions[k] === 'candidate') {
+        nextActiveLogs[k] = candidateFieldLogIdsRef.current[k] || aiFieldLogIdsRef.current[k];
+        nextBaseline[k] = candidateAiData[k];
+      } else {
+        // Record against the new regeneration field snapshot that previous version was chosen
+        nextActiveLogs[k] = candidateFieldLogIdsRef.current[k] || previousFieldLogIdsRef.current[k];
+        nextBaseline[k] = candidateBaselineRef.current?.[k] ?? candidateAiData[k];
+        nextEditTypes[k] = 3; // Selected Previous Version
+      }
+    }
+
+    aiFieldLogIdsRef.current = nextActiveLogs;
+    baselineAiDataRef.current = nextBaseline;
+    fieldEditTypeRef.current = nextEditTypes;
+
     setAiData(merged);
     setCurrentVersionNumber((prev) => prev + 1);
     setLastGeneratedParams({
@@ -894,6 +957,16 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const handleKeepPreviousVersion = () => {
     if (previousAiData) {
       setAiData(previousAiData);
+      for (const item of AI_FIELD_ENUM) {
+        const k = item.key;
+        if (candidateFieldLogIdsRef.current[k]) {
+          aiFieldLogIdsRef.current[k] = candidateFieldLogIdsRef.current[k];
+          if (candidateBaselineRef.current) {
+            baselineAiDataRef.current = { ...candidateBaselineRef.current };
+          }
+          fieldEditTypeRef.current[k] = 3;
+        }
+      }
     }
     setLastGeneratedParams({
       testProcedure,
@@ -907,6 +980,16 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const handleDiscardComparison = () => {
     if (previousAiData) {
       setAiData(previousAiData);
+      for (const item of AI_FIELD_ENUM) {
+        const k = item.key;
+        if (candidateFieldLogIdsRef.current[k]) {
+          aiFieldLogIdsRef.current[k] = candidateFieldLogIdsRef.current[k];
+          if (candidateBaselineRef.current) {
+            baselineAiDataRef.current = { ...candidateBaselineRef.current };
+          }
+          fieldEditTypeRef.current[k] = 3;
+        }
+      }
     }
     setLastGeneratedParams({
       testProcedure,
@@ -920,6 +1003,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   // Field change handler for AI fields
   const handleAiFieldChange = (key: keyof AiFields, val: string) => {
     setAiData((prev) => ({ ...prev, [key]: val }));
+    fieldEditTypeRef.current[key] = fieldEditTypeRef.current[key] === 3 || fieldEditTypeRef.current[key] === 4 ? 4 : 2;
   };
 
   // Remark change handler for AI fields
@@ -1080,8 +1164,38 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     const targetStatus = resolveTargetStatus(action);
 
     const primaryOwnerObj = systemUsers.find((u) => u.value === primaryBusinessOwner);
+    const sessionLogIdsSnapshot = Array.from(
+      new Set([...aiSessionLogIdsRef.current, ...(aiSessionLogId ? [aiSessionLogId] : [])].filter(Boolean))
+    );
 
-    // Call onSave with all fields populated
+    // Log field-level edits to iar_aigeneratedfieldeditlogses before saving issue
+    if (isAiGenerated) {
+      for (const item of AI_FIELD_ENUM) {
+        const fldLogId = aiFieldLogIdsRef.current[item.key];
+        if (!fldLogId) continue;
+        const baseText = baselineAiDataRef.current?.[item.key] ?? '';
+        const currentText = aiData[item.key] ?? '';
+        const trackedType = fieldEditTypeRef.current[item.key];
+        const isEdited = currentText !== baseText || trackedType === 3 || trackedType === 4;
+        if (!isEdited) continue;
+        try {
+          await Iar_aigeneratedfieldeditlogsesService.create({
+            iar_aigeneratedfieldeditlogid: `EDT-${Date.now().toString().slice(-6)}-${item.num}`,
+            'iar_AIGeneratedFieldLogID@odata.bind': `/iar_aigeneratedfieldlogses(${fldLogId})`,
+            iar_edittype: (trackedType || 2) as any,
+            iar_fieldname: item.num as any,
+            iar_fromtext: baseText,
+            iar_editedtext: currentText,
+            statecode: 0 as any,
+            statuscode: 1 as any,
+          });
+        } catch {
+          // Safe ignore
+        }
+      }
+    }
+
+    // Call onSave with all fields populated (no fabricated optional defaults)
     await onSave(
       {
         engagementId,
@@ -1092,22 +1206,19 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         testProcedureTitle: procTitle,
         testProcedureId: selectedProc?.id,
         function: selectedFunction,
-        accountableFunction: accountableFunction || (
-          selectedFunction === 'IT'
-            ? 'IT Infrastructure & Identity Access Management'
-            : 'Finance Operations & Internal Controls'
-        ),
+        accountableFunction: accountableFunction || '',
         accountableProcessArea: processArea,
         processArea,
         description: finalDescription.trim(),
         issueNarrative: finalDescription.trim(),
         originalIssue: originalIssue.trim(),
-        rootCause: aiData.rootCause.trim() || `${issueCauseType || 'Variance'} identified during fieldwork.`,
+        rootCause: aiData.rootCause.trim(),
         rootCauseType: issueCauseType,
-        impact: aiData.impact.trim() || `Operational criticality categorized as ${criticality || 'Pending'}.`,
-        recommendation: aiData.recommendation.trim() || 'Remediate identified control variance.',
+        impact: aiData.impact.trim(),
+        recommendation: aiData.recommendation.trim(),
         nonComplianceReferences: aiData.nonComplianceReferences.trim(),
         activeAiVersionNumber: isAiGenerated ? currentVersionNumber : 1,
+        aiSessionLogIds: sessionLogIdsSnapshot,
 
         // Extended Governance & Taxonomies
         primaryBusinessOwnerId: primaryBusinessOwner || undefined,
@@ -1153,7 +1264,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         }),
         findingOwnerIds: findingOwners.length > 0 ? findingOwners : undefined,
         recommendationTitle: recommendationTitle || undefined,
-        recommendationDetails: recommendationDetails || aiData.recommendation.trim() || 'Remediate identified control variance.',
+        recommendationDetails: recommendationDetails || aiData.recommendation.trim() || undefined,
         managementResponse: managementResponse || undefined,
         businessManagementResponse: managementResponse || undefined,
         workflow: workflow || undefined,
@@ -1162,32 +1273,37 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         revisedRemediationDate: revisedRemediationDate || undefined,
         assignments: assignments || undefined,
         workflowRemarks: `Initial creation by ${currentUser?.name || userRole}`,
-      },
+      } as any,
       action
     );
 
-    // If session log was active, mark accepted
-    if (aiSessionLogId) {
-      try {
-        await Iar_aiissuegeneratedlogsesService.update(aiSessionLogId, {
-          iar_aigenerationstatus: 4 as any, // Issue Created
-        });
-      } catch {
-        // Safe ignore
-      }
-    }
-
+    hasSavedIssueRef.current = true;
     handleClose();
   };
 
   // Close handler that thoroughly resets studio and full-screen state
   const handleClose = () => {
-    // If user created an AI generation log but cancelled without creating issue, mark log cancelled
-    if (aiSessionLogId && !isAiGenerated) {
-      Iar_aiissuegeneratedlogsesService.update(aiSessionLogId, {
-        iar_aigenerationstatus: 5 as any, // Issue Cancelled
-      }).catch(() => {});
+    // If user created AI generation/regeneration logs but cancelled without creating issue, mark logs cancelled (5)
+    if (!hasSavedIssueRef.current) {
+      const cancelIds = Array.from(
+        new Set([...aiSessionLogIdsRef.current, ...(aiSessionLogId ? [aiSessionLogId] : [])].filter(Boolean))
+      );
+      for (const id of cancelIds) {
+        Iar_aiissuegeneratedlogsesService.update(id, {
+          iar_aigenerationstatus: 5 as any, // Issue Cancelled
+        }).catch(() => {});
+      }
     }
+
+    aiSessionLogIdsRef.current = [];
+    aiFieldLogIdsRef.current = {};
+    candidateFieldLogIdsRef.current = {};
+    previousFieldLogIdsRef.current = {};
+    baselineAiDataRef.current = null;
+    candidateBaselineRef.current = null;
+    fieldEditTypeRef.current = {};
+    hasSavedIssueRef.current = false;
+    setAiSessionLogId('');
 
     setIsConfirmDialogOpen(false);
     setValidationToast(null);

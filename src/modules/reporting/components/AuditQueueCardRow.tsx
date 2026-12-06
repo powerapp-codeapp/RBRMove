@@ -67,14 +67,15 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
   const [hasInteracted, setHasInteracted] = useState(false);
 
   const userRoleDetails = getRoleDetails(userRole);
-  const userDomain = userRoleDetails.domain;
   const userBaseRole = userRoleDetails.baseRole;
 
   // Action button permissions (Edit vs View):
-  // Enforces Admin Read-Only Oversight, domain match (IT vs FinOps), and active review stage match
+  // Enforces Admin Read-Only Oversight, active review stage match, and cross-function same-tier edit access (FRD 2.3)
   const canEditIssue = (iss: any): boolean => {
     if (isUnassignedAdmin) return false;
-    if (userBaseRole === 'primary-business-contact') return false;
+    if (!userBaseRole || userBaseRole === 'unknown' || userBaseRole === 'primary-business-contact') {
+      return false;
+    }
 
     const statusLower = (iss.status || '').toLowerCase().trim();
     if (
@@ -89,17 +90,6 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
     ) {
       return false;
     }
-
-    const isAdminUser = (userRole || '').toLowerCase().includes('admin');
-    if (isAdminUser) return true;
-
-    const isIT = isITIssue(iss);
-    const hasDomainAccess =
-      userBaseRole === 'director' ||
-      userBaseRole === 'vp' ||
-      userDomain === 'All' ||
-      (userDomain === 'IT' ? isIT : !isIT);
-    if (!hasDomainAccess) return false;
 
     if (userBaseRole === 'auditor') {
       return (
@@ -198,7 +188,7 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
   // Issues Breakdown Cell (Used for Action Issues on My Actions or Total Issues on All Associated)
   const renderIssuesBreakdownCell = () => (
     <div style={{ textAlign: 'center' }}>
-      {isNotStarted ? (
+      {isNotStarted || (bd.total === 0 && (wf.status === 'Executive Report Inprogress' || wf.status === 'Completed')) ? (
         <span style={{ fontSize: 'var(--type-table-row-size, 12.5px)', fontWeight: 400, color: '#94A3B8' }}>-</span>
       ) : (
         <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: '2px' }}>
@@ -411,6 +401,11 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
   // Action Buttons Group (Shared between Collapsed hover actions and Expanded permanent header actions)
   const renderActionButtons = (isExpandedMode: boolean) => {
     const hasZeroIssues = wf.issuesCount === 0;
+    const isEngagementCompleted = wf.status === 'Completed';
+    const canCreateIssue =
+      !isUnassignedAdmin &&
+      !isEngagementCompleted &&
+      userBaseRole !== 'primary-business-contact';
 
     return (
       <div
@@ -427,36 +422,38 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <SharedTooltip title="Create New Issue" placement="top">
-          <SharedButton
-            variant="outline"
-            size="small"
-            startIcon={<Plus size={12} strokeWidth={2.5} style={{ flexShrink: 0 }} />}
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenCreateForJob(job);
-            }}
-            className="audit-queue-action-btn"
-            style={{
-              padding: '4px 10px',
-              fontSize: 'var(--type-caption-size, 11.5px)',
-              fontWeight: 700,
-              color: '#000099',
-              backgroundColor: '#EFF6FF',
-              borderColor: '#BFDBFE',
-              borderRadius: '5px',
-              minHeight: 'var(--control-min-height-compact, 1.625rem)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '4px',
-              flexShrink: 0,
-              whiteSpace: 'nowrap'
-            }}
-            aria-label="Create New Issue"
-          >
-            Issue
-          </SharedButton>
-        </SharedTooltip>
+        {canCreateIssue && (
+          <SharedTooltip title="Create New Issue" placement="top">
+            <SharedButton
+              variant="outline"
+              size="small"
+              startIcon={<Plus size={12} strokeWidth={2.5} style={{ flexShrink: 0 }} />}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenCreateForJob(job);
+              }}
+              className="audit-queue-action-btn"
+              style={{
+                padding: '4px 10px',
+                fontSize: 'var(--type-caption-size, 11.5px)',
+                fontWeight: 700,
+                color: '#000099',
+                backgroundColor: '#EFF6FF',
+                borderColor: '#BFDBFE',
+                borderRadius: '5px',
+                minHeight: 'var(--control-min-height-compact, 1.625rem)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                flexShrink: 0,
+                whiteSpace: 'nowrap'
+              }}
+              aria-label="Create New Issue"
+            >
+              Issue
+            </SharedButton>
+          </SharedTooltip>
+        )}
 
         {!isNotStarted && !hasZeroIssues && (
         <SharedTooltip title="Open Audit Report" placement="top">

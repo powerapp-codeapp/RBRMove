@@ -139,7 +139,15 @@ class DataverseService implements IDataProvider {
     return fetchCommentsForIssue(issueId, engagementId);
   }
 
-  addComment(comment: Parameters<IDataProvider['addComment']>[0] & { engagementId?: string; authorEmail?: string }) {
+  addComment(
+    comment: Parameters<IDataProvider['addComment']>[0] & {
+      engagementId?: string;
+      authorEmail?: string;
+      taggedUserEmail?: string;
+      engagementName?: string;
+      issueTitle?: string;
+    }
+  ) {
     return createDataverseComment(comment);
   }
 

@@ -59,8 +59,33 @@ const LOGIC_KEY_ALIASES: Record<string, string[]> = {
   impactedsector: ['impactedsector', 'sector', 'taximpactedsector'],
   impactedmrc: ['impactedmrc', 'impactmrc', 'mrc', 'taximpactedmrc'],
   quarterimpacted: ['quarterimpacted', 'quarter', 'taxquarterimpacted'],
-  repeatfinding: ['repeatfinding', 'booleanflag', 'taxbooleanflag', 'repeat']
+  repeatfinding: ['repeatfinding', 'booleanflag', 'taxbooleanflag', 'repeat'],
+  soxreportable: ['soxreportable', 'sr', 'taxsr', 'taxsoxreportable', 'sox']
 };
+
+async function fetchAllTaxonomyPages(
+  fetchPage: (opts: { maxPageSize?: number; skipToken?: string }) => Promise<any>,
+  maxPages = 50
+): Promise<{ fulfilled: boolean; rows: any[] }> {
+  const rows: any[] = [];
+  let skipToken: string | undefined = undefined;
+  for (let page = 0; page < maxPages; page++) {
+    const opts: { maxPageSize: number; skipToken?: string } = { maxPageSize: 5000 };
+    if (skipToken) opts.skipToken = skipToken;
+    const res: any = await fetchPage(opts);
+    if (res && res.success === false) {
+      return { fulfilled: rows.length > 0, rows };
+    }
+    const pageRows = extractArray(res);
+    if (pageRows.length > 0) rows.push(...pageRows);
+    const nextToken = typeof res?.skipToken === 'string' && res.skipToken.trim() ? res.skipToken.trim() : '';
+    if (!nextToken || nextToken === skipToken || pageRows.length === 0) {
+      break;
+    }
+    skipToken = nextToken;
+  }
+  return { fulfilled: true, rows };
+}
 
 function extractArray(res: any): any[] {
   if (!res) return [];
@@ -98,12 +123,12 @@ export async function loadTaxonomiesFromDataverse(forceReload = false): Promise<
   _fetchPromise = (async () => {
     try {
       const [mastersRes, itemsRes] = await Promise.allSettled([
-        Iar_taxonomiesmastersService.getAll(),
-        Iar_taxonomiesesService.getAll()
+        fetchAllTaxonomyPages((opts) => Iar_taxonomiesmastersService.getAll(opts)),
+        fetchAllTaxonomyPages((opts) => Iar_taxonomiesesService.getAll(opts))
       ]);
 
-      const rawMasters = mastersRes.status === 'fulfilled' ? extractArray(mastersRes.value) : [];
-      const rawItems = itemsRes.status === 'fulfilled' ? extractArray(itemsRes.value) : [];
+      const rawMasters = mastersRes.status === 'fulfilled' ? mastersRes.value.rows : [];
+      const rawItems = itemsRes.status === 'fulfilled' ? itemsRes.value.rows : [];
 
       // Filter active masters
       const activeMasters = rawMasters.filter((m: any) => {

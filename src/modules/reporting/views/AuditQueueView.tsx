@@ -116,9 +116,11 @@ export const AuditQueueView: React.FC = () => {
     });
   }, [userAssociatedJobs, currentUser.email, currentUser.userId, currentUser.name, userRole, isAdmin, isImpersonating]);
 
+  const activeTabJobs = auditTab === 'my-actions' ? userActionJobs : userAssociatedJobs;
+
   const statusOptions: FilterOption[] = useMemo(() => {
     return ENGAGEMENT_STATUS_OPTIONS.map((opt) => {
-      const optCount = userAssociatedJobs.filter((j) => getEngagementWorkflowState(j).status === opt.id).length;
+      const optCount = activeTabJobs.filter((j) => getEngagementWorkflowState(j).status === opt.id).length;
       return {
         value: opt.id,
         label: opt.label,
@@ -126,7 +128,7 @@ export const AuditQueueView: React.FC = () => {
         tagColor: { bg: opt.bg, text: opt.color, border: opt.border }
       };
     });
-  }, [userAssociatedJobs]);
+  }, [activeTabJobs]);
 
   // Workbench & Expansion States
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
@@ -205,7 +207,7 @@ export const AuditQueueView: React.FC = () => {
           createdBy: currentUser?.name || activeRole?.label || 'Auditor',
           lastEditedBy: currentUser?.name || activeRole?.label || 'Auditor',
           lastUpdated: new Date().toISOString().split('T')[0],
-          tech: activeRole?.domain || newIssueData.function || 'IT',
+          tech: newIssueData.function || activeRole?.domain || 'IT',
           ...newIssueData
         };
 
@@ -213,19 +215,35 @@ export const AuditQueueView: React.FC = () => {
           prev.map(j => {
             if (j.id === selectedJobForIssue.id) {
               const existingList = j.issuesList || [];
-              const syncedSiblings =
-                newIssue.status === 'Ready for Director Submission'
-                  ? existingList.map((sib: any) =>
-                      sib.status === 'Review Completed Manager' ||
-                      sib.status === 'Manager Completed (Waiting for Other Issues)'
-                        ? {
-                            ...sib,
-                            status: 'Ready for Director Submission',
-                            currentLevel: 'Ready for Director Submission',
-                          }
-                        : sib
-                    )
-                  : existingList;
+              const unbundledSet = new Set(
+                (created?.unbundledSiblingIds || []).map((id: string) => id.toLowerCase())
+              );
+              const readyForDirSet = new Set(
+                (created?.readyForDirectorSiblingIds || []).map((id: string) => id.toLowerCase())
+              );
+              const syncedSiblings = existingList.map((sib: any) => {
+                const sibId = String(sib.id || '').replace(/[{}]/g, '').toLowerCase();
+                if (unbundledSet.has(sibId)) {
+                  return {
+                    ...sib,
+                    status: 'Review Completed Manager',
+                    currentLevel: 'Review Completed Manager',
+                  };
+                }
+                if (
+                  readyForDirSet.has(sibId) ||
+                  (newIssue.status === 'Ready for Director Submission' &&
+                    (sib.status === 'Review Completed Manager' ||
+                      sib.status === 'Manager Completed (Waiting for Other Issues)'))
+                ) {
+                  return {
+                    ...sib,
+                    status: 'Ready for Director Submission',
+                    currentLevel: 'Ready for Director Submission',
+                  };
+                }
+                return sib;
+              });
               const updatedIssues = [...syncedSiblings, newIssue];
               return {
                 ...j,
@@ -239,12 +257,17 @@ export const AuditQueueView: React.FC = () => {
           })
         );
 
+        const engDisplayLabel =
+          selectedJobForIssue.engagementName ||
+          selectedJobForIssue.fileName ||
+          selectedJobForIssue.engagement ||
+          'the engagement';
         const isSubmitted = statusAction === 'submit' || (newIssue.status && !newIssue.status.includes('Draft') && !newIssue.status.includes('Staff'));
         setToastMessage({
           title: isSubmitted ? 'Issue Submitted to Review' : 'Issue Saved as Draft',
           description: isSubmitted
-            ? `Issue "${stripHtmlToText(newIssue.title)}" submitted to review for ${selectedJobForIssue.id}.`
-            : `New draft issue "${stripHtmlToText(newIssue.title)}" saved in ${selectedJobForIssue.id}.`,
+            ? `Issue "${stripHtmlToText(newIssue.title)}" submitted to review for ${engDisplayLabel}.`
+            : `New draft issue "${stripHtmlToText(newIssue.title)}" saved in ${engDisplayLabel}.`,
           severity: 'success'
         });
 
@@ -292,18 +315,14 @@ export const AuditQueueView: React.FC = () => {
           if (!selectedStatuses.includes(wfState.status)) return false;
         }
 
-        // Search Query
+        // Search Query (strictly engagement code & engagement name)
         if (searchQuery.trim()) {
-          const q = searchQuery.toLowerCase();
-          const wfState = getEngagementWorkflowState(job);
+          const q = searchQuery.toLowerCase().trim();
           const match =
-            job.id.toLowerCase().includes(q) ||
-            (job.engagement && job.engagement.toLowerCase().includes(q)) ||
-            (job.fileName && job.fileName.toLowerCase().includes(q)) ||
-            wfState.status.toLowerCase().includes(q) ||
-            wfState.queue.toLowerCase().includes(q) ||
-            wfState.ownerText.toLowerCase().includes(q) ||
-            (job.assessmentName && job.assessmentName.toLowerCase().includes(q));
+            (job.jobId && String(job.jobId).toLowerCase().includes(q)) ||
+            (job.engagementName && String(job.engagementName).toLowerCase().includes(q)) ||
+            (job.engagement && String(job.engagement).toLowerCase().includes(q)) ||
+            (job.fileName && String(job.fileName).toLowerCase().includes(q));
           if (!match) return false;
         }
 
@@ -440,7 +459,7 @@ export const AuditQueueView: React.FC = () => {
             <SharedSearchInput
               value={searchQuery}
               onChange={(val) => setSearchQuery(val)}
-              placeholder="Search Job ID, engagement..."
+              placeholder="Search engagement code or name..."
               size="small"
               clearable
               showDropdownArrow={false}
@@ -457,7 +476,7 @@ export const AuditQueueView: React.FC = () => {
             options={statusOptions}
             value={selectedStatuses}
             onChange={(newVal) => setSelectedStatuses(newVal)}
-            totalCount={jobs.length}
+            totalCount={activeTabJobs.length}
             minWidth={275}
             menuWidth={290}
           />
@@ -554,7 +573,7 @@ export const AuditQueueView: React.FC = () => {
                   <AuditQueueCardRow
                     key={job.id}
                     job={job}
-                    userRole={roleOnEng || userRole}
+                    userRole={roleOnEng || (rowUnassignedAdmin ? '' : userRole)}
                     isBusinessRole={isBusinessRole}
                     isUnassignedAdmin={rowUnassignedAdmin}
                     auditTab={auditTab}

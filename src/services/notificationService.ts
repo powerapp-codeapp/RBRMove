@@ -5,7 +5,7 @@
  */
 
 import { Iar_usernotificationsesService } from '../generated/services/Iar_usernotificationsesService';
-import type { Iar_usernotificationsesBase, Iar_usernotificationses } from '../generated/models/Iar_usernotificationsesModel';
+import type { Iar_usernotificationses } from '../generated/models/Iar_usernotificationsesModel';
 import { resolveUserGuid } from './dataverseReportingService';
 import {
   NOTIFICATION_TYPE_CODES,
@@ -35,83 +35,7 @@ export function formatRelativeTime(dateString?: string): string {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-// In-memory fallback notifications store for offline / local play
-let localNotificationStore: IARNotification[] = [
-  {
-    id: 'mock-notif-001',
-    notificationId: 'NOTIF-2026-001',
-    title: 'Ethicon Robotics (REP-2026-001)',
-    message: 'Finding #2 has been routed to your queue for Team Coordinator review.',
-    workflowRemarks: 'Please review Root Cause analysis and recommend mitigation actions before manager clearance.',
-    type: 'queue_transition',
-    rawType: NOTIFICATION_TYPE_CODES.QUEUE_TRANSITION,
-    severity: 'action_required',
-    rawSeverity: NOTIFICATION_SEVERITY_CODES.ACTION_REQUIRED,
-    isRead: false,
-    recipientEmail: 'tamilselvan@jnj.com',
-    senderName: 'Sarah Jenkins (IT Staff)',
-    engagementId: 'REP-2026-001',
-    engagementName: 'Ethicon Robotics Supply Chain Audit',
-    issueId: 'iss-002',
-    issueTitle: 'Inadequate Segregation of Duties in ERP Access Controls',
-    navigationContext: {
-      engagementId: 'REP-2026-001',
-      issueId: 'iss-002',
-      tab: 'workpaper'
-    },
-    createdOn: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
-    timeAgo: '15m ago'
-  },
-  {
-    id: 'mock-notif-002',
-    notificationId: 'NOTIF-2026-002',
-    title: 'Biosense Webster (REP-2026-006)',
-    message: 'You were tagged in a finding comment by Alex Rivera.',
-    workflowRemarks: '@Tamilselvan please check if this finding has SOX ITGC implications for the EU plant.',
-    type: 'comment_mention',
-    rawType: NOTIFICATION_TYPE_CODES.COMMENT_MENTION,
-    severity: 'action_required',
-    rawSeverity: NOTIFICATION_SEVERITY_CODES.ACTION_REQUIRED,
-    isRead: false,
-    recipientEmail: 'tamilselvan@jnj.com',
-    senderName: 'Alex Rivera (IT Lead)',
-    engagementId: 'REP-2026-006',
-    engagementName: 'Biosense Webster Medical Devices Audit',
-    issueId: 'iss-001',
-    issueTitle: 'Unencrypted Data Transmission Over Internal Mesh Network',
-    fieldKey: 'iar_rootcause',
-    navigationContext: {
-      engagementId: 'REP-2026-006',
-      issueId: 'iss-001',
-      fieldKey: 'iar_rootcause',
-      tab: 'comments'
-    },
-    createdOn: new Date(Date.now() - 45 * 60 * 1000).toISOString(),
-    timeAgo: '45m ago'
-  },
-  {
-    id: 'mock-notif-003',
-    notificationId: 'NOTIF-2026-003',
-    title: 'DePuy Synthes Q3 Audit',
-    message: 'Audit Report officially completed and signed off by Audit Director.',
-    workflowRemarks: 'All 4 findings cleared and agreed with auditee management. Moving to Executive Summary phase.',
-    type: 'report_milestone',
-    rawType: NOTIFICATION_TYPE_CODES.REPORT_MILESTONE,
-    severity: 'info',
-    rawSeverity: NOTIFICATION_SEVERITY_CODES.INFO,
-    isRead: true,
-    recipientEmail: 'tamilselvan@jnj.com',
-    senderName: 'Marcus Vance (Audit Director)',
-    engagementId: 'REP-2026-003',
-    engagementName: 'DePuy Synthes Joint Reconstruction Manufacturing Review',
-    navigationContext: {
-      engagementId: 'REP-2026-003',
-      tab: 'overview'
-    },
-    createdOn: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
-    timeAgo: '3h ago'
-  }
-];
+// Live Dataverse backing: empty when offline/disconnected (no hardcoded mock store)
 
 // Helper to map Dataverse record to UI IARNotification
 function mapDataverseToNotification(rec: Iar_usernotificationses): IARNotification {
@@ -136,11 +60,27 @@ function mapDataverseToNotification(rec: Iar_usernotificationses): IARNotificati
     }
   }
 
-  const createdOn = rec.createdon || new Date().toISOString();
+  const anyRec = rec as any;
+  const createdOn = rec.createdon || '';
+  const senderDisplay =
+    anyRec.iar_sendername ||
+    anyRec['_iar_sender_value@OData.Community.Display.V1.FormattedValue'] ||
+    anyRec._iar_sender_value_name ||
+    undefined;
+  const engagementDisplay =
+    anyRec['_iar_engagementid_value@OData.Community.Display.V1.FormattedValue'] ||
+    anyRec._iar_engagementid_value_name ||
+    navContext?.engagementName ||
+    undefined;
+  const issueDisplay =
+    anyRec['_iar_issueid_value@OData.Community.Display.V1.FormattedValue'] ||
+    anyRec._iar_issueid_value_name ||
+    navContext?.issueTitle ||
+    undefined;
 
   return {
     id: rec.iar_usernotificationsid || rec.ownerid || `notif-${Date.now()}`,
-    notificationId: rec.iar_notificationid || 'NOTIF',
+    notificationId: rec.iar_notificationid || '',
     title: rec.iar_title || 'Notification',
     message: rec.iar_message || '',
     workflowRemarks: rec.iar_workflowremarks || undefined,
@@ -153,11 +93,11 @@ function mapDataverseToNotification(rec: Iar_usernotificationses): IARNotificati
     recipientEmail: rec.iar_recipientemail || '',
     recipientId: rec._iar_recipient_value,
     senderId: rec._iar_sender_value,
-    senderName: (rec as any).iar_sendername || (rec as any)._iar_sender_value_name,
-    engagementId: rec._iar_engagementid_value,
-    engagementName: (rec as any)._iar_engagementid_value_name,
-    issueId: rec._iar_issueid_value,
-    issueTitle: (rec as any)._iar_issueid_value_name,
+    senderName: senderDisplay,
+    engagementId: rec._iar_engagementid_value || navContext?.engagementId,
+    engagementName: engagementDisplay,
+    issueId: rec._iar_issueid_value || navContext?.issueId,
+    issueTitle: issueDisplay,
     commentId: rec.iar_commentid,
     fieldKey: rec.iar_fieldkey,
     navigationContext: navContext,
@@ -168,32 +108,31 @@ function mapDataverseToNotification(rec: Iar_usernotificationses): IARNotificati
 
 export class NotificationService {
   /**
-   * Fetches notifications for the active logged-in user.
+   * Fetches notifications for the active logged-in user directly from Dataverse iar_usernotificationses.
    */
   public static async fetchUserNotifications(
     userEmail: string,
     top: number = 50
   ): Promise<IARNotification[]> {
     const cleanEmail = (userEmail || '').trim().toLowerCase();
+    if (!cleanEmail) return [];
 
     try {
+      const escapedEmail = cleanEmail.replace(/'/g, "''");
       const result = await Iar_usernotificationsesService.getAll({
-        filter: cleanEmail ? `iar_recipientemail eq '${cleanEmail}' and statecode eq 0` : 'statecode eq 0',
+        filter: `iar_recipientemail eq '${escapedEmail}' and statecode eq 0`,
         orderBy: ['createdon desc'],
         top
       });
 
-      if (result && Array.isArray(result.data) && result.data.length > 0) {
+      if (result && Array.isArray(result.data)) {
         return result.data.map(mapDataverseToNotification);
       }
     } catch (err) {
-      console.warn('[NotificationService] Failed retrieving from Dataverse, using memory fallback:', err);
+      console.warn('[NotificationService] Failed retrieving from Dataverse:', err);
     }
 
-    // Fallback: Return in-memory notifications filtered by user email or returning all mocks
-    return localNotificationStore
-      .filter(n => !cleanEmail || n.recipientEmail.toLowerCase() === cleanEmail || n.recipientEmail.includes('@jnj.com'))
-      .sort((a, b) => new Date(b.createdOn).getTime() - new Date(a.createdOn).getTime());
+    return [];
   }
 
   /**
@@ -210,13 +149,6 @@ export class NotificationService {
   public static async markAsRead(notificationId: string): Promise<boolean> {
     if (!notificationId) return false;
 
-    // Update in-memory fallback
-    const local = localNotificationStore.find(n => n.id === notificationId || n.notificationId === notificationId);
-    if (local) {
-      local.isRead = true;
-      local.readAt = new Date().toISOString();
-    }
-
     try {
       await Iar_usernotificationsesService.update(notificationId, {
         iar_isread: true,
@@ -225,7 +157,7 @@ export class NotificationService {
       return true;
     } catch (err) {
       console.warn(`[NotificationService] Dataverse update for ${notificationId} failed:`, err);
-      return Boolean(local);
+      return false;
     }
   }
 
@@ -234,13 +166,7 @@ export class NotificationService {
    */
   public static async markAllAsRead(userEmail: string): Promise<boolean> {
     const cleanEmail = (userEmail || '').trim().toLowerCase();
-
-    localNotificationStore.forEach(n => {
-      if (!cleanEmail || n.recipientEmail.toLowerCase() === cleanEmail) {
-        n.isRead = true;
-        n.readAt = new Date().toISOString();
-      }
-    });
+    if (!cleanEmail) return false;
 
     try {
       const unreadList = await this.fetchUserNotifications(cleanEmail, 100);
@@ -256,17 +182,16 @@ export class NotificationService {
       return true;
     } catch (err) {
       console.warn('[NotificationService] markAllAsRead bulk update failed:', err);
-      return true;
+      return false;
     }
   }
 
   /**
-   * Inserts a new notification into Dataverse (with fallback to local store).
+   * Inserts a new notification into Dataverse table iar_usernotificationses.
    */
   public static async createNotification(
     input: CreateNotificationInput
   ): Promise<IARNotification | null> {
-    const nowIso = new Date().toISOString();
     const notifNum = `NOTIF-${Date.now().toString().slice(-6)}`;
 
     // Resolve type code
@@ -295,9 +220,9 @@ export class NotificationService {
     if (!recipientGuid && input.recipientEmail) {
       recipientGuid = await resolveUserGuid({ email: input.recipientEmail });
     }
-    const cleanRecipientGuid = recipientGuid ? recipientGuid.replace(/[{}]/g, '') : '00000000-0000-0000-0000-000000000000';
+    const cleanRecipientGuid = recipientGuid ? recipientGuid.replace(/[{}]/g, '').trim() : '';
 
-    const payload: Omit<Iar_usernotificationsesBase, 'iar_usernotificationsid'> = {
+    const payload: any = {
       iar_notificationid: notifNum,
       iar_title: input.title,
       iar_message: input.message,
@@ -306,59 +231,46 @@ export class NotificationService {
       iar_severity: severityCode as any,
       iar_isread: false,
       iar_recipientemail: (input.recipientEmail || '').trim().toLowerCase(),
-      'iar_Recipient@odata.bind': `/systemusers(${cleanRecipientGuid})`,
       iar_navigationcontext: input.navigationContext ? JSON.stringify(input.navigationContext) : undefined,
       iar_commentid: input.commentId,
       iar_fieldkey: input.fieldKey,
       statecode: 0 as any
     };
 
-    // Bind other lookups if GUIDs provided
-    if (input.senderGuid) {
-      payload['iar_Sender@odata.bind'] = `/systemusers(${input.senderGuid.replace(/[{}]/g, '')})`;
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanRecipientGuid)) {
+      payload['iar_Recipient@odata.bind'] = `/systemusers(${cleanRecipientGuid})`;
     }
-    if (input.engagementGuid) {
-      payload['iar_EngagementID@odata.bind'] = `/iar_engagementses(${input.engagementGuid.replace(/[{}]/g, '')})`;
+
+    // Bind other lookups if valid GUIDs provided
+    const isValidGuid = (v?: string) =>
+      Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v.replace(/[{}]/g, '').trim()));
+
+    if (isValidGuid(input.senderGuid)) {
+      payload['iar_Sender@odata.bind'] = `/systemusers(${input.senderGuid!.replace(/[{}]/g, '').trim()})`;
     }
-    if (input.issueGuid) {
-      payload['iar_IssueID@odata.bind'] = `/iar_issueses(${input.issueGuid.replace(/[{}]/g, '')})`;
+    if (input.senderName) {
+      payload.iar_sendername = input.senderName;
+    }
+    if (isValidGuid(input.engagementGuid)) {
+      payload['iar_EngagementID@odata.bind'] = `/iar_engagementses(${input.engagementGuid!.replace(/[{}]/g, '').trim()})`;
+    }
+    if (isValidGuid(input.issueGuid)) {
+      payload['iar_IssueID@odata.bind'] = `/iar_issueses(${input.issueGuid!.replace(/[{}]/g, '').trim()})`;
     }
 
     try {
       const res = await Iar_usernotificationsesService.create(payload);
       if (res && res.data) {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('iar:notifications-updated'));
+        }
         return mapDataverseToNotification(res.data);
       }
     } catch (err) {
-      console.warn('[NotificationService] Dataverse create failed, storing locally:', err);
+      console.warn('[NotificationService] Dataverse create failed:', err);
     }
 
-    // Local fallback
-    const localNotif: IARNotification = {
-      id: `local-${Date.now()}`,
-      notificationId: notifNum,
-      title: input.title,
-      message: input.message,
-      workflowRemarks: input.workflowRemarks,
-      type: (typeof input.type === 'string' ? input.type : 'queue_transition') as NotificationType,
-      rawType: typeCode,
-      severity: (typeof input.severity === 'string' ? input.severity : 'info') as NotificationSeverity,
-      rawSeverity: severityCode,
-      isRead: false,
-      recipientEmail: input.recipientEmail,
-      senderName: input.senderName,
-      engagementId: input.engagementGuid,
-      engagementName: input.engagementName,
-      issueId: input.issueGuid,
-      issueTitle: input.issueTitle,
-      commentId: input.commentId,
-      fieldKey: input.fieldKey,
-      navigationContext: input.navigationContext,
-      createdOn: nowIso,
-      timeAgo: 'Just now'
-    };
-    localNotificationStore.unshift(localNotif);
-    return localNotif;
+    return null;
   }
 
   // =========================================================================

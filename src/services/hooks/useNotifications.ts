@@ -23,9 +23,16 @@ export function useNotifications(pollIntervalMs: number = 30000): UseNotificatio
   const [loading, setLoading] = useState<boolean>(true);
   const isMounted = useRef<boolean>(true);
 
-  const userEmail = currentUser?.email || 'tamilselvan@jnj.com';
+  const userEmail = (currentUser?.email || '').trim();
 
   const loadNotifications = useCallback(async () => {
+    if (!userEmail) {
+      if (isMounted.current) {
+        setNotifications([]);
+        setLoading(false);
+      }
+      return;
+    }
     try {
       const data = await NotificationService.fetchUserNotifications(userEmail);
       if (isMounted.current) {
@@ -44,6 +51,13 @@ export function useNotifications(pollIntervalMs: number = 30000): UseNotificatio
     isMounted.current = true;
     loadNotifications();
 
+    const handleUpdated = () => {
+      loadNotifications();
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('iar:notifications-updated', handleUpdated);
+    }
+
     const interval = setInterval(() => {
       loadNotifications();
     }, pollIntervalMs);
@@ -51,6 +65,9 @@ export function useNotifications(pollIntervalMs: number = 30000): UseNotificatio
     return () => {
       isMounted.current = false;
       clearInterval(interval);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('iar:notifications-updated', handleUpdated);
+      }
     };
   }, [loadNotifications, pollIntervalMs]);
 
