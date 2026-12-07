@@ -143,7 +143,11 @@ export const UserSessionProvider: React.FC<{ children: React.ReactNode }> = ({ c
           withTimeout(
             fetchAllDataversePages(
               (opts: any) => SystemusersService.getAll(opts),
-              { maxPageSize: 5000, opName: 'UserSession.Systemusers.getAll' }
+              {
+                maxPageSize: 5000,
+                select: ['systemuserid', 'fullname', 'firstname', 'lastname', 'internalemailaddress', 'domainname'],
+                opName: 'UserSession.Systemusers.getAll'
+              }
             )
           ),
           withTimeout(

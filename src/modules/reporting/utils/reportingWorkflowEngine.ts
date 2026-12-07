@@ -1059,3 +1059,193 @@ export const getAvailableNextStages = (currentLevel?: string) => {
   }
   return ROLE_STAGES.slice(curIdx + 1);
 };
+
+/**
+ * Unified finding editability & Read-Only state evaluator shared between Pane 1 (FindingNavigator)
+ * and Pane 2 (FindingWorkpaperCard) so card badges and workpaper fields stay 100% consistent.
+ */
+export function evaluateIssueStageEditability(
+  item: any,
+  userRole?: string,
+  options?: { isUnassignedAdmin?: boolean; isStaffedAdmin?: boolean }
+): {
+  isReadOnly: boolean;
+  isStageEditable: boolean;
+  isFurtherStage: boolean;
+  userTier: number;
+  issueTier: number;
+  reason: string | null;
+} {
+  const isExcluded = isIssueExcluded(item);
+  const statusRaw = String(item?.status || '').trim();
+  const statusNorm = statusRaw.toLowerCase();
+
+  const issueTier = (() => {
+    if (isExcluded || statusNorm === 'excluded') return -1;
+    if (!statusNorm || statusNorm.includes('staff') || statusNorm === 'draft' || statusNorm === 'drafting' || statusNorm.includes('auditor')) return 1;
+    if ((statusNorm.includes('tc') || statusNorm.includes('coordinator')) && !statusNorm.includes('manager')) return 2;
+    if (statusNorm.includes('business')) return 3.5;
+    if (
+      statusNorm.includes('ready for director') ||
+      statusNorm.includes('review completed manager') ||
+      statusNorm.includes('manager') ||
+      statusNorm.includes('mgr') ||
+      statusNorm.includes('waiting for other')
+    ) {
+      return 3;
+    }
+    if (statusNorm.includes('director')) return 4;
+    if (statusNorm.includes('vp')) return 5;
+    if (statusNorm === 'completed' || statusNorm === 'signed off') return 6;
+    return 1;
+  })();
+
+  const userTier = (() => {
+    if (options?.isUnassignedAdmin) return 0;
+    if (options?.isStaffedAdmin) return 99;
+    const rLower = (userRole || '').trim().toLowerCase();
+    if (rLower.includes('admin')) return 99;
+    const { baseRole } = getRoleDetails(userRole);
+    if (baseRole === 'admin') return 99;
+    if (baseRole === 'vp') return 5;
+    if (baseRole === 'director') return 4;
+    if (baseRole === 'manager') return 3;
+    if (baseRole === 'team-coordinator') return 2;
+    if (baseRole === 'primary-business-contact') return 0;
+    return 1;
+  })();
+
+  if (isExcluded || statusNorm === 'excluded') {
+    return {
+      isReadOnly: false,
+      isStageEditable: false,
+      isFurtherStage: false,
+      userTier,
+      issueTier,
+      reason: null,
+    };
+  }
+
+  if (options?.isUnassignedAdmin) {
+    return {
+      isReadOnly: true,
+      isStageEditable: false,
+      isFurtherStage: false,
+      userTier,
+      issueTier,
+      reason: 'Administrator Oversight Mode (Read-Only): Use "Impersonate User" to edit findings.',
+    };
+  }
+
+  const isCompletedStatus = statusNorm === 'completed' || statusNorm === 'signed off';
+  const isBusinessStage = statusNorm.includes('business');
+  const isReviewCompletedManager = statusNorm.includes('review completed manager');
+  const isReadyForDirector = statusNorm.includes('ready for director');
+  const isWaitingForOtherIssues = statusNorm.includes('waiting for other');
+
+  const isFurtherStage = userTier !== 99 && issueTier > userTier && issueTier > 0;
+
+  if (isCompletedStatus) {
+    return {
+      isReadOnly: true,
+      isStageEditable: false,
+      isFurtherStage,
+      userTier,
+      issueTier,
+      reason: `Finding is ${statusRaw || 'Completed'} and locked for editing.`,
+    };
+  }
+
+  if (isBusinessStage) {
+    return {
+      isReadOnly: true,
+      isStageEditable: false,
+      isFurtherStage,
+      userTier,
+      issueTier,
+      reason: `In ${statusRaw || 'Pending Business Manager'} — awaiting Business response (audit team can respond on behalf from workpaper).`,
+    };
+  }
+
+  if (isReviewCompletedManager || isWaitingForOtherIssues || isReadyForDirector) {
+    return {
+      isReadOnly: true,
+      isStageEditable: false,
+      isFurtherStage,
+      userTier,
+      issueTier,
+      reason: isReadyForDirector
+        ? 'Ready for Director Submission — awaiting batch submission to Director.'
+        : `In ${statusRaw} — awaiting remaining findings in Manager review.`,
+    };
+  }
+
+  const isStaffActiveStage =
+    !statusNorm ||
+    statusNorm === 'draft' ||
+    statusNorm === 'drafting' ||
+    statusNorm === 'pending staff' ||
+    statusNorm === 'in progress staff' ||
+    statusNorm === 're-evaluation staff' ||
+    ((statusNorm.includes('staff') || statusNorm.includes('auditor')) &&
+      !isReviewCompletedManager &&
+      !isReadyForDirector &&
+      !isBusinessStage);
+
+  const isTcActiveStage =
+    statusNorm === 'pending tc' ||
+    statusNorm === 'in progress tc' ||
+    statusNorm === 're-evaluation tc' ||
+    ((statusNorm.includes('tc') || statusNorm.includes('coordinator')) &&
+      !statusNorm.includes('manager') &&
+      !isReviewCompletedManager &&
+      !isReadyForDirector &&
+      !isBusinessStage);
+
+  const isManagerActiveStage =
+    statusNorm === 'pending manager' ||
+    statusNorm === 'in progress manager' ||
+    statusNorm === 're-evaluation manager' ||
+    statusNorm.includes('manager') ||
+    statusNorm.includes('mgr');
+
+  const isDirectorActiveStage =
+    statusNorm === 'pending director' ||
+    statusNorm === 're-evaluation director' ||
+    statusNorm.includes('director');
+
+  const isVpActiveStage =
+    statusNorm === 'pending vp' ||
+    statusNorm === 're-evaluation vp' ||
+    statusNorm.includes('vp');
+
+  const isStageEditable =
+    userTier === 99 ||
+    (userTier === 1 && isStaffActiveStage) ||
+    (userTier === 2 && isTcActiveStage) ||
+    (userTier === 3 && isManagerActiveStage) ||
+    (userTier === 4 && isDirectorActiveStage) ||
+    (userTier === 5 && isVpActiveStage);
+
+  if (!isStageEditable) {
+    return {
+      isReadOnly: true,
+      isStageEditable: false,
+      isFurtherStage,
+      userTier,
+      issueTier,
+      reason: isFurtherStage
+        ? `In ${statusRaw} — Higher review tier. Call back to edit.`
+        : `In ${statusRaw || 'current stage'} — Not editable in your active review stage.`,
+    };
+  }
+
+  return {
+    isReadOnly: false,
+    isStageEditable: true,
+    isFurtherStage: false,
+    userTier,
+    issueTier,
+    reason: null,
+  };
+}

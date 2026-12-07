@@ -1057,24 +1057,6 @@ textarea::-webkit-scrollbar-thumb:hover,
 /* -------------------------------------------------------------------------- */
 /* Subtle Minute Blinking Animation for Locked Icons                          */
 /* -------------------------------------------------------------------------- */
-@keyframes lockBlink {
-
-  0%,
-  100% {
-    opacity: 1;
-  }
-
-  50% {
-    opacity: 0.28;
-  }
-}
-
-.lock-icon-blink {
-  animation: lockBlink 1.4s ease-in-out infinite !important;
-  display: inline-flex !important;
-  align-items: center;
-}
-
 /* -------------------------------------------------------------------------- */
 /* Enterprise Search Clear Button & Browser Native Overrides                  */
 /* -------------------------------------------------------------------------- */

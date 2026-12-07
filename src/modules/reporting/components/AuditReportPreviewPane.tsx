@@ -1,6 +1,7 @@
 import React from 'react';
 import { Ban, FileText } from 'lucide-react';
 import type { Issue } from '../../../types/dataverse.types';
+import { isIssueExcluded, sortAndSequenceIssues } from '../utils/issueOrdering';
 import { ReportPreviewRail } from './preview/ReportPreviewRail';
 import { ReportPreviewDocumentHeader } from './preview/ReportPreviewDocumentHeader';
 import { ReportPreviewBrandBanner } from './preview/ReportPreviewBrandBanner';
@@ -32,14 +33,19 @@ export const AuditReportPreviewPane: React.FC<AuditReportPreviewPaneProps> = ({
     return <ReportPreviewRail onExpand={() => onToggleCollapse(false)} />;
   }
 
-  const activeIssues = issues.filter((item) => !item.isExcluded && item.status !== 'Excluded');
-  const selectedActiveIdx = selectedIssue
+  const sequencedIssues = sortAndSequenceIssues(issues);
+  const activeIssues = sequencedIssues.filter((item) => !isIssueExcluded(item));
+  const isSelectedExcluded = Boolean(selectedIssue && isIssueExcluded(selectedIssue));
+  const selectedActiveIdx = selectedIssue && !isSelectedExcluded
     ? activeIssues.findIndex((i) => i.id === selectedIssue.id)
     : -1;
+  const resolvedSelectedItem =
+    selectedActiveIdx >= 0 ? activeIssues[selectedActiveIdx] : selectedIssue;
 
+  const issueCountLabel = `${activeIssues.length} ${activeIssues.length === 1 ? 'Issue' : 'Issues'} in Report`;
   const pageText = selectedIssue
-    ? selectedIssue.isExcluded || selectedIssue.status === 'Excluded'
-      ? 'Excluded Finding Preview'
+    ? isSelectedExcluded
+      ? `Excluded from Report (${activeIssues.length} Active in Report)`
       : `Page ${Math.max(1, selectedActiveIdx + 1)} of ${Math.max(1, activeIssues.length)}`
     : `All Issues (${activeIssues.length})`;
 
@@ -80,6 +86,7 @@ export const AuditReportPreviewPane: React.FC<AuditReportPreviewPaneProps> = ({
         {/* Red PDF Document Header Bar */}
         <ReportPreviewDocumentHeader
           fileName={engagementFileName}
+          issueCountLabel={issueCountLabel}
           onCollapse={() => onToggleCollapse(true)}
         />
 
@@ -98,7 +105,7 @@ export const AuditReportPreviewPane: React.FC<AuditReportPreviewPaneProps> = ({
             auditableEntityName={selectedIssue?.auditableEntity || auditableEntityName}
           />
 
-          {/* Render Selected Issue or All Issues in Sequence */}
+          {/* Render Selected Issue or All Active (Non-Excluded) Issues in Sequence */}
           <div style={{ flex: 1 }}>
             {issues.length === 0 ? (
               <div style={{ padding: '60px 20px', textAlign: 'center', color: '#64748B' }}>
@@ -118,22 +125,41 @@ export const AuditReportPreviewPane: React.FC<AuditReportPreviewPaneProps> = ({
                 </div>
               </div>
             ) : selectedIssue ? (
-              selectedIssue.isExcluded || selectedIssue.status === 'Excluded' ? (
+              isSelectedExcluded ? (
                 <div>
                   <ReportPreviewExcludedNotice
                     onIncludeIssue={() => onIncludeIssue(selectedIssue.id)}
                   />
-                  <div style={{ opacity: 0.55 }}>
-                    <ReportPreviewIssueCard
-                      item={selectedIssue}
-                      idx={issues.findIndex((i) => i.id === selectedIssue.id)}
+                  <div
+                    style={{
+                      padding: '48px 20px',
+                      textAlign: 'center',
+                      color: '#64748B',
+                      border: '1px dashed #CBD5E1',
+                      borderRadius: '6px',
+                      backgroundColor: '#F8FAFC',
+                    }}
+                  >
+                    <Ban
+                      style={{
+                        width: '32px',
+                        height: '32px',
+                        color: '#94A3B8',
+                        margin: '0 auto 10px',
+                      }}
                     />
+                    <div style={{ fontSize: '14px', fontWeight: 700, color: '#1E293B', marginBottom: '4px' }}>
+                      Excluded Issue Omitted from Audit Report
+                    </div>
+                    <div style={{ fontSize: '12px' }}>
+                      This finding is excluded and is not part of the report ({activeIssues.length} active {activeIssues.length === 1 ? 'issue' : 'issues'} included).
+                    </div>
                   </div>
                 </div>
               ) : (
                 <ReportPreviewIssueCard
-                  item={selectedIssue}
-                  idx={activeIssues.findIndex((i) => i.id === selectedIssue.id)}
+                  item={resolvedSelectedItem || selectedIssue}
+                  idx={Math.max(0, selectedActiveIdx)}
                 />
               )
             ) : activeIssues.length === 0 ? (
@@ -147,10 +173,10 @@ export const AuditReportPreviewPane: React.FC<AuditReportPreviewPaneProps> = ({
                   }}
                 />
                 <div style={{ fontSize: '15px', fontWeight: 800, color: '#1E293B', marginBottom: '4px' }}>
-                  All Findings Excluded
+                  Report Contains 0 Active Issues
                 </div>
                 <div style={{ fontSize: '12px' }}>
-                  All findings in this audit are currently marked as excluded and omitted from the report.
+                  All {issues.length} recorded {issues.length === 1 ? 'finding is' : 'findings are'} currently marked as excluded and omitted from the report.
                 </div>
               </div>
             ) : (

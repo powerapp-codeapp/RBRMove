@@ -3,11 +3,13 @@ import { FileText, PanelRightClose } from 'lucide-react';
 
 interface ReportPreviewDocumentHeaderProps {
   fileName: string;
+  issueCountLabel?: string;
   onCollapse?: () => void;
 }
 
 export const ReportPreviewDocumentHeader: React.FC<ReportPreviewDocumentHeaderProps> = ({
   fileName,
+  issueCountLabel,
   onCollapse,
 }) => {
   return (
@@ -19,6 +21,7 @@ export const ReportPreviewDocumentHeader: React.FC<ReportPreviewDocumentHeaderPr
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
+        gap: '10px',
         flexShrink: 0,
         borderTopLeftRadius: '3px',
         borderTopRightRadius: '3px',
@@ -40,7 +43,24 @@ export const ReportPreviewDocumentHeader: React.FC<ReportPreviewDocumentHeaderPr
         </span>
       </div>
 
-      {onCollapse && (
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+        {issueCountLabel && (
+          <span
+            style={{
+              fontSize: '11px',
+              fontWeight: 700,
+              color: '#ffffff',
+              backgroundColor: 'rgba(255, 255, 255, 0.18)',
+              padding: '2px 8px',
+              borderRadius: '999px',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {issueCountLabel}
+          </span>
+        )}
+
+        {onCollapse && (
         <button
           type="button"
           onClick={onCollapse}
@@ -66,7 +86,8 @@ export const ReportPreviewDocumentHeader: React.FC<ReportPreviewDocumentHeaderPr
         >
           <PanelRightClose style={{ width: '16px', height: '16px' }} />
         </button>
-      )}
+        )}
+      </div>
     </div>
   );
 };

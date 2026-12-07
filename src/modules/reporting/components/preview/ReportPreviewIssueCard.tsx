@@ -9,7 +9,7 @@ interface ReportPreviewIssueCardProps {
   idx?: number;
 }
 
-const renderPreviewBody = (raw?: string | null, fallbackText = '') => {
+const renderPreviewBody = (raw?: string | null, fallbackText = '—') => {
   const val = raw && raw.trim() ? raw : fallbackText;
   if (!val) return null;
   if (isHtmlString(val)) {
@@ -24,26 +24,48 @@ const renderPreviewBody = (raw?: string | null, fallbackText = '') => {
   return <div style={{ color: '#000000', lineHeight: '1.4', whiteSpace: 'pre-wrap' }}>{val}</div>;
 };
 
+const formatPreviewDate = (raw?: string | null): string => {
+  if (!raw || !String(raw).trim()) return '—';
+  const s = String(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  return s;
+};
+
 export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
   item,
   idx = 0,
 }) => {
-  const reportRefNum = item.reportRef || idx + 1;
+  const reportRefNum = item.reportRef || item.reportReference || idx + 1;
+  const critLabel = (item.criticality || '').trim();
   const critBg =
-    item.criticality === 'Critical'
+    critLabel === 'Critical'
       ? '#D8001D'
-      : item.criticality === 'Minor'
+      : critLabel === 'Minor'
         ? '#008000'
-        : '#F1B500';
+        : critLabel === 'Moderate'
+          ? '#EA580C'
+          : critLabel === 'Major'
+            ? '#F1B500'
+            : '#64748B';
   const critTextColor = '#ffffff';
 
-  const narrative = item.issueNarrative || item.description || item.issue || '';
+  const narrative = item.issueNarrative || item.description || item.originalIssue || item.issue || '';
   const parsedViolations = parseDescriptionWithViolations(narrative);
 
   const resolvedFunction =
     item.accountableFunction ||
     item.function ||
-    (isITIssue(item) ? 'Information Technology' : 'Finance Operations');
+    (isITIssue(item) ? 'IT' : 'FinOps');
+
+  const resolvedIssueCauseType = item.rootCauseType || item.issueCauseType || '—';
+  const resolvedRecommendation = item.recommendation || item.recommendationDetails || '';
+  const resolvedBizResponse =
+    item.businessManagementResponse || item.managementResponse || item.managementActionPlan || '';
+  const resolvedAccountableContact =
+    item.primaryBusinessOwnerName || item.businessContactName || item.accountableContact || '—';
+  const resolvedRemediationDate = formatPreviewDate(
+    item.agreedRemediationDate || item.remediationTargetDate || item.initialAgreedRemediationDate
+  );
 
   return (
     <div key={item.id} style={{ display: 'flex', flexDirection: 'column', marginBottom: '22px' }}>
@@ -86,7 +108,7 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
                   textAlign: 'center',
                 }}
               >
-                {item.criticality || 'Major'}
+                {critLabel || 'Not Rated'}
               </div>
             </td>
 
@@ -120,14 +142,14 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
                 Process Area:
               </div>
               <div style={{ color: '#000000' }}>
-                {item.processArea || item.accountableProcessArea || 'Global Access Management'}
+                {item.processArea || item.accountableProcessArea || '—'}
               </div>
             </td>
           </tr>
 
           {/* ROW 2 (3 Columns) */}
           <tr>
-            {/* Col 1: Report Finding */}
+            {/* Col 1: Repeat Finding */}
             <td
               style={{
                 padding: '6px 8px',
@@ -136,10 +158,10 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
               }}
             >
               <div style={{ fontWeight: 700, fontSize: '11px', color: '#000000', marginBottom: '3px' }}>
-                Report Finding:
+                Repeat Finding:
               </div>
               <div style={{ color: '#000000' }}>
-                {item.repeatFinding || 'No'}
+                {item.repeatFinding || '—'}
               </div>
             </td>
 
@@ -155,7 +177,7 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
                 Issue Cause Type:
               </div>
               <div style={{ color: '#000000' }}>
-                {item.issueCauseType || 'Operating Effectiveness'}
+                {resolvedIssueCauseType}
               </div>
             </td>
 
@@ -171,7 +193,7 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
                 SOX Reportable:
               </div>
               <div style={{ color: '#000000' }}>
-                {item.soxReportable || (item.criticality === 'Critical' ? 'Yes' : 'No')}
+                {item.soxReportable || '—'}
               </div>
             </td>
           </tr>
@@ -234,10 +256,7 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
               <div style={{ fontWeight: 700, fontSize: '11px', color: '#000000', marginBottom: '3px' }}>
                 Root Cause:
               </div>
-              {renderPreviewBody(
-                item.rootCause,
-                'Process execution gap in automated synchronization and manual handoff between operational units and central monitoring systems.'
-              )}
+              {renderPreviewBody(item.rootCause, '—')}
             </td>
 
             {/* Col 3: Impact */}
@@ -251,10 +270,7 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
               <div style={{ fontWeight: 700, fontSize: '11px', color: '#000000', marginBottom: '3px' }}>
                 Impact:
               </div>
-              {renderPreviewBody(
-                item.impact,
-                'Heightened risk of unauthorized data modifications and non-compliance with regulatory and corporate security requirements.'
-              )}
+              {renderPreviewBody(item.impact, '—')}
             </td>
           </tr>
 
@@ -273,10 +289,7 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
               <div style={{ fontWeight: 700, fontSize: '11px', color: '#000000', marginBottom: '3px' }}>
                 Recommendation:
               </div>
-              {renderPreviewBody(
-                item.recommendation,
-                'Standardize automated controls and implement periodic supervisory reviews to ensure continuous compliance.'
-              )}
+              {renderPreviewBody(resolvedRecommendation, '—')}
             </td>
 
             {/* Col 2: Management Response (50%) */}
@@ -292,10 +305,7 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
               <div style={{ fontWeight: 700, fontSize: '11px', color: '#000000', marginBottom: '3px' }}>
                 Management Response:
               </div>
-              {renderPreviewBody(
-                item.businessManagementResponse || item.managementResponse || item.managementActionPlan,
-                'Management acknowledges the finding and has scheduled targeted remediations with the responsible engineering leads.'
-              )}
+              {renderPreviewBody(resolvedBizResponse, 'Pending formal business response')}
             </td>
           </tr>
 
@@ -314,7 +324,7 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
                 Accountable Contact:
               </div>
               <div style={{ color: '#000000' }}>
-                {item.primaryBusinessOwnerName || item.businessContactName || item.accountableContact || 'Accountable Contact Pending'}
+                {resolvedAccountableContact}
               </div>
             </td>
 
@@ -331,7 +341,7 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
                 Agreed Remediation Date:
               </div>
               <div style={{ color: '#000000' }}>
-                {item.agreedRemediationDate || item.remediationTargetDate || 'Pending formal business response'}
+                {resolvedRemediationDate}
               </div>
             </td>
           </tr>

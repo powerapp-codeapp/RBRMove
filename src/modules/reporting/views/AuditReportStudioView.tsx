@@ -12,11 +12,13 @@ import { dataverseService } from '../../../services/dataverseService';
 import {
   createDataverseIssue,
   fetchIssuesForEngagement,
+  fetchProceduresForEngagement,
   acquireIssueLock,
   releaseIssueLock,
   updateIssueCriticalityInDataverse,
   updateDataverseIssueFields,
   extractCleanGuid,
+  type EngagementProcedureOption,
 } from '../../../services/dataverseReportingService';
 import type { Issue, IssueComment, AuditTrailLog, IssueStatus } from '../../../types/dataverse.types';
 import type { CommentUser } from '../components/FieldCommentPopover';
@@ -29,6 +31,7 @@ import { AuditReportHeaderToolbar } from '../components/AuditReportHeaderToolbar
 import { StudioPaneSplitter } from '../components/StudioPaneSplitter';
 import { StudioDialogContainer } from '../components/StudioDialogContainer';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
+import { downloadAuditReportPdf } from '../utils/auditReportPdfGenerator';
 
 export const AuditReportStudioView: React.FC = () => {
   const {
@@ -76,9 +79,14 @@ export const AuditReportStudioView: React.FC = () => {
     [currentUser, currentRole]
   );
 
-  // Dynamic test procedures from active engagement
+  // Dynamic test procedures from active engagement (lazy-loaded per engagement)
+  const [engagementProcedures, setEngagementProcedures] = useState<EngagementProcedureOption[] | null>(null);
+
   const testProcedureOptions = useMemo(() => {
-    const procs = (activeEngagement as any)?.testProcedures;
+    const procs =
+      engagementProcedures !== null
+        ? engagementProcedures
+        : (activeEngagement as any)?.testProcedures;
     if (Array.isArray(procs) && procs.length > 0) {
       return procs.map((tp: any) => {
         const code = String(tp.iar_procedurecode || tp.code || tp.name || '').trim();
@@ -94,7 +102,7 @@ export const AuditReportStudioView: React.FC = () => {
       });
     }
     return [];
-  }, [activeEngagement]);
+  }, [engagementProcedures, activeEngagement]);
 
   const [issues, setIssues] = useState<Issue[]>([]);
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
@@ -180,41 +188,129 @@ export const AuditReportStudioView: React.FC = () => {
     return sortIssuesByRules(rawList);
   }, []);
 
+  const activeEngagementRef = useRef(activeEngagement);
+  activeEngagementRef.current = activeEngagement;
+  const contextSelectedIssueIdRef = useRef(contextSelectedIssueId);
+  contextSelectedIssueIdRef.current = contextSelectedIssueId;
+  const issuesRef = useRef<Issue[]>(issues);
+  issuesRef.current = issues;
+  const activeEngIdRef = useRef<string | null>(null);
+  const refreshSeqRef = useRef<number>(0);
+  const issuesMutationEpochRef = useRef<number>(0);
+  const lastRefreshAtRef = useRef<number>(0);
+  const recentCreatedIssuesRef = useRef<Map<string, { issue: Issue; engId: string; createdAtMs: number }>>(new Map());
+
+  const persistedIssuesBaselineRef = useRef<Map<string, Issue>>(new Map());
+  const pendingAiEditIssueIdsRef = useRef<Set<string>>(new Set());
+
+  const getNormIssueKey = useCallback((id?: string | null) => {
+    return (extractCleanGuid(id || '') || String(id || '')).toLowerCase();
+  }, []);
+
+  const syncPersistedBaseline = useCallback(
+    (list: Issue[]) => {
+      for (const iss of list) {
+        const key = getNormIssueKey(iss?.id);
+        if (key) {
+          persistedIssuesBaselineRef.current.set(key, { ...iss });
+        }
+      }
+    },
+    [getNormIssueKey]
+  );
+
+  const markIssuesMutated = useCallback(() => {
+    issuesMutationEpochRef.current += 1;
+    refreshSeqRef.current += 1;
+  }, []);
+
+  const mergeRecentlyCreatedIssues = useCallback((engId: string, fetchedIssues: Issue[]): Issue[] => {
+    const now = Date.now();
+    const cleanTargetEng = (extractCleanGuid(engId) || engId || '').toLowerCase();
+    const fetchedIds = new Set(
+      fetchedIssues.map((i) => (extractCleanGuid(i.id) || String(i.id || '')).toLowerCase()).filter(Boolean)
+    );
+    const merged = [...fetchedIssues];
+
+    for (const [key, entry] of recentCreatedIssuesRef.current.entries()) {
+      const entryEng = (extractCleanGuid(entry.engId) || entry.engId || '').toLowerCase();
+      if (now - entry.createdAtMs > 5 * 60 * 1000) {
+        recentCreatedIssuesRef.current.delete(key);
+        continue;
+      }
+      if (entryEng !== cleanTargetEng) continue;
+      const normIssueId = (extractCleanGuid(entry.issue.id) || String(entry.issue.id || '')).toLowerCase();
+      if (fetchedIds.has(normIssueId)) {
+        // Dataverse has caught up and returned the newly created record
+        recentCreatedIssuesRef.current.delete(key);
+      } else {
+        merged.push(entry.issue);
+      }
+    }
+
+    return merged;
+  }, []);
+
   // Load issues seamlessly from active engagement or Dataverse (and refresh on window focus / persona switch)
   const refreshIssuesFromDataverse = useCallback(
     (engId: string, engAny?: any) => {
+      const reqSeq = ++refreshSeqRef.current;
+      const startEpoch = issuesMutationEpochRef.current;
+      lastRefreshAtRef.current = Date.now();
+
       fetchIssuesForEngagement(engId).then((data) => {
+        // Discard stale/out-of-order responses or responses superseded by local creates/edits/transitions
+        if (reqSeq !== refreshSeqRef.current) return;
+        if (activeEngIdRef.current && activeEngIdRef.current !== engId) return;
+        if (issuesMutationEpochRef.current !== startEpoch) return;
+
+        const latestEngAny = (engAny || activeEngagementRef.current) as any;
+        const targetContextIssueId = contextSelectedIssueIdRef.current;
+
         if (data && data.length > 0) {
-          const sequenced = sortAndSequenceIssues(data);
+          const mergedData = mergeRecentlyCreatedIssues(engId, data);
+          const sequenced = sortAndSequenceIssues(mergedData);
+          syncPersistedBaseline(sequenced);
           setIssues(sequenced);
+          if (latestEngAny) {
+            latestEngAny.issuesList = sequenced;
+          }
           if (autoSelectedEngRef.current !== engId) {
             autoSelectedEngRef.current = engId;
             const preferredId =
-              contextSelectedIssueId &&
-              sequenced.some((i) => i.id === contextSelectedIssueId || extractCleanGuid(i.id).toLowerCase() === extractCleanGuid(contextSelectedIssueId).toLowerCase())
-                ? (sequenced.find((i) => i.id === contextSelectedIssueId || extractCleanGuid(i.id).toLowerCase() === extractCleanGuid(contextSelectedIssueId).toLowerCase())?.id || sequenced[0].id)
+              targetContextIssueId &&
+              sequenced.some((i) => i.id === targetContextIssueId || extractCleanGuid(i.id).toLowerCase() === extractCleanGuid(targetContextIssueId).toLowerCase())
+                ? (sequenced.find((i) => i.id === targetContextIssueId || extractCleanGuid(i.id).toLowerCase() === extractCleanGuid(targetContextIssueId).toLowerCase())?.id || sequenced[0].id)
                 : sequenced[0].id;
             setSelectedIssueId((prev) => prev || preferredId);
-            if (contextSelectedIssueId && preferredId === contextSelectedIssueId) {
+            if (targetContextIssueId && preferredId === targetContextIssueId) {
               setContextSelectedIssueId(null);
             }
           }
-          if (engAny && (sequenced[0] as any).businessResponseRequested !== undefined) {
-            engAny.businessResponseRequested = Boolean((sequenced[0] as any).businessResponseRequested);
+          if (latestEngAny && (sequenced[0] as any).businessResponseRequested !== undefined) {
+            latestEngAny.businessResponseRequested = Boolean((sequenced[0] as any).businessResponseRequested);
           }
-        } else if (!engAny?.issuesList || engAny.issuesList.length === 0) {
+        } else if (
+          (!latestEngAny?.issuesList || latestEngAny.issuesList.length === 0) &&
+          issuesRef.current.length === 0 &&
+          recentCreatedIssuesRef.current.size === 0
+        ) {
           dataverseService.getIssuesByEngagementId(engId).then((fallbackData) => {
+            if (reqSeq !== refreshSeqRef.current) return;
+            if (activeEngIdRef.current && activeEngIdRef.current !== engId) return;
+            if (issuesMutationEpochRef.current !== startEpoch) return;
+
             if (fallbackData && fallbackData.length > 0) {
               const sequenced = sortAndSequenceIssues(fallbackData);
               setIssues(sequenced);
               if (autoSelectedEngRef.current !== engId) {
                 autoSelectedEngRef.current = engId;
                 const preferredId =
-                  contextSelectedIssueId && sequenced.some((i) => i.id === contextSelectedIssueId)
-                    ? contextSelectedIssueId
+                  targetContextIssueId && sequenced.some((i) => i.id === targetContextIssueId)
+                    ? targetContextIssueId
                     : sequenced[0].id;
                 setSelectedIssueId((prev) => prev || preferredId);
-                if (contextSelectedIssueId && preferredId === contextSelectedIssueId) {
+                if (targetContextIssueId && preferredId === targetContextIssueId) {
                   setContextSelectedIssueId(null);
                 }
               }
@@ -225,26 +321,29 @@ export const AuditReportStudioView: React.FC = () => {
         }
       });
     },
-    [sortAndSequenceIssues, contextSelectedIssueId, setContextSelectedIssueId]
+    [sortAndSequenceIssues, mergeRecentlyCreatedIssues, setContextSelectedIssueId]
   );
 
   useEffect(() => {
     const engId = selectedEngagementId || activeEngagement?.id;
     if (!engId) return;
+    activeEngIdRef.current = engId;
 
     // 1. If activeEngagement has issuesList in memory, seed immediately for instant UI responsiveness
-    const engAny = activeEngagement as any;
+    const engAny = activeEngagementRef.current as any;
+    const targetContextIssueId = contextSelectedIssueIdRef.current;
     if (engAny?.issuesList && engAny.issuesList.length > 0) {
       const sequenced = sortAndSequenceIssues(engAny.issuesList);
+      syncPersistedBaseline(sequenced);
       setIssues((prev) => (prev.length > 0 ? prev : sequenced));
       if (autoSelectedEngRef.current !== engId) {
         autoSelectedEngRef.current = engId;
         const preferredId =
-          contextSelectedIssueId && sequenced.some((i) => i.id === contextSelectedIssueId)
-            ? contextSelectedIssueId
+          targetContextIssueId && sequenced.some((i) => i.id === targetContextIssueId)
+            ? targetContextIssueId
             : sequenced[0].id;
         setSelectedIssueId((prev) => prev || preferredId);
-        if (contextSelectedIssueId && preferredId === contextSelectedIssueId) {
+        if (targetContextIssueId && preferredId === targetContextIssueId) {
           setContextSelectedIssueId(null);
         }
       }
@@ -253,13 +352,60 @@ export const AuditReportStudioView: React.FC = () => {
     // 2. Always fetch live issues from Dataverse Reporting Service to ensure exact table values
     refreshIssuesFromDataverse(engId, engAny);
 
+    // 2b. Lazy-load test procedures scoped strictly to this engagement
+    let isProcCancelled = false;
+    setEngagementProcedures(
+      Array.isArray(engAny?.testProcedures) && engAny.testProcedures.length > 0 ? engAny.testProcedures : null
+    );
+    fetchProceduresForEngagement(
+      engId,
+      engAny?.jobId,
+      engAny?.engagementName || engAny?.fileName || engAny?.engagement
+    )
+      .then((procs) => {
+        if (isProcCancelled || !procs) return;
+        setEngagementProcedures(procs);
+        if (activeEngagementRef.current) {
+          (activeEngagementRef.current as any).testProcedures = procs;
+        }
+        if (procs.length > 0) {
+          const procMap = new Map<string, EngagementProcedureOption>();
+          for (const p of procs) {
+            const pNorm = extractCleanGuid(p.id).toLowerCase();
+            if (pNorm) procMap.set(pNorm, p);
+          }
+          setIssues((prev) => {
+            let changed = false;
+            const next = prev.map((iss) => {
+              const issProcGuid = extractCleanGuid((iss as any).testProcedureId).toLowerCase();
+              const matched = issProcGuid ? procMap.get(issProcGuid) : undefined;
+              if (matched && (!iss.testProcedureCode || !iss.testProcedureTitle)) {
+                changed = true;
+                return {
+                  ...iss,
+                  testProcedureCode: iss.testProcedureCode || matched.code || matched.name,
+                  testProcedureTitle: iss.testProcedureTitle || matched.name || matched.code,
+                };
+              }
+              return iss;
+            });
+            return changed ? next : prev;
+          });
+        }
+      })
+      .catch(() => { });
+
     // 3. Re-fetch when user switches back to this browser tab (e.g., after editing Dataverse table directly)
     const handleFocus = () => {
-      refreshIssuesFromDataverse(engId, engAny);
+      if (Date.now() - lastRefreshAtRef.current < 5000) return;
+      refreshIssuesFromDataverse(engId, activeEngagementRef.current);
     };
     window.addEventListener('focus', handleFocus);
-    return () => window.removeEventListener('focus', handleFocus);
-  }, [selectedEngagementId, activeEngagement, currentUser?.userId, currentRole, refreshIssuesFromDataverse, contextSelectedIssueId, setContextSelectedIssueId]);
+    return () => {
+      isProcCancelled = true;
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [selectedEngagementId, activeEngagement?.id, currentUser?.userId, currentRole, refreshIssuesFromDataverse, sortAndSequenceIssues, setContextSelectedIssueId]);
 
   // Honor explicit issue deep-link from EngagementContext (Audit Queue row Edit/View or Notification Drawer)
   useEffect(() => {
@@ -364,6 +510,7 @@ export const AuditReportStudioView: React.FC = () => {
 
   // Synchronize active issues (1..N) and excluded issues (latest-first, no Ref #) with Dataverse
   const updateIssuesAndSync = (newIssues: Issue[]) => {
+    markIssuesMutated();
     const sequenced = sequenceActiveAndExcludedIssues(newIssues);
     setIssues(sequenced);
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
@@ -388,13 +535,23 @@ export const AuditReportStudioView: React.FC = () => {
       : pendingIssueUpdateRef.current;
     pendingIssueUpdateRef.current = null;
     if (target?.issue) {
+      const normKey = getNormIssueKey(target.issue.id);
+      const previousIssue = normKey ? persistedIssuesBaselineRef.current.get(normKey) : undefined;
+      const isAiEdit = Boolean(normKey && pendingAiEditIssueIdsRef.current.has(normKey));
+      if (normKey) pendingAiEditIssueIdsRef.current.delete(normKey);
+
       await updateDataverseIssueFields(target.issue, target.engId, {
         includeStatus,
+        previousIssue,
+        isAiEdit,
         actorUser: engagementActorUser,
       }).catch(() => { });
+      if (normKey) {
+        persistedIssuesBaselineRef.current.set(normKey, { ...target.issue });
+      }
       setPersistedSaveTick((t) => t + 1);
     }
-  }, [selectedEngagementId, activeEngagement, engagementActorUser]);
+  }, [selectedEngagementId, activeEngagement, engagementActorUser, getNormIssueKey]);
 
   // Flush any buffered edits on unmount or engagement change
   useEffect(() => {
@@ -406,12 +563,24 @@ export const AuditReportStudioView: React.FC = () => {
       const pending = pendingIssueUpdateRef.current;
       pendingIssueUpdateRef.current = null;
       if (pending?.issue) {
-        updateDataverseIssueFields(pending.issue, pending.engId).catch(() => { });
+        const normKey = getNormIssueKey(pending.issue.id);
+        const previousIssue = normKey ? persistedIssuesBaselineRef.current.get(normKey) : undefined;
+        const isAiEdit = Boolean(normKey && pendingAiEditIssueIdsRef.current.has(normKey));
+        if (normKey) pendingAiEditIssueIdsRef.current.delete(normKey);
+        updateDataverseIssueFields(pending.issue, pending.engId, {
+          previousIssue,
+          isAiEdit,
+          actorUser: engagementActorUser,
+        }).catch(() => { });
+        if (normKey) {
+          persistedIssuesBaselineRef.current.set(normKey, { ...pending.issue });
+        }
       }
     };
-  }, [selectedEngagementId]);
+  }, [selectedEngagementId, engagementActorUser, getNormIssueKey]);
 
   const handleUpdateIssue = (updated: Issue) => {
+    markIssuesMutated();
     const prevIssue = issues.find((i) => i.id === updated.id);
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
     const criticalityChanged = Boolean(prevIssue && updated.criticality !== prevIssue.criticality);
@@ -444,8 +613,21 @@ export const AuditReportStudioView: React.FC = () => {
       pendingIssueUpdateRef.current = null;
       fieldSaveTimeoutRef.current = null;
       if (pending?.issue) {
-        updateDataverseIssueFields(pending.issue, pending.engId)
-          .then(() => setPersistedSaveTick((t) => t + 1))
+        const normKey = getNormIssueKey(pending.issue.id);
+        const previousIssue = normKey ? persistedIssuesBaselineRef.current.get(normKey) : undefined;
+        const isAiEdit = Boolean(normKey && pendingAiEditIssueIdsRef.current.has(normKey));
+        if (normKey) pendingAiEditIssueIdsRef.current.delete(normKey);
+        updateDataverseIssueFields(pending.issue, pending.engId, {
+          previousIssue,
+          isAiEdit,
+          actorUser: engagementActorUser,
+        })
+          .then(() => {
+            if (normKey) {
+              persistedIssuesBaselineRef.current.set(normKey, { ...pending.issue });
+            }
+            setPersistedSaveTick((t) => t + 1);
+          })
           .catch(() => { });
       }
     }, AUTO_SAVE_DELAY_MS);
@@ -455,6 +637,7 @@ export const AuditReportStudioView: React.FC = () => {
   };
 
   const handleSaveWorkpaperDraft = async (updated: Issue) => {
+    markIssuesMutated();
     setIssues((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
     await flushPendingIssueSave(updated, true);
     setToastMessage({
@@ -830,41 +1013,121 @@ export const AuditReportStudioView: React.FC = () => {
     }
   };
 
-  // Mark Not My Function Issue Handler - Toggles function track between IT and FinOps with Dataverse wiring & GxP audit logging
+  // Mark Not My Function Issue Handler - Toggles function track between IT and FinOps and routes issue to target-function Pending Staff
   const handleMarkNotAnIssue = async (issueId: string) => {
     const cleanId = extractCleanGuid(issueId).toLowerCase();
     const target = issues.find((i) => i.id === issueId || (cleanId && extractCleanGuid(i.id).toLowerCase() === cleanId));
     if (!target) return;
     const engId = selectedEngagementId || (activeEngagement as any)?.id || '';
+    const assignedUsers = (activeEngagement as any)?.assignedUsers || [];
 
     const currentFn = (target.function || (target.tech === 'FinOps' ? 'FinOps' : 'IT')) as 'IT' | 'FinOps';
     const nextFn: 'IT' | 'FinOps' = currentFn === 'IT' ? 'FinOps' : 'IT';
 
-    try {
-      await dataverseService.toggleIssueFunction(issueId, engId, engagementActorUser, nextFn);
+    const matchedStaffUser = assignedUsers.find((u: any) => {
+      const { baseRole, domain } = getRoleDetails(u.roleId || u.roleName || u.roleAbbr);
+      return baseRole === 'auditor' && domain === nextFn;
+    });
+    const fallbackStaffOwnerName = matchedStaffUser?.displayName || matchedStaffUser?.name || 'Unassigned';
 
-      const updatedTarget: Issue = {
-        ...target,
-        function: nextFn,
-        tech: nextFn,
-      };
-      handleUpdateIssue(updatedTarget);
+    // Cancel any pending debounced auto-save for this issue before switching function & stage
+    if (
+      pendingIssueUpdateRef.current &&
+      (pendingIssueUpdateRef.current.issue.id === issueId ||
+        (cleanId && extractCleanGuid(pendingIssueUpdateRef.current.issue.id).toLowerCase() === cleanId))
+    ) {
+      if (fieldSaveTimeoutRef.current) {
+        clearTimeout(fieldSaveTimeoutRef.current);
+        fieldSaveTimeoutRef.current = null;
+      }
+      pendingIssueUpdateRef.current = null;
+    }
+
+    try {
+      const res = await dataverseService.toggleIssueFunction(
+        issueId,
+        engId,
+        engagementActorUser,
+        nextFn,
+        issues,
+        assignedUsers
+      );
+      const nextOwnerName = res?.currentOwner || fallbackStaffOwnerName;
+      const unbundled = res?.unbundledSiblings || [];
+
+      markIssuesMutated();
+      setIssues((prev) => {
+        const nextList = prev.map((item) => {
+          const itemGuid = extractCleanGuid(item.id).toLowerCase();
+          if (item.id === issueId || (cleanId && itemGuid === cleanId)) {
+            return {
+              ...item,
+              function: nextFn,
+              tech: nextFn,
+              status: 'Pending Staff' as any,
+              currentLevel: 'Pending Staff',
+              currentOwner: nextOwnerName,
+              workflowRemarks: `Function re-assigned from ${currentFn} to ${nextFn} via "Mark Not My Function"; routed to Pending Staff (${nextOwnerName}).`,
+              isLocked: false,
+              lockedBy: null,
+              lockedAt: null,
+            };
+          }
+          if (unbundled.some((u) => u.id === item.id || (itemGuid && extractCleanGuid(u.id).toLowerCase() === itemGuid))) {
+            return {
+              ...item,
+              status: 'Review Completed Manager' as any,
+              currentLevel: 'Review Completed Manager',
+              workflowRemarks: `Report unbundled: returned to Manager review following "Mark Not My Function" by ${currentUser?.name || 'Reviewer'}`,
+              isLocked: false,
+              lockedBy: null,
+              lockedAt: null,
+            };
+          }
+          return item;
+        });
+        if (activeEngagementRef.current) {
+          (activeEngagementRef.current as any).issuesList = nextList;
+        }
+        return nextList;
+      });
 
       setToastMessage({
-        message: `Function successfully updated to ${nextFn} (switched from ${currentFn}) via "Mark Not My Function".`,
+        message:
+          unbundled.length > 0
+            ? `Function switched to ${nextFn} and routed to Pending Staff (${nextOwnerName}). ${unbundled.length} sibling findings reverted to Manager review.`
+            : `Function updated to ${nextFn} and moved to Pending Staff (Owner: ${nextOwnerName}).`,
         severity: 'success',
       });
     } catch (err: any) {
       console.warn('[AuditReportStudioView] Notice toggling function in Dataverse:', err);
-      const updatedTarget: Issue = {
-        ...target,
-        function: nextFn,
-        tech: nextFn,
-      };
-      handleUpdateIssue(updatedTarget);
+      markIssuesMutated();
+      setIssues((prev) => {
+        const nextList = prev.map((item) => {
+          const itemGuid = extractCleanGuid(item.id).toLowerCase();
+          if (item.id === issueId || (cleanId && itemGuid === cleanId)) {
+            return {
+              ...item,
+              function: nextFn,
+              tech: nextFn,
+              status: 'Pending Staff' as any,
+              currentLevel: 'Pending Staff',
+              currentOwner: fallbackStaffOwnerName,
+              isLocked: false,
+              lockedBy: null,
+              lockedAt: null,
+            };
+          }
+          return item;
+        });
+        if (activeEngagementRef.current) {
+          (activeEngagementRef.current as any).issuesList = nextList;
+        }
+        return nextList;
+      });
 
       setToastMessage({
-        message: `Function updated locally to ${nextFn}.`,
+        message: `Function updated locally to ${nextFn} (Pending Staff · ${fallbackStaffOwnerName}).`,
         severity: 'info',
       });
     }
@@ -890,6 +1153,7 @@ export const AuditReportStudioView: React.FC = () => {
         assignedUsers
       );
       const unbundled = updated.unbundledSiblings || [];
+      markIssuesMutated();
       setIssues((prev) =>
         prev.map((item) => {
           if (item.id === issueId || extractCleanGuid(item.id) === extractCleanGuid(issueId)) {
@@ -952,6 +1216,7 @@ export const AuditReportStudioView: React.FC = () => {
         assignedUsers
       );
       const unbundled = updated.unbundledSiblings || [];
+      markIssuesMutated();
       setIssues((prev) =>
         prev.map((item) => {
           if (item.id === issueId || extractCleanGuid(item.id) === extractCleanGuid(issueId)) {
@@ -994,12 +1259,18 @@ export const AuditReportStudioView: React.FC = () => {
 
   const handleAdvanceWorkflow = async (targetStatus: IssueStatus, remarks?: string) => {
     if (!selectedIssue) return;
-    // Cancel any pending 2-min auto-save before submitting so stale edits don't overwrite status
-    if (fieldSaveTimeoutRef.current) {
+    // Flush any pending unsaved field edits first so diffs are persisted & logged before transitioning status
+    const pendingKey = getNormIssueKey(selectedIssue.id);
+    if (
+      pendingIssueUpdateRef.current &&
+      getNormIssueKey(pendingIssueUpdateRef.current.issue?.id) === pendingKey
+    ) {
+      await flushPendingIssueSave(pendingIssueUpdateRef.current.issue, false);
+    } else if (fieldSaveTimeoutRef.current) {
       clearTimeout(fieldSaveTimeoutRef.current);
       fieldSaveTimeoutRef.current = null;
+      pendingIssueUpdateRef.current = null;
     }
-    pendingIssueUpdateRef.current = null;
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
     const roleDetails = getRoleDetails(currentRole);
     const isMgr = roleDetails.baseRole === 'manager' || effectiveIsAdmin;
@@ -1037,6 +1308,7 @@ export const AuditReportStudioView: React.FC = () => {
           assignedUsers
         );
         // Batch update state
+        markIssuesMutated();
         setIssues((prev) =>
           prev.map((item) => {
             const found = result.updatedIssues.find(
@@ -1081,6 +1353,7 @@ export const AuditReportStudioView: React.FC = () => {
         assignedUsers,
         selectedIssue
       );
+      markIssuesMutated();
       setIssues((prev) =>
         prev.map((item) =>
           item.id === selectedIssue.id || extractCleanGuid(item.id) === extractCleanGuid(selectedIssue.id)
@@ -1143,6 +1416,8 @@ export const AuditReportStudioView: React.FC = () => {
 
   const handleApplyAiMerge = (mergedFields: Partial<Issue>) => {
     if (!selectedIssue) return;
+    const normKey = getNormIssueKey(selectedIssue.id);
+    if (normKey) pendingAiEditIssueIdsRef.current.add(normKey);
     const updated = {
       ...selectedIssue,
       ...mergedFields,
@@ -1258,6 +1533,15 @@ export const AuditReportStudioView: React.FC = () => {
 
       const { nextActiveIssues } = insertIssueIntoCriticalityBucket(syncedCurrentActive, issueToAdd);
       const newIssues = [...nextActiveIssues, ...currentExcludedIssues];
+      const normNewId = (extractCleanGuid(issueToAdd.id) || String(issueToAdd.id || '')).toLowerCase();
+      if (normNewId) {
+        recentCreatedIssuesRef.current.set(normNewId, {
+          issue: issueToAdd,
+          engId,
+          createdAtMs: Date.now(),
+        });
+      }
+      syncPersistedBaseline(newIssues);
       updateIssuesAndSync(newIssues);
       setSelectedIssueId(issueToAdd.id);
 
@@ -1769,7 +2053,45 @@ export const AuditReportStudioView: React.FC = () => {
             actionType: 'sign-off',
           })
         }
-        onDownloadReport={() => window.print()}
+        onDownloadReport={() => {
+          const engTitle =
+            (activeEngagement as any)?.engagementName ||
+            (activeEngagement as any)?.fileName ||
+            (activeEngagement as any)?.engagement ||
+            'Audit Report';
+          const entityName =
+            (activeEngagement as any)?.plant ||
+            (activeEngagement as any)?.auditableEntity ||
+            (activeEngagement as any)?.plantLocation ||
+            engTitle ||
+            'GA&A Internal Audit';
+          try {
+            const result = downloadAuditReportPdf({
+              issues,
+              selectedIssue,
+              engagementTitle: engTitle,
+              auditableEntityName: entityName,
+            });
+            if (!result.downloaded) {
+              setToastMessage({
+                message: result.reason || 'Unable to download Audit Report PDF.',
+                severity: 'warning',
+              });
+            } else {
+              setToastMessage({
+                title: 'PDF Downloaded',
+                message: `Downloaded ${result.fileName} (${result.count} ${result.count === 1 ? 'issue' : 'issues'}).`,
+                severity: 'success',
+              });
+            }
+          } catch (err: any) {
+            console.error('[AuditReportStudioView] PDF download failed:', err);
+            setToastMessage({
+              message: err?.message || 'Failed to generate Audit Report PDF.',
+              severity: 'error',
+            });
+          }
+        }}
         onOpenExecutiveReport={() => setActiveReportingView('executive-studio')}
         onOpenWorkflowModal={() => {
           setWorkflowScope('report');
@@ -1839,6 +2161,8 @@ export const AuditReportStudioView: React.FC = () => {
             onIncludeIssue={handleIncludeIssue}
             canReorder={!isUnassignedAdmin}
             userRole={currentRole}
+            isUnassignedAdmin={isUnassignedAdmin}
+            isAdmin={effectiveIsAdmin && isAssignedToThisEngagement}
             isCollapsed={isPane1Collapsed}
             onToggleCollapse={setIsPane1Collapsed}
           />
@@ -1923,7 +2247,27 @@ export const AuditReportStudioView: React.FC = () => {
               No findings available in this engagement. Click &ldquo;Add Finding&rdquo; to create one.
             </div>
           ) : (
-            <div style={{ flex: 1, backgroundColor: '#ffffff' }} />
+            <div
+              style={{
+                flex: 1,
+                backgroundColor: '#ffffff',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '24px',
+                textAlign: 'center',
+                color: '#64748b',
+                gap: '6px',
+              }}
+            >
+              <div style={{ fontSize: '14px', fontWeight: 700, color: '#1E293B' }}>
+                No Finding Selected ({activeIssues.length} Active {activeIssues.length === 1 ? 'Issue' : 'Issues'} in Report)
+              </div>
+              <div style={{ fontSize: '12px', color: '#64748B' }}>
+                Select a finding from the left pane to view or edit its workpaper, or inspect all {activeIssues.length} active {activeIssues.length === 1 ? 'issue' : 'issues'} in the report preview.
+              </div>
+            </div>
           )}
         </div>
 
@@ -1961,13 +2305,16 @@ export const AuditReportStudioView: React.FC = () => {
             onToggleCollapse={setIsPane3Collapsed}
             onIncludeIssue={handleIncludeIssue}
             engagementFileName={
+              (activeEngagement as any)?.engagementName ||
               (activeEngagement as any)?.fileName ||
               (activeEngagement as any)?.engagement ||
               'Audit Report'
             }
             auditableEntityName={
+              (activeEngagement as any)?.plant ||
               (activeEngagement as any)?.auditableEntity ||
               (activeEngagement as any)?.plantLocation ||
+              (activeEngagement as any)?.engagementName ||
               'GA&A Internal Audit'
             }
           />

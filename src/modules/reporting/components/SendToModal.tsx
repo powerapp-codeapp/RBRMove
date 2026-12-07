@@ -5,7 +5,7 @@ import { SharedButton } from '../../../components/shared/buttons/SharedButton';
 import { SharedTextArea } from '../../../components/shared/inputs/SharedTextArea';
 import { SharedRecipientSelect } from '../../../components/shared/inputs/SharedRecipientSelect';
 import { deriveReevaluationStatusForRole } from '../../../services/dataverseReportingService';
-import { getRoleDetails } from '../utils/reportingWorkflowEngine';
+import { getRoleDetails, isITIssue } from '../utils/reportingWorkflowEngine';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
 
 export interface AssignedTeamMember {
@@ -92,7 +92,9 @@ export const SendToModal: React.FC<SendToModalProps> = ({
     }
   ], []);
 
-  // Compute available peers (only users assigned to this engagement, excluding the logged-in user)
+  // Compute available peers (only same-function users assigned to this engagement, excluding the logged-in user)
+  const issueDomain: 'IT' | 'FinOps' = issue && !isITIssue(issue) ? 'FinOps' : 'IT';
+
   const peerList = useMemo(() => {
     const source = (Array.isArray(assignedUsers) && assignedUsers.length > 0)
       ? assignedUsers
@@ -114,16 +116,22 @@ export const SendToModal: React.FC<SendToModalProps> = ({
           (currentName && uName && (currentName === uName || currentName.includes(uName.split(' ')[0])))
         );
 
+        const roleKey = u.roleId || u.roleName || u.roleAbbr || '';
+        const { domain: roleDomain, baseRole: roleBase } = getRoleDetails(roleKey);
+        const isSameFunction = roleDomain === issueDomain || roleDomain === 'All';
+        const isBusinessContact = roleBase === 'primary-business-contact';
         const targetInfo = deriveReevaluationStatusForRole(u.roleName || u.roleId);
 
         return {
           ...u,
           isCurrent,
+          isSameFunction,
+          isBusinessContact,
           targetStatus: targetInfo.statusText,
         };
       })
-      .filter((u) => !u.isCurrent);
-  }, [assignedUsers, defaultRoster, currentUser]);
+      .filter((u) => !u.isCurrent && u.isSameFunction && !u.isBusinessContact);
+  }, [assignedUsers, defaultRoster, currentUser, issueDomain]);
 
   const { baseRole: senderBaseRole } = getRoleDetails(userRole || currentUser?.role || '');
   const isDirectorOrVP = senderBaseRole === 'director' || senderBaseRole === 'vp';
@@ -301,6 +309,11 @@ export const SendToModal: React.FC<SendToModalProps> = ({
             }))}
             disabled={isSubmitting}
           />
+          {peerList.length === 0 && (
+            <div style={{ fontSize: '12px', color: '#B45309', backgroundColor: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: '6px', padding: '8px 12px' }}>
+              No other <strong>{issueDomain}</strong> team members are assigned to this engagement. Non-function ({issueDomain === 'IT' ? 'FinOps' : 'IT'}) assignees cannot receive this finding via Send To.
+            </div>
+          )}
 
           {/* Routing & Target Workflow Stage Info Container */}
           {selectedPeer && (

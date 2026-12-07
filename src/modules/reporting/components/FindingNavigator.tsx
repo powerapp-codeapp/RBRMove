@@ -5,7 +5,7 @@ import { IssueNavCard } from '../../../components/shared';
 import type { ListBoxFilterOption } from '../../../components/shared';
 import { FindingNavigatorHeader } from './FindingNavigatorHeader';
 import { useFindingReorder } from '../hooks/useFindingReorder';
-import { isITIssue } from '../utils/reportingWorkflowEngine';
+import { isITIssue, evaluateIssueStageEditability } from '../utils/reportingWorkflowEngine';
 import { isIssueExcluded, sortAndSequenceIssues } from '../utils/issueOrdering';
 
 export interface FindingNavigatorProps {
@@ -17,6 +17,8 @@ export interface FindingNavigatorProps {
   onIncludeIssue?: (issueId: string) => void;
   canReorder?: boolean;
   userRole?: string;
+  isUnassignedAdmin?: boolean;
+  isAdmin?: boolean;
   isCollapsed?: boolean;
   onToggleCollapse?: (collapsed: boolean) => void;
 }
@@ -30,6 +32,8 @@ export const FindingNavigator: React.FC<FindingNavigatorProps> = ({
   onIncludeIssue,
   canReorder = true,
   userRole,
+  isUnassignedAdmin = false,
+  isAdmin = false,
   isCollapsed = false,
   onToggleCollapse,
 }) => {
@@ -71,62 +75,13 @@ export const FindingNavigator: React.FC<FindingNavigatorProps> = ({
     onReorderIssues,
   });
 
-  // Check editability restriction by role and review tier
+  // Evaluate Read-Only / active-stage editability identically to Pane 2 (FindingWorkpaperCard)
   const checkIssueEditability = (item: Issue) => {
-    const roleStr = (userRole || '').toLowerCase();
-    if (roleStr.includes('vp') || roleStr.includes('head') || roleStr.includes('admin')) {
-      return { canEdit: true, reason: null };
-    }
-    const isIT = isITIssue(item);
-    const isITRole = roleStr.includes('it');
-    const isFinOpsRole = roleStr.includes('finops') || roleStr.includes('fin');
-
-    if (isITRole && !isIT) {
-      return {
-        canEdit: false,
-        reason: 'As an IT reviewer, you can only modify IT findings. This finding belongs to FinOps.',
-      };
-    }
-    if (isFinOpsRole && isIT) {
-      return {
-        canEdit: false,
-        reason: 'As a FinOps reviewer, you can only modify FinOps findings. This finding belongs to IT.',
-      };
-    }
-
-    // Check review tier progression: finding at higher tier than logged-in user is read-only
-    const userTier = (() => {
-      if (roleStr.includes('admin')) return 99;
-      if (roleStr.includes('vp')) return 5;
-      if (roleStr.includes('business')) return 4.5;
-      if (roleStr.includes('director')) return 4;
-      if (roleStr.includes('manager') || roleStr.includes('mgr')) return 3;
-      if (roleStr.includes('coordinator') || roleStr.includes('tc')) return 2;
-      return 1;
-    })();
-
-    const issueTier = (() => {
-      const s = (item.status || '').trim().toLowerCase();
-      if (s.includes('exclude')) return -1;
-      if (s.includes('complete') || s.includes('signed off')) return 6;
-      if (s.includes('vp')) return 5;
-      if (s.includes('business')) return 4.5;
-      if (s.includes('ready for director')) return 3.8;
-      if (s.includes('director')) return 4;
-      if (s.includes('manager completed') || s.includes('waiting for other')) return 3.5;
-      if (s.includes('manager') || s.includes('mgr')) return 3;
-      if (s.includes('tc') || s.includes('coordinator')) return 2;
-      return 1;
-    })();
-
-    if (userTier < 99 && issueTier > userTier && issueTier > 0) {
-      return {
-        canEdit: false,
-        reason: `Finding is in higher review tier (${item.status}). Non-editable until called back.`,
-      };
-    }
-
-    return { canEdit: true, reason: null };
+    const res = evaluateIssueStageEditability(item, userRole, {
+      isUnassignedAdmin,
+      isStaffedAdmin: isAdmin && !isUnassignedAdmin,
+    });
+    return { canEdit: !res.isReadOnly, reason: res.reason };
   };
 
   // If collapsed, render 36px rail

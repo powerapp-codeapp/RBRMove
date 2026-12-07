@@ -42,7 +42,14 @@ export interface DataverseReportingPayload {
 }
 
 let _cachedReportingPayload: DataverseReportingPayload | null = null;
+let _reportingFetchGeneration = 0;
+let _inFlightReportingFetch: { generation: number; promise: Promise<DataverseReportingPayload> } | null = null;
 const _reportingListeners = new Set<(payload: DataverseReportingPayload) => void>();
+
+export function invalidateReportingFetchCache(): void {
+  _reportingFetchGeneration += 1;
+  _inFlightReportingFetch = null;
+}
 
 function notifyReportingPayload(payload: DataverseReportingPayload): DataverseReportingPayload {
   _cachedReportingPayload = payload;
@@ -427,17 +434,23 @@ const REPORT_STATUS_MAP: Record<number, { status: string; workflowStatus: string
  * When running inside Power Apps host or Local Play, retrieves live Dataverse records.
  * If running standalone unauthenticated, cleanly falls back to seeded definitions.
  */
-export async function fetchDataverseReportingData(): Promise<DataverseReportingPayload> {
-  let diagnostics: Record<string, { status: string; count?: number; error?: string }> = {
-    engagements: { status: 'connecting' },
-    assessments: { status: 'connecting' },
-    assignments: { status: 'connecting' },
-    tmRoles: { status: 'connecting' },
-    users: { status: 'connecting' },
-    issues: { status: 'connecting' },
-    procedures: { status: 'connecting' },
-    taxonomies: { status: 'connecting' }
-  };
+export function fetchDataverseReportingData(): Promise<DataverseReportingPayload> {
+  const currentGen = _reportingFetchGeneration;
+  if (_inFlightReportingFetch && _inFlightReportingFetch.generation === currentGen) {
+    return _inFlightReportingFetch.promise;
+  }
+
+  const runPromise = (async (): Promise<DataverseReportingPayload> => {
+    let diagnostics: Record<string, { status: string; count?: number; error?: string }> = {
+      engagements: { status: 'connecting' },
+      assessments: { status: 'connecting' },
+      assignments: { status: 'connecting' },
+      tmRoles: { status: 'connecting' },
+      users: { status: 'connecting' },
+      issues: { status: 'connecting' },
+      procedures: { status: 'connecting' },
+      taxonomies: { status: 'connecting' }
+    };
 
   try {
     const [
@@ -447,7 +460,6 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
       tmRolesRes,
       usersRes,
       issuesRes,
-      proceduresRes,
       taxonomiesRes,
       issueOwnersRes
     ] = await Promise.allSettled([
@@ -455,12 +467,12 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
       fetchAllDataversePages((opts) => Iar_engagementsesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_engagementsesService.getAll' }),
       fetchAllDataversePages((opts) => Iar_securityassignmentsesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_securityassignmentsesService.getAll' }),
       fetchAllDataversePages((opts) => Iar_tmrolesesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_tmrolesesService.getAll' }),
-      fetchAllDataversePages((opts) => SystemusersService.getAll(opts), { maxPageSize: 5000, opName: 'SystemusersService.getAll' }),
-      fetchAllDataversePages((opts) => Iar_issuesesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_issuesesService.getAll' }),
-      fetchAllDataversePages((opts) => Iar_proceduresesService.getAll(opts), { filter: 'statecode eq 0', maxPageSize: 5000, opName: 'Iar_proceduresesService.getAll' }).then(async (res) => {
-        if (res.success) return res;
-        return fetchAllDataversePages((opts) => Iar_proceduresesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_proceduresesService.getAll(fallback)' });
+      fetchAllDataversePages((opts) => SystemusersService.getAll(opts), {
+        maxPageSize: 5000,
+        select: ['systemuserid', 'fullname', 'firstname', 'lastname', 'internalemailaddress', 'domainname'],
+        opName: 'SystemusersService.getAll'
       }),
+      fetchAllDataversePages((opts) => Iar_issuesesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_issuesesService.getAll' }),
       fetchAllDataversePages((opts) => Iar_taxonomiesesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_taxonomiesesService.getAll' }),
       fetchAllDataversePages((opts) => Iar_issueownersesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_issueownersesService.getAll' })
     ]);
@@ -490,7 +502,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
       tmRoles: parseReason(tmRolesRes),
       users: parseReason(usersRes),
       issues: parseReason(issuesRes),
-      procedures: parseReason(proceduresRes),
+      procedures: { status: 'on-demand', count: 0 },
       taxonomies: parseReason(taxonomiesRes)
     };
 
@@ -506,7 +518,6 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
     const liveTmRoles = extractDataverseArray(tmRolesRes);
     const liveUsers = extractDataverseArray(usersRes);
     const liveIssues = extractDataverseArray(issuesRes);
-    const liveProcedures = extractDataverseArray(proceduresRes);
     const liveTaxonomies = extractDataverseArray(taxonomiesRes);
     const liveIssueOwners = extractDataverseArray(issueOwnersRes);
 
@@ -517,8 +528,7 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
       assignmentsRes,
       tmRolesRes,
       usersRes,
-      issuesRes,
-      proceduresRes
+      issuesRes
     ].some((r) => r.status === 'fulfilled' && r.value?.success !== false);
 
     if (isLiveConnected) {
@@ -554,15 +564,20 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
     }
 
 
-    // Helper to get property value ignoring casing and punctuation
+    // Helper to get property value ignoring casing and punctuation (memoized per object)
+    const propKeyCache = new WeakMap<object, Map<string, string>>();
     const getProp = (obj: any, ...propNames: string[]): any => {
       if (!obj || typeof obj !== 'object') return undefined;
       for (const p of propNames) {
         if (obj[p] !== undefined && obj[p] !== null) return obj[p];
       }
-      const lowerMap = new Map<string, string>();
-      for (const k of Object.keys(obj)) {
-        lowerMap.set(k.toLowerCase().replace(/[^a-z0-9]/g, ''), k);
+      let lowerMap = propKeyCache.get(obj);
+      if (!lowerMap) {
+        lowerMap = new Map<string, string>();
+        for (const k of Object.keys(obj)) {
+          lowerMap.set(k.toLowerCase().replace(/[^a-z0-9]/g, ''), k);
+        }
+        propKeyCache.set(obj, lowerMap);
       }
       for (const p of propNames) {
         const cleanP = p.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -856,6 +871,115 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
       return false;
     };
 
+    // Pre-index engagements, assignments, issues, and issue owners in O(N) once
+    // instead of rescanning full arrays on every engagement iteration
+    const engGuidByKey = new Map<string, string>();
+    const engByGuid = new Map<string, any>();
+    for (const eng of liveEngagements) {
+      const eGuid = normalizeId(getProp(eng, 'iar_engagementsid', 'id') || eng.iar_engagementsid);
+      if (!eGuid) continue;
+      engByGuid.set(eGuid, eng);
+      engGuidByKey.set(eGuid, eGuid);
+      const eTmId = String(getProp(eng, 'iar_name', 'name') || '').trim().toLowerCase();
+      const eCode = String(getProp(eng, 'iar_engagementcode', 'engagementcode') || '').trim().toLowerCase();
+      const eTitle = String(getProp(eng, 'iar_engagementname', 'engagementname') || '').trim().toLowerCase();
+      if (eTmId && !engGuidByKey.has(eTmId)) engGuidByKey.set(eTmId, eGuid);
+      if (eCode && !engGuidByKey.has(eCode)) engGuidByKey.set(eCode, eGuid);
+      if (eTitle && !engGuidByKey.has(eTitle)) engGuidByKey.set(eTitle, eGuid);
+    }
+
+    const assignmentsByEngGuid = new Map<string, any[]>();
+    const unindexedAssignments: any[] = [];
+    for (const asg of liveAssignments) {
+      const asgFkGuid = normalizeId(
+        getProp(
+          asg,
+          '_iar_engagementid_value',
+          '_iar_EngagementID_value',
+          'iar_engagementid',
+          'iar_EngagementID',
+          'engagementid'
+        )
+      );
+      let matchedEngGuid = (asgFkGuid && engByGuid.has(asgFkGuid) ? asgFkGuid : '') || (asgFkGuid ? engGuidByKey.get(asgFkGuid) || '' : '');
+
+      if (!matchedEngGuid) {
+        const asgLookupName = String(
+          getProp(
+            asg,
+            'iar_engagementidname',
+            'iar_EngagementIDName',
+            '_iar_engagementid_value@OData.Community.Display.V1.FormattedValue',
+            '_iar_EngagementID_value@OData.Community.Display.V1.FormattedValue'
+          ) || ''
+        ).trim().toLowerCase();
+        if (asgLookupName) {
+          matchedEngGuid = engGuidByKey.get(normalizeId(asgLookupName)) || engGuidByKey.get(asgLookupName) || '';
+        }
+      }
+
+      if (!matchedEngGuid) {
+        const odataBind = String(getProp(asg, 'iar_EngagementID@odata.bind', 'iar_engagementid@odata.bind') || '').trim();
+        if (odataBind) {
+          const bindNorm = normalizeId(odataBind);
+          matchedEngGuid = engGuidByKey.get(bindNorm) || '';
+        }
+      }
+
+      if (matchedEngGuid) {
+        const bucket = assignmentsByEngGuid.get(matchedEngGuid);
+        if (bucket) bucket.push(asg);
+        else assignmentsByEngGuid.set(matchedEngGuid, [asg]);
+      } else {
+        unindexedAssignments.push(asg);
+      }
+    }
+
+    if (unindexedAssignments.length > 0) {
+      for (const eng of liveEngagements) {
+        const eGuid = normalizeId(getProp(eng, 'iar_engagementsid', 'id') || eng.iar_engagementsid);
+        if (!eGuid) continue;
+        for (const asg of unindexedAssignments) {
+          if (matchAssignmentToEngagement(asg, eng)) {
+            const bucket = assignmentsByEngGuid.get(eGuid);
+            if (bucket) bucket.push(asg);
+            else assignmentsByEngGuid.set(eGuid, [asg]);
+          }
+        }
+      }
+    }
+
+    const issuesByEngGuid = new Map<string, any[]>();
+    for (const iss of liveIssues) {
+      const issEngFk = normalizeId(
+        iss._iar_engagementid_value ||
+        iss.iar_engagementid ||
+        iss['iar_EngagementID@odata.bind'] ||
+        iss['iar_engagementid@odata.bind']
+      );
+      let targetEngGuid = issEngFk && engByGuid.has(issEngFk) ? issEngFk : '';
+      if (!targetEngGuid) {
+        const issEngName = String(iss.iar_engagementidname || iss.iar_engagementid || '').trim().toLowerCase();
+        if (issEngName) {
+          targetEngGuid = engGuidByKey.get(issEngName) || '';
+        }
+      }
+      if (targetEngGuid) {
+        const bucket = issuesByEngGuid.get(targetEngGuid);
+        if (bucket) bucket.push(iss);
+        else issuesByEngGuid.set(targetEngGuid, [iss]);
+      }
+    }
+
+    const ownersByIssueGuid = new Map<string, any[]>();
+    for (const io of liveIssueOwners) {
+      const ioIssueId = normalizeId(io._iar_issueid_value || io.iar_issueid);
+      if (!ioIssueId) continue;
+      const bucket = ownersByIssueGuid.get(ioIssueId);
+      if (bucket) bucket.push(io);
+      else ownersByIssueGuid.set(ioIssueId, [io]);
+    }
+
     // Map each Dataverse engagement row into the unified Code App job model
     const transformedJobs: any[] = [];
     const distribution: Record<string, number> = {};
@@ -870,8 +994,6 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
         const engCode = getProp(eng, 'iar_engagementcode', 'engagementcode', 'iar_name', 'name') || engId;
         const engName = getProp(eng, 'iar_engagementname', 'engagementname', 'name') || 'Engagement ' + engCode;
         const normEngId = normalizeId(engId);
-        const normEngCode = String(engCode || '').trim().toLowerCase();
-        const normEngName = String(getProp(eng, 'iar_name', 'name') || '').trim().toLowerCase();
 
         // 1. Take the explicit Assessment Lookup column from iar_engagements
         // In Dataverse, the lookup attribute is iar_assessmentid, stored as _iar_assessmentid_value (GUID)
@@ -968,8 +1090,8 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
           distribution[asmYear] = (distribution[asmYear] || 0) + 1;
         }
 
-        // 2. Resolve Security Assignments for this engagement
-        const engAssignments = liveAssignments.filter((asg: any) => matchAssignmentToEngagement(asg, eng));
+        // 2. Resolve Security Assignments for this engagement (O(1) bucket lookup)
+        const engAssignments = assignmentsByEngGuid.get(normEngId) || [];
 
         const roster: any[] = [];
         const assignedUsersList: any[] = [];
@@ -1070,39 +1192,12 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
           );
         }
 
-        // 3. Resolve Active Test Procedures for this engagement upfront (normalized GUID + statecode === 0)
-        const engProcedures = mapAndFilterEngagementProcedures(
-          liveProcedures,
-          engId,
-          String(engCode || ''),
-          String(engName || '')
-        );
-        const procById = new Map<string, EngagementProcedureOption>();
-        engProcedures.forEach((tp) => {
-          const normTpGuid = normalizeId(tp.id);
-          if (normTpGuid) procById.set(normTpGuid, tp);
-        });
+        // 3. Test Procedures are lazy-loaded per engagement in AuditReportStudioView / CreateIssueDialog
+        const engProcedures: EngagementProcedureOption[] = [];
 
-        // 4. Resolve Findings / Issues for this engagement
+        // 4. Resolve Findings / Issues for this engagement (O(1) bucket lookup)
         const engIssues = sortAndSequenceIssues(
-          liveIssues
-            .filter((iss: any) => {
-            const issEngFk = normalizeId(
-              iss._iar_engagementid_value ||
-              iss.iar_engagementid ||
-              iss['iar_EngagementID@odata.bind'] ||
-              iss['iar_engagementid@odata.bind']
-            );
-            if (normEngId && issEngFk && normEngId === issEngFk) return true;
-
-            const issEngName = String(iss.iar_engagementidname || iss.iar_engagementid || '').trim().toLowerCase();
-            if (issEngName) {
-              if (normEngCode && issEngName === normEngCode) return true;
-              if (normEngName && issEngName === normEngName) return true;
-            }
-            return false;
-          })
-          .map((iss: any) => {
+          (issuesByEngGuid.get(normEngId) || []).map((iss: any) => {
             const rawStatus = iss.iar_issuestatus;
             const statusText = ISSUE_STATUS_MAP[rawStatus] || 'Pending Staff';
             const isExcluded = rawStatus === 822500009 || statusText === 'Excluded' || (iss.iar_workflowremarks || '').includes('[EXCLUDED');
@@ -1157,9 +1252,12 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
             );
             const pboName = pboUser?.fullname || iss.iar_primarybusinessownername || '';
             const procId = iss._iar_testprocedure_value || iss.iar_testprocedure || '';
-            const matchedProc = procId ? procById.get(normalizeId(procId)) : undefined;
-            const procCode = matchedProc?.code || iss.iar_testprocedurename || matchedProc?.name || '';
-            const procTitle = matchedProc?.name || iss.iar_testprocedurename || procCode || '';
+            const formattedProcName =
+              iss.iar_testprocedurename ||
+              iss['_iar_testprocedure_value@OData.Community.Display.V1.FormattedValue'] ||
+              '';
+            const procCode = formattedProcName;
+            const procTitle = formattedProcName;
 
             // Concurrency Lock & Lease Resolution
             const lockedById = iss._iar_lockedby_value ? normalizeId(iss._iar_lockedby_value) : '';
@@ -1192,14 +1290,11 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
               activity: 'Reviewing finding workpaper'
             } : null;
 
-            const matchingOwners = liveIssueOwners
-              .filter((io: any) => {
-                const ioIssueId = io._iar_issueid_value || io.iar_issueid;
-                return ioIssueId && String(ioIssueId).toLowerCase() === String(iss.iar_issuesid).toLowerCase();
-              })
+            const normIssGuid = normalizeId(iss.iar_issuesid);
+            const matchingOwners = (normIssGuid ? (ownersByIssueGuid.get(normIssGuid) || []) : [])
               .map((io: any) => {
                 const ownerUserId = io._iar_ownername_value || io.iar_ownername;
-                const u = liveUsers.find((user: any) => String(user.systemuserid || user.id).toLowerCase() === String(ownerUserId).toLowerCase());
+                const u = ownerUserId ? userById.get(normalizeId(ownerUserId)) : null;
                 return {
                   id: io.iar_issueownersid || io.id,
                   ioid: io.iar_ioid,
@@ -1469,6 +1564,15 @@ export async function fetchDataverseReportingData(): Promise<DataverseReportingP
       error: err
     });
   }
+  })();
+
+  _inFlightReportingFetch = { generation: currentGen, promise: runPromise };
+  runPromise.finally(() => {
+    if (_inFlightReportingFetch && _inFlightReportingFetch.promise === runPromise) {
+      _inFlightReportingFetch = null;
+    }
+  });
+  return runPromise;
 }
 
 export interface CreateDataverseIssueInput {
@@ -1547,13 +1651,18 @@ export async function fetchAllActiveSystemUsers(): Promise<Array<{ value: string
       {
         filter: 'isdisabled eq false',
         maxPageSize: 5000,
+        select: ['systemuserid', 'fullname', 'internalemailaddress', 'domainname'],
         opName: 'SystemusersService.getAll(active)',
       }
     );
     if (!res.success) {
       res = await fetchAllDataversePages<any>(
         (opts) => SystemusersService.getAll(opts),
-        { maxPageSize: 5000, opName: 'SystemusersService.getAll(allFallback)' }
+        {
+          maxPageSize: 5000,
+          select: ['systemuserid', 'fullname', 'internalemailaddress', 'domainname'],
+          opName: 'SystemusersService.getAll(allFallback)',
+        }
       );
     }
     const seen = new Set<string>();
@@ -2288,6 +2397,25 @@ export async function createDataverseIssue(
     updatedAt: new Date().toISOString()
   };
 
+  invalidateReportingFetchCache();
+  if (_cachedReportingPayload?.jobs && cleanEngId) {
+    const normTargetEng = (extractCleanGuid(cleanEngId) || cleanEngId).toLowerCase();
+    const cachedJob = _cachedReportingPayload.jobs.find((j: any) => {
+      const jNorm = (extractCleanGuid(j.id) || String(j.id || '')).toLowerCase();
+      return jNorm === normTargetEng || String(j.jobId || '').toLowerCase() === cleanEngId.toLowerCase();
+    });
+    if (cachedJob) {
+      const existingList = Array.isArray(cachedJob.issuesList) ? cachedJob.issuesList : [];
+      const normNewIssueId = (extractCleanGuid(mappedUiIssue.id) || String(mappedUiIssue.id || '')).toLowerCase();
+      const alreadyExists = existingList.some(
+        (i: any) => (extractCleanGuid(i.id) || String(i.id || '')).toLowerCase() === normNewIssueId
+      );
+      if (!alreadyExists) {
+        cachedJob.issuesList = sortAndSequenceIssues([...existingList, mappedUiIssue]);
+      }
+    }
+  }
+
   return {
     ...createdIssueResult,
     currentOwner: targetOwner.ownerName,
@@ -2345,13 +2473,111 @@ export async function updateIssueCriticalityInDataverse(issueId: string, critica
   }
 }
 
+const TRACKED_ISSUE_LOG_FIELDS: Array<{
+  fieldKey: string;
+  extract: (iss: Partial<Issue> | any) => string;
+  isHtml?: boolean;
+}> = [
+  { fieldKey: 'iar_issuetitle', extract: (i) => String(i?.title || ''), isHtml: true },
+  { fieldKey: 'iar_description', extract: (i) => String(i?.issueNarrative || i?.description || ''), isHtml: true },
+  { fieldKey: 'iar_originalissue', extract: (i) => String(i?.originalIssue || ''), isHtml: true },
+  { fieldKey: 'iar_rootcause', extract: (i) => String(i?.rootCause || ''), isHtml: true },
+  { fieldKey: 'iar_impact', extract: (i) => String(i?.impact || ''), isHtml: true },
+  { fieldKey: 'iar_recommendation', extract: (i) => String(i?.recommendation || i?.recommendationDetails || ''), isHtml: true },
+  { fieldKey: 'iar_noncompliancereferences', extract: (i) => String(i?.nonComplianceReferences || ''), isHtml: true },
+  { fieldKey: 'iar_testprocedure', extract: (i) => String(i?.testProcedureCode || '') },
+  { fieldKey: 'iar_function', extract: (i) => String(i?.function || i?.tech || '') },
+  { fieldKey: 'iar_criticality', extract: (i) => String(i?.criticality || '') },
+  { fieldKey: 'iar_issuecausetype', extract: (i) => String(i?.rootCauseType || i?.issueCauseType || '') },
+  { fieldKey: 'iar_processarea', extract: (i) => String(i?.processArea || i?.accountableProcessArea || '') },
+  { fieldKey: 'iar_accountablefunction', extract: (i) => String(i?.accountableFunction || '') },
+  { fieldKey: 'iar_keytheme', extract: (i) => String(i?.keyTheme || '') },
+  { fieldKey: 'iar_repeatfinding', extract: (i) => String(i?.repeatFinding || '') },
+  { fieldKey: 'iar_soxreportable', extract: (i) => String(i?.soxReportable || '') },
+  { fieldKey: 'iar_issuetype', extract: (i) => String(i?.issueType || '') },
+  { fieldKey: 'iar_issuesource', extract: (i) => String(i?.issueSource || '') },
+  { fieldKey: 'iar_primarybusinessowner', extract: (i) => String(i?.primaryBusinessOwnerName || i?.accountableContact || i?.businessContactName || '') },
+  {
+    fieldKey: 'iar_agreedremediationdate',
+    extract: (i) => {
+      const d = String(i?.agreedRemediationDate || i?.remediationTargetDate || i?.initialAgreedRemediationDate || '').trim();
+      return /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 10) : d;
+    },
+  },
+  {
+    fieldKey: 'iar_revisedremeddate',
+    extract: (i) => {
+      const d = String(i?.revisedRemediationDate || '').trim();
+      return /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 10) : d;
+    },
+  },
+  { fieldKey: 'iar_summaryfinding', extract: (i) => String(i?.summaryFinding || ''), isHtml: true },
+  { fieldKey: 'iar_mitigatingcontrol', extract: (i) => String(i?.mitigatingControl || ''), isHtml: true },
+  { fieldKey: 'iar_auditorresponse', extract: (i) => String(i?.auditorResponse || ''), isHtml: true },
+  { fieldKey: 'iar_exceptionremedcomments', extract: (i) => String(i?.exceptionRemedComments || ''), isHtml: true },
+  {
+    fieldKey: 'iar_exceptionremeddate',
+    extract: (i) => {
+      const d = String(i?.exceptionRemedDate || '').trim();
+      return /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 10) : d;
+    },
+  },
+  { fieldKey: 'iar_itassetaccountablesector', extract: (i) => String(i?.itAssetAccountableSector || '') },
+  { fieldKey: 'iar_impactedregion', extract: (i) => String(i?.impactedRegion || '') },
+  { fieldKey: 'iar_impactedsector', extract: (i) => String(i?.impactedSector || '') },
+  { fieldKey: 'iar_impactedmrc', extract: (i) => String(i?.impactedMrc || '') },
+  { fieldKey: 'iar_quarterimpacted', extract: (i) => String(i?.quarterImpacted || '') },
+  { fieldKey: 'iar_salesusd', extract: (i) => (i?.salesUsd !== undefined && i?.salesUsd !== null && i?.salesUsd !== '' ? String(i.salesUsd) : '') },
+  { fieldKey: 'iar_ibtusd', extract: (i) => (i?.ibtUsd !== undefined && i?.ibtUsd !== null && i?.ibtUsd !== '' ? String(i.ibtUsd) : '') },
+  { fieldKey: 'iar_netincomeusd', extract: (i) => (i?.netIncomeUsd !== undefined && i?.netIncomeUsd !== null && i?.netIncomeUsd !== '' ? String(i.netIncomeUsd) : '') },
+  { fieldKey: 'iar_totalassetsusd', extract: (i) => (i?.totalAssetsUsd !== undefined && i?.totalAssetsUsd !== null && i?.totalAssetsUsd !== '' ? String(i.totalAssetsUsd) : '') },
+  { fieldKey: 'iar_businessmanagementreason', extract: (i) => String(i?.businessManagementReason || i?.onBehalfReason || ''), isHtml: true },
+  { fieldKey: 'iar_businessmanagementresponse', extract: (i) => String(i?.businessManagementResponse || i?.managementResponse || ''), isHtml: true },
+];
+
+const normalizeTrackedValue = (raw: string, isHtml?: boolean): string => {
+  const cleaned = isHtml ? stripHtmlToText(raw) : String(raw || '').trim();
+  return cleaned.replace(/\s+/g, ' ').trim();
+};
+
+const truncateLogValue = (val: string, maxLen = 1500): string => {
+  if (!val) return '(Empty)';
+  return val.length > maxLen ? `${val.slice(0, maxLen - 3)}...` : val;
+};
+
+function computeIssueFieldDiffs(
+  previousIssue: Partial<Issue> | undefined,
+  nextIssue: Partial<Issue>
+): Array<{ fieldKey: string; fromValue: string; toValue: string }> {
+  if (!previousIssue) return [];
+  const diffs: Array<{ fieldKey: string; fromValue: string; toValue: string }> = [];
+  for (const spec of TRACKED_ISSUE_LOG_FIELDS) {
+    const prevNorm = normalizeTrackedValue(spec.extract(previousIssue), spec.isHtml);
+    const nextNorm = normalizeTrackedValue(spec.extract(nextIssue), spec.isHtml);
+    if (prevNorm !== nextNorm) {
+      diffs.push({
+        fieldKey: spec.fieldKey,
+        fromValue: truncateLogValue(prevNorm),
+        toValue: truncateLogValue(nextNorm),
+      });
+    }
+  }
+  return diffs;
+}
+
 /**
- * Persists edited workpaper fields from the center pane onto iar_issueses in Dataverse.
+ * Persists edited workpaper fields from the center pane onto iar_issueses in Dataverse,
+ * and records granular from -> to field edit logs in iar_issuelogses.
  */
 export async function updateDataverseIssueFields(
   issue: Issue,
   engagementId?: string,
-  options?: { includeStatus?: boolean; actorUser?: { userId?: string; name?: string; email?: string; role?: string } }
+  options?: {
+    includeStatus?: boolean;
+    previousIssue?: Partial<Issue>;
+    isAiEdit?: boolean;
+    actorUser?: { userId?: string; name?: string; email?: string; role?: string };
+  }
 ): Promise<void> {
   const { cleanIssueGuid, cleanEngGuid } = await resolveIssueGuidAndEngagementGuid(issue.id, engagementId || issue.engagementId);
   if (!isGuid(cleanIssueGuid)) return;
@@ -2475,34 +2701,70 @@ export async function updateDataverseIssueFields(
 
     if (Object.keys(payload).length > 0) {
       await Iar_issuesesService.update(cleanIssueGuid, payload);
+      invalidateReportingFetchCache();
     }
 
-    // Write Field Edits / Draft Save log entry to iar_issuelogses when explicitly saving from Center Pane
-    if (options?.includeStatus) {
-      const actorGuid = await resolveUserGuid(options.actorUser);
-      const logPayload: any = {
-        iar_issuelogid: `LOG-${Date.now().toString().slice(-6)}`,
-        iar_modules: 822500001 as any, // Audit Report
-        iar_logtype: 3 as any, // Field Edits
-        iar_logsubtype: 8 as any, // Normal Field
-        iar_fieldreference: 'Draft Save',
-        iar_fromdata: '',
-        iar_todata: String(issue.status || ''),
-        iar_workflowremarks: issue.workflowRemarks || `Draft saved by ${options.actorUser?.name || 'Auditor'}`,
-        iar_loggeddatetime: new Date().toISOString(),
-        'iar_IssueID@odata.bind': `/iar_issueses(${cleanIssueGuid})`,
-        statecode: 0 as any,
-        statuscode: 1 as any,
-      };
-      if (isGuid(cleanEngGuid)) {
-        logPayload['iar_EngagementID@odata.bind'] = `/iar_engagementses(${cleanEngGuid})`;
+    // Record granular field-level from -> to diffs in iar_issuelogses across all edition scenarios (Save, Auto-Save, Switch, AI Merge)
+    const fieldDiffs = computeIssueFieldDiffs(options?.previousIssue, issue);
+    if (fieldDiffs.length > 0 || options?.includeStatus) {
+      const actorGuid = await resolveUserGuid(options?.actorUser);
+      const actorLabel = options?.actorUser?.name || 'Auditor';
+      const nowIso = new Date().toISOString();
+      const baseStamp = Date.now().toString().slice(-6);
+
+      if (fieldDiffs.length > 0) {
+        await Promise.all(
+          fieldDiffs.map((diff, idx) => {
+            const logPayload: any = {
+              iar_issuelogid: `LOG-${baseStamp}-${idx + 1}`,
+              iar_modules: 822500001 as any, // Audit Report
+              iar_logtype: 3 as any, // Field Edits
+              iar_logsubtype: (options?.isAiEdit ? 7 : 8) as any, // 7: AI Field, 8: Normal Field
+              iar_fieldreference: diff.fieldKey,
+              iar_fromdata: diff.fromValue,
+              iar_todata: diff.toValue,
+              iar_workflowremarks: `Field edited by ${actorLabel}`,
+              iar_loggeddatetime: nowIso,
+              'iar_IssueID@odata.bind': `/iar_issueses(${cleanIssueGuid})`,
+              statecode: 0 as any,
+              statuscode: 1 as any,
+            };
+            if (isGuid(cleanEngGuid)) {
+              logPayload['iar_EngagementID@odata.bind'] = `/iar_engagementses(${cleanEngGuid})`;
+            }
+            if (isGuid(actorGuid)) {
+              logPayload['iar_LoggedBy@odata.bind'] = `/systemusers(${actorGuid})`;
+            }
+            return Iar_issuelogsesService.create(logPayload).catch((logErr) =>
+              console.warn(`[DataverseReportingService] Notice creating field diff log (${diff.fieldKey}):`, logErr)
+            );
+          })
+        );
+      } else if (options?.includeStatus) {
+        const logPayload: any = {
+          iar_issuelogid: `LOG-${baseStamp}`,
+          iar_modules: 822500001 as any, // Audit Report
+          iar_logtype: 3 as any, // Field Edits
+          iar_logsubtype: 8 as any, // Normal Field
+          iar_fieldreference: 'Draft Save',
+          iar_fromdata: String(issue.status || ''),
+          iar_todata: String(issue.status || ''),
+          iar_workflowremarks: issue.workflowRemarks || `Draft saved by ${actorLabel}`,
+          iar_loggeddatetime: nowIso,
+          'iar_IssueID@odata.bind': `/iar_issueses(${cleanIssueGuid})`,
+          statecode: 0 as any,
+          statuscode: 1 as any,
+        };
+        if (isGuid(cleanEngGuid)) {
+          logPayload['iar_EngagementID@odata.bind'] = `/iar_engagementses(${cleanEngGuid})`;
+        }
+        if (isGuid(actorGuid)) {
+          logPayload['iar_LoggedBy@odata.bind'] = `/systemusers(${actorGuid})`;
+        }
+        await Iar_issuelogsesService.create(logPayload).catch((logErr) =>
+          console.warn('[DataverseReportingService] Notice creating Draft Save log in iar_issuelogses:', logErr)
+        );
       }
-      if (isGuid(actorGuid)) {
-        logPayload['iar_LoggedBy@odata.bind'] = `/systemusers(${actorGuid})`;
-      }
-      await Iar_issuelogsesService.create(logPayload).catch((logErr) =>
-        console.warn('[DataverseReportingService] Notice creating Draft Save log in iar_issuelogses:', logErr)
-      );
     }
   } catch (err) {
     console.warn('[DataverseReportingService] Notice updating issue fields on iar_issueses:', err);
@@ -3481,47 +3743,107 @@ export async function releaseIssueLock(
 
 /**
  * Toggle Issue Function ("Mark Not My Function"):
- * Switches an issue's function track between IT (822500000) and FinOps (822500001).
- * Updates iar_issueses (iar_function) in Dataverse and creates an audit trail entry in iar_issuelogses.
+ * - Switches an issue's function track between IT (822500000) and FinOps (822500001)
+ * - Routes ONLY this issue to Pending Staff (822500000)
+ * - Assigns iar_CurrentOwner strictly to the target function's Staff Auditor (or 'Unassigned' / cleared if absent)
+ * - Releases any active edit lock and runs Universal Report Unbundling if triggered from report-level stage
+ * - Logs the transition in iar_issuelogses and notifies the target-function Staff Auditor
  */
 export async function toggleIssueFunction(
   issueId: string,
   engagementId?: string,
   user?: { userId?: string; name?: string; email?: string; role?: string },
-  forcedTargetFunction?: 'IT' | 'FinOps'
-): Promise<{ function: 'IT' | 'FinOps'; tech: 'IT' | 'FinOps' }> {
+  forcedTargetFunction?: 'IT' | 'FinOps',
+  allEngagementIssues?: any[],
+  assignedUsers?: any[]
+): Promise<{
+  function: 'IT' | 'FinOps';
+  tech: 'IT' | 'FinOps';
+  status: string;
+  currentOwner: string;
+  unbundledSiblings?: Issue[];
+}> {
   const { cleanIssueGuid, cleanEngGuid } = await resolveIssueGuidAndEngagementGuid(issueId, engagementId);
   const cleanUserGuid = await resolveUserGuid(user);
   const actorName = user?.name || 'Reviewer';
+  const actorRole = resolveActorRoleFromEngagement(user, assignedUsers, user?.role || 'Reviewer');
+  const actorBaseRole = getRoleDetails(actorRole).baseRole;
   const nowIso = new Date().toISOString();
 
-  let currentFunctionStr: 'IT' | 'FinOps' = 'IT';
+  const existingIssueObj = (allEngagementIssues || []).find(
+    (i) => i.id === issueId || extractCleanGuid(i.id).toLowerCase() === cleanIssueGuid.toLowerCase()
+  );
+  let currentFunctionStr: 'IT' | 'FinOps' =
+    existingIssueObj?.function === 'FinOps' || existingIssueObj?.tech === 'FinOps' ? 'FinOps' : 'IT';
+  let previousStatus = String(existingIssueObj?.status || 'Pending Staff');
 
-  // 1. Determine current function
+  // 1. Determine current function & status from Dataverse when available
   if (isGuid(cleanIssueGuid)) {
     try {
       const curr: any = await Iar_issuesesService.get(cleanIssueGuid);
       const currData = curr?.data || curr;
       if (currData?.iar_function === 822500001) {
         currentFunctionStr = 'FinOps';
-      } else {
+      } else if (currData?.iar_function === 822500000) {
         currentFunctionStr = 'IT';
       }
+      if (currData?.iar_issuestatus !== undefined && ISSUE_STATUS_MAP[currData.iar_issuestatus]) {
+        previousStatus = ISSUE_STATUS_MAP[currData.iar_issuestatus];
+      }
     } catch {
-      // fallback
+      // fallback to in-memory values
     }
   }
 
   const nextFunction: 'IT' | 'FinOps' = forcedTargetFunction || (currentFunctionStr === 'IT' ? 'FinOps' : 'IT');
   const nextFunctionCode = nextFunction === 'FinOps' ? 822500001 : 822500000;
+  const targetStatusText = 'Pending Staff';
+  const targetStatusCode = 822500000;
 
-  console.info(`[DataverseReportingService] Toggling issue ${cleanIssueGuid} function from ${currentFunctionStr} to ${nextFunction} by ${actorName}`);
+  // Strictly match Staff Auditor (`baseRole === 'auditor'`) of the target function on this engagement.
+  // If none exists, show 'Unassigned' and clear iar_CurrentOwner.
+  let resolvedAssignedUsers = Array.isArray(assignedUsers) ? assignedUsers : [];
+  if (resolvedAssignedUsers.length === 0 && _cachedReportingPayload?.jobs && (cleanEngGuid || engagementId)) {
+    const targetEngNorm = (cleanEngGuid || engagementId || '').toLowerCase();
+    const cachedJob = _cachedReportingPayload.jobs.find(
+      (j: any) =>
+        (extractCleanGuid(j.id).toLowerCase() || String(j.id || '').toLowerCase()) === targetEngNorm ||
+        String(j.jobId || '').toLowerCase() === targetEngNorm
+    );
+    if (Array.isArray(cachedJob?.assignedUsers)) {
+      resolvedAssignedUsers = cachedJob.assignedUsers;
+    }
+  }
+
+  const targetStaffUser = resolvedAssignedUsers.find((u: any) => {
+    const { baseRole, domain } = getRoleDetails(u.roleId || u.roleName || u.roleAbbr);
+    return baseRole === 'auditor' && domain === nextFunction;
+  });
+
+  const targetOwnerName = targetStaffUser?.displayName || targetStaffUser?.name || 'Unassigned';
+  const targetOwnerEmail = targetStaffUser?.email || '';
+  let targetOwnerGuid =
+    targetStaffUser?.systemUserId && isGuid(extractCleanGuid(targetStaffUser.systemUserId))
+      ? extractCleanGuid(targetStaffUser.systemUserId)
+      : '';
+  if (targetStaffUser && !targetOwnerGuid && (targetOwnerEmail || targetOwnerName !== 'Unassigned')) {
+    targetOwnerGuid = await resolveUserGuid({ name: targetOwnerName, email: targetOwnerEmail });
+  }
+
+  const remarkText = `Function re-assigned from ${currentFunctionStr} to ${nextFunction} via "Mark Not My Function" by ${actorName}; routed to ${targetStatusText} (${targetOwnerName})`;
+  console.info(`[DataverseReportingService] Toggling issue ${cleanIssueGuid} function from ${currentFunctionStr} to ${nextFunction} -> ${targetStatusText} (Owner: ${targetOwnerName}) by ${actorName}`);
 
   // 2. Update Dataverse table iar_issueses
   if (isGuid(cleanIssueGuid)) {
     try {
       const payload: any = {
         iar_function: nextFunctionCode,
+        iar_issuestatus: targetStatusCode,
+        iar_workflowremarks: remarkText,
+        iar_lockstatus: false,
+        iar_lockeddatetime: null,
+        'iar_LockedBy@odata.bind': null,
+        'iar_CurrentOwner@odata.bind': isGuid(targetOwnerGuid) ? `/systemusers(${targetOwnerGuid})` : null,
       };
 
       await withTimeout(
@@ -3529,7 +3851,7 @@ export async function toggleIssueFunction(
         15000,
         'Iar_issuesesService.update(toggleIssueFunction)'
       );
-      console.info(`[DataverseReportingService] Successfully updated iar_issueses iar_function to ${nextFunctionCode} (${nextFunction})`);
+      console.info(`[DataverseReportingService] Successfully updated iar_issueses iar_function=${nextFunctionCode}, iar_issuestatus=${targetStatusCode}, owner=${targetOwnerName}`);
     } catch (err) {
       console.warn('[DataverseReportingService] Notice updating iar_issueses for toggleIssueFunction:', err);
     }
@@ -3543,9 +3865,9 @@ export async function toggleIssueFunction(
           iar_logtype: 2 as any, // 2: Workflow
           iar_logsubtype: 1 as any, // 1: Update
           iar_fieldreference: 'iar_function',
-          iar_fromdata: currentFunctionStr,
-          iar_todata: nextFunction,
-          iar_workflowremarks: `Function re-assigned from ${currentFunctionStr} to ${nextFunction} via "Mark Not My Function" by ${actorName}`,
+          iar_fromdata: `${currentFunctionStr} (${previousStatus})`,
+          iar_todata: `${nextFunction} (${targetStatusText})`,
+          iar_workflowremarks: remarkText,
           iar_loggeddatetime: nowIso,
           'iar_EngagementID@odata.bind': `/iar_engagementses(${cleanEngGuid})`,
           'iar_IssueID@odata.bind': `/iar_issueses(${cleanIssueGuid})`,
@@ -3560,12 +3882,140 @@ export async function toggleIssueFunction(
     }
   }
 
-  // 4. Update in-memory mock provider
+  // 4. Universal Report Unbundling when triggered from report-level stage (Director/VP/Ready for Director/Completed)
+  const unbundledSiblings: Issue[] = [];
+  const isDirectorOrVP = actorBaseRole === 'director' || actorBaseRole === 'vp';
+  const isReportLevelStage =
+    previousStatus === 'Pending Director' ||
+    previousStatus === 'Pending VP' ||
+    previousStatus === 'Ready for Director Submission' ||
+    previousStatus === 'Completed' ||
+    previousStatus === 'Signed Off';
+
+  if ((isDirectorOrVP || isReportLevelStage) && allEngagementIssues && allEngagementIssues.length > 0) {
+    const siblingsToRevert = allEngagementIssues.filter(
+      (iss) =>
+        iss.id !== issueId &&
+        extractCleanGuid(iss.id).toLowerCase() !== cleanIssueGuid.toLowerCase() &&
+        iss.status !== 'Excluded' &&
+        !(iss as any).isExcluded &&
+        iss.status !== 'Review Completed Manager'
+    );
+
+    for (const sib of siblingsToRevert) {
+      const cleanSibGuid = extractCleanGuid(sib.id);
+      if (isGuid(cleanSibGuid)) {
+        try {
+          const sibPayload: any = {
+            iar_issuestatus: 822500003, // Review Completed Manager
+            iar_workflowremarks: `Report unbundled: returned to Manager review following "Mark Not My Function" by ${actorName} (${actorRole})`,
+            iar_lockstatus: false,
+            iar_lockeddatetime: null,
+            'iar_LockedBy@odata.bind': null,
+          };
+          await withTimeout(
+            Iar_issuesesService.update(cleanSibGuid, sibPayload),
+            10000,
+            `Iar_issuesesService.update(unbundleSibling:${cleanSibGuid})`
+          );
+
+          if (cleanEngGuid) {
+            await Iar_issuelogsesService.create({
+              iar_issuelogid: `LOG-${Date.now().toString().slice(-6)}`,
+              iar_modules: 822500001 as any,
+              iar_logtype: 2 as any,
+              iar_logsubtype: 1 as any,
+              iar_fieldreference: 'iar_issuestatus',
+              iar_fromdata: sib.status,
+              iar_todata: 'Review Completed Manager',
+              iar_workflowremarks: `Report unbundled: returned to Manager review following "Mark Not My Function" on ${cleanIssueGuid}`,
+              iar_loggeddatetime: nowIso,
+              'iar_EngagementID@odata.bind': `/iar_engagementses(${cleanEngGuid})`,
+              'iar_IssueID@odata.bind': `/iar_issueses(${cleanSibGuid})`,
+              'iar_LoggedBy@odata.bind': cleanUserGuid ? `/systemusers(${cleanUserGuid})` : (undefined as any),
+              statecode: 0 as any,
+              statuscode: 1 as any,
+            });
+          }
+        } catch (sibErr) {
+          console.warn(`[DataverseReportingService] Notice reverting sibling issue ${cleanSibGuid}:`, sibErr);
+        }
+      }
+
+      unbundledSiblings.push({
+        ...sib,
+        status: 'Review Completed Manager' as any,
+        workflowRemarks: `Report unbundled: returned to Manager review following "Mark Not My Function" by ${actorName}`,
+        isLocked: false,
+        lockedBy: undefined,
+        lockedAt: undefined,
+      });
+    }
+
+    if (cleanEngGuid && isGuid(cleanEngGuid)) {
+      try {
+        await withTimeout(
+          Iar_engagementsesService.update(cleanEngGuid, {
+            iar_reportstatus: 822500001, // Audit Report Inprogress
+          }),
+          10000,
+          'Iar_engagementsesService.update(unbundleReportStatus)'
+        );
+      } catch (engErr) {
+        console.warn(`[DataverseReportingService] Notice resetting engagement report status:`, engErr);
+      }
+    }
+
+    const managerUser = resolvedAssignedUsers.find((u: any) => getRoleDetails(u.roleName || u.roleId).baseRole === 'manager');
+    if (managerUser?.email) {
+      NotificationService.createNotification({
+        title: `Audit Report Unbundled`,
+        message: `${actorName} (${actorRole}) marked an issue as Not My Function (${nextFunction}). Remaining report findings have reverted to your queue as Review Completed Manager.`,
+        workflowRemarks: remarkText,
+        type: 'queue_transition',
+        severity: 'action_required',
+        recipientEmail: managerUser.email,
+        engagementGuid: cleanEngGuid,
+        issueGuid: cleanIssueGuid,
+      }).catch((e) => console.warn('[DataverseReportingService] Failed to notify manager on unbundle:', e));
+    }
+  }
+
+  // 5. Dispatch Queue Arrival Notification to the target-function Staff Auditor (if assigned)
+  if (targetOwnerEmail) {
+    const { engagementName: resolvedEngName, issueTitle: resolvedIssTitle } = await resolveNotificationDisplayNames(
+      cleanEngGuid || engagementId,
+      cleanIssueGuid || issueId,
+      (existingIssueObj as any)?.engagementName,
+      existingIssueObj?.title
+    );
+    NotificationService.notifyQueueArrival({
+      issueTitle: resolvedIssTitle,
+      targetRole: targetOwnerName,
+      track: nextFunction,
+      statusLabel: targetStatusText,
+      recipientEmail: targetOwnerEmail,
+      recipientGuid: targetOwnerGuid || undefined,
+      senderName: actorName,
+      senderGuid: cleanUserGuid || undefined,
+      engagementId: cleanEngGuid || engagementId || '',
+      engagementName: resolvedEngName,
+      issueId: cleanIssueGuid || issueId,
+      remarks: remarkText,
+    }).catch((e) => console.warn('[DataverseReportingService] Failed sending queue notification on Not My Function:', e));
+  }
+
+  invalidateReportingFetchCache();
+
+  // 6. Update in-memory mock provider
   try {
     const mockIssue = mockDataverseProvider.findOrCreateIssue(issueId, engagementId);
     if (mockIssue) {
       mockIssue.function = nextFunction;
       mockIssue.tech = nextFunction;
+      mockIssue.status = targetStatusText as any;
+      mockIssue.currentLevel = targetStatusText;
+      mockIssue.currentOwner = targetOwnerName;
     }
   } catch (mErr) {
     console.warn('[DataverseReportingService] Mock provider notice:', mErr);
@@ -3574,6 +4024,9 @@ export async function toggleIssueFunction(
   return {
     function: nextFunction,
     tech: nextFunction,
+    status: targetStatusText,
+    currentOwner: targetOwnerName,
+    unbundledSiblings,
   };
 }
 
@@ -3585,7 +4038,14 @@ async function resolveAuditLogLookupMaps(): Promise<{
 }> {
   const userMap = new Map<string, string>();
   try {
-    const uRes = await SystemusersService.getAll();
+    const uRes = await fetchAllDataversePages<any>(
+      (opts) => SystemusersService.getAll(opts),
+      {
+        maxPageSize: 5000,
+        select: ['systemuserid', 'fullname', 'internalemailaddress'],
+        opName: 'SystemusersService.getAll(auditLogs)',
+      }
+    );
     const uList = extractDataverseArray(uRes as any);
     uList.forEach((u: any) => {
       const ug = extractCleanGuid(u.systemuserid || u.id);
@@ -4325,6 +4785,7 @@ export async function excludeIssue(
 
   console.info(`[DataverseReportingService] Executing Exclude Issue for ${cleanIssueGuid} by ${actorName}`);
 
+  let resolvedEngGuid = cleanEngGuid;
   let previousStatus = 'Pending TC';
   if (isGuid(cleanIssueGuid)) {
     try {
@@ -4332,6 +4793,9 @@ export async function excludeIssue(
       const currData = curr?.data || curr;
       if (currData?.iar_issuestatus != null) {
         previousStatus = ISSUE_STATUS_MAP[currData.iar_issuestatus as number] || 'Pending TC';
+      }
+      if (!isGuid(resolvedEngGuid) && currData?._iar_engagementid_value) {
+        resolvedEngGuid = extractCleanGuid(currData._iar_engagementid_value);
       }
     } catch {
       // ignore
@@ -4355,33 +4819,37 @@ export async function excludeIssue(
         15000,
         'Iar_issuesesService.update(excludeIssue)'
       );
+      invalidateReportingFetchCache();
       console.info(`[DataverseReportingService] Successfully updated iar_issueses for Exclude (status: 822500009)`);
     } catch (err) {
       console.warn('[DataverseReportingService] Notice updating iar_issueses for Exclude:', err);
     }
 
-    if (cleanEngGuid) {
-      try {
-        await Iar_issuelogsesService.create({
-          iar_issuelogid: `LOG-${Date.now().toString().slice(-6)}`,
-          iar_modules: 822500001 as any, // 822500001: Audit Report
-          iar_logtype: 2 as any, // 2: Workflow
-          iar_logsubtype: 5 as any, // 5: Exclude
-          iar_fieldreference: 'iar_issuestatus',
-          iar_fromdata: previousStatus,
-          iar_todata: 'Excluded',
-          iar_workflowremarks: reason || `Excluded by ${actorName}`,
-          iar_loggeddatetime: nowIso,
-          'iar_EngagementID@odata.bind': `/iar_engagementses(${cleanEngGuid})`,
-          'iar_IssueID@odata.bind': `/iar_issueses(${cleanIssueGuid})`,
-          'iar_LoggedBy@odata.bind': cleanUserGuid ? `/systemusers(${cleanUserGuid})` : (undefined as any),
-          statecode: 0 as any,
-          statuscode: 1 as any,
-        });
-        console.info(`[DataverseReportingService] Successfully logged Exclude event to iar_issuelogses`);
-      } catch (logErr) {
-        console.warn('[DataverseReportingService] Notice logging Exclude event to iar_issuelogses:', logErr);
+    try {
+      const excludeLogPayload: any = {
+        iar_issuelogid: `LOG-${Date.now().toString().slice(-6)}`,
+        iar_modules: 822500001 as any, // 822500001: Audit Report
+        iar_logtype: 2 as any, // 2: Workflow
+        iar_logsubtype: 5 as any, // 5: Exclude
+        iar_fieldreference: 'iar_issuestatus',
+        iar_fromdata: previousStatus,
+        iar_todata: 'Excluded',
+        iar_workflowremarks: reason || `Excluded by ${actorName}`,
+        iar_loggeddatetime: nowIso,
+        'iar_IssueID@odata.bind': `/iar_issueses(${cleanIssueGuid})`,
+        statecode: 0 as any,
+        statuscode: 1 as any,
+      };
+      if (isGuid(resolvedEngGuid)) {
+        excludeLogPayload['iar_EngagementID@odata.bind'] = `/iar_engagementses(${resolvedEngGuid})`;
       }
+      if (isGuid(cleanUserGuid)) {
+        excludeLogPayload['iar_LoggedBy@odata.bind'] = `/systemusers(${cleanUserGuid})`;
+      }
+      await Iar_issuelogsesService.create(excludeLogPayload);
+      console.info(`[DataverseReportingService] Successfully logged Exclude event to iar_issuelogses`);
+    } catch (logErr) {
+      console.warn('[DataverseReportingService] Notice logging Exclude event to iar_issuelogses:', logErr);
     }
   }
 
@@ -4447,7 +4915,20 @@ export async function includeIssue(
     `[DataverseReportingService] Executing Re-include Issue for ${cleanIssueGuid} into ${targetInfo.statusText} (Owner: ${targetOwner.ownerName}, Ref: ${newReportRef || 'auto'}) by ${actorName}`
   );
 
+  let resolvedIncEngGuid = cleanEngGuid || extractCleanGuid(currentIssue?.engagementId);
   if (isGuid(cleanIssueGuid)) {
+    if (!isGuid(resolvedIncEngGuid)) {
+      try {
+        const curr: any = await Iar_issuesesService.get(cleanIssueGuid);
+        const currData = curr?.data || curr;
+        if (currData?._iar_engagementid_value) {
+          resolvedIncEngGuid = extractCleanGuid(currData._iar_engagementid_value);
+        }
+      } catch {
+        // ignore
+      }
+    }
+
     try {
       const payload: any = {
         iar_issuestatus: targetInfo.statusCode,
@@ -4470,33 +4951,37 @@ export async function includeIssue(
         15000,
         'Iar_issuesesService.update(includeIssue)'
       );
+      invalidateReportingFetchCache();
       console.info(`[DataverseReportingService] Successfully updated iar_issueses for Include (status: ${targetInfo.statusCode})`);
     } catch (err) {
       console.warn('[DataverseReportingService] Notice updating iar_issueses for Include:', err);
     }
 
-    if (cleanEngGuid) {
-      try {
-        await Iar_issuelogsesService.create({
-          iar_issuelogid: `LOG-${Date.now().toString().slice(-6)}`,
-          iar_modules: 822500001 as any, // 822500001: Audit Report
-          iar_logtype: 2 as any, // 2: Workflow
-          iar_logsubtype: 1 as any, // 1: Submit (Re-inclusion)
-          iar_fieldreference: 'iar_issuestatus',
-          iar_fromdata: 'Excluded',
-          iar_todata: targetInfo.statusText,
-          iar_workflowremarks: reason || `Restored and included in report by ${actorName}`,
-          iar_loggeddatetime: nowIso,
-          'iar_EngagementID@odata.bind': `/iar_engagementses(${cleanEngGuid})`,
-          'iar_IssueID@odata.bind': `/iar_issueses(${cleanIssueGuid})`,
-          'iar_LoggedBy@odata.bind': cleanUserGuid ? `/systemusers(${cleanUserGuid})` : (undefined as any),
-          statecode: 0 as any,
-          statuscode: 1 as any,
-        });
-        console.info(`[DataverseReportingService] Successfully logged Include event to iar_issuelogses`);
-      } catch (logErr) {
-        console.warn('[DataverseReportingService] Notice logging Include event to iar_issuelogses:', logErr);
+    try {
+      const includeLogPayload: any = {
+        iar_issuelogid: `LOG-${Date.now().toString().slice(-6)}`,
+        iar_modules: 822500001 as any, // 822500001: Audit Report
+        iar_logtype: 2 as any, // 2: Workflow
+        iar_logsubtype: 1 as any, // 1: Submit (Re-inclusion)
+        iar_fieldreference: 'iar_issuestatus',
+        iar_fromdata: 'Excluded',
+        iar_todata: targetInfo.statusText,
+        iar_workflowremarks: reason || `Restored and included in report by ${actorName}`,
+        iar_loggeddatetime: nowIso,
+        'iar_IssueID@odata.bind': `/iar_issueses(${cleanIssueGuid})`,
+        statecode: 0 as any,
+        statuscode: 1 as any,
+      };
+      if (isGuid(resolvedIncEngGuid)) {
+        includeLogPayload['iar_EngagementID@odata.bind'] = `/iar_engagementses(${resolvedIncEngGuid})`;
       }
+      if (isGuid(cleanUserGuid)) {
+        includeLogPayload['iar_LoggedBy@odata.bind'] = `/systemusers(${cleanUserGuid})`;
+      }
+      await Iar_issuelogsesService.create(includeLogPayload);
+      console.info(`[DataverseReportingService] Successfully logged Include event to iar_issuelogses`);
+    } catch (logErr) {
+      console.warn('[DataverseReportingService] Notice logging Include event to iar_issuelogses:', logErr);
     }
   }
 

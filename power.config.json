@@ -11,19 +11,7 @@
   "localAppUrl": "http://localhost:5173",
   "logoPath": "Default",
   "connectionReferences": {
-    "f7b4bafd-4304-4fb7-b39b-af20bdffdde8": {
-      "id": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
-      "displayName": "Logic flows",
-      "dataSources": [
-        "aitextformatting"
-      ],
-      "workflowDetails": {
-        "workflowEntityId": "846f04ab-66c1-f111-b377-7c1e520e2b9b",
-        "workflowDisplayName": "AITextFormatting",
-        "workflowName": "846f04ab-66c1-f111-b377-7c1e520e2b9b"
-      }
-    },
-    "fc0a5385-ca28-4167-98e6-e8f240b3e83f": {
+    "542f796a-c0b6-4945-ae14-9517d5779620": {
       "id": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
       "displayName": "Logic flows",
       "dataSources": [
@@ -33,6 +21,18 @@
         "workflowEntityId": "dc7339ee-68c1-f111-b377-7c1e520e2b9b",
         "workflowDisplayName": "AIIssueGeneration",
         "workflowName": "dc7339ee-68c1-f111-b377-7c1e520e2b9b"
+      }
+    },
+    "92a6edda-5219-4bd0-91b9-f24549dfda62": {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
+      "displayName": "Logic flows",
+      "dataSources": [
+        "aitextformatting"
+      ],
+      "workflowDetails": {
+        "workflowEntityId": "846f04ab-66c1-f111-b377-7c1e520e2b9b",
+        "workflowDisplayName": "AITextFormatting",
+        "workflowName": "846f04ab-66c1-f111-b377-7c1e520e2b9b"
       }
     }
   },

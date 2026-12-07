@@ -655,7 +655,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                   disabled: isFieldDisabled,
                   title: isFieldDisabled
                     ? 'Function re-assignment is not available while this finding is read-only.'
-                    : `Re-assign finding function from ${issue.function || (issue.tech === 'FinOps' ? 'FinOps' : 'IT')} to ${(issue.function || (issue.tech === 'FinOps' ? 'FinOps' : 'IT')) === 'IT' ? 'FinOps' : 'IT'}`,
+                    : `Re-assign finding function from ${issue.function || (issue.tech === 'FinOps' ? 'FinOps' : 'IT')} to ${(issue.function || (issue.tech === 'FinOps' ? 'FinOps' : 'IT')) === 'IT' ? 'FinOps' : 'IT'} and route to Pending Staff`,
                   onClick: () => {
                     if (!isFieldDisabled) onMarkNotAnIssue?.(issue.id);
                   },

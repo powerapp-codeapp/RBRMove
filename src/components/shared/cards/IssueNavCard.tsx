@@ -2,10 +2,9 @@ import React, { useState } from 'react';
 import type { Issue } from '../../../types/dataverse.types';
 import { useUserSession } from '../../../context/UserSessionContext';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
+import { getRoleDetails } from '../../../modules/reporting/utils/reportingWorkflowEngine';
 import {
   GripHorizontal,
-  ArrowUp,
-  ArrowDown,
   Lock,
   Eye,
   Ban,
@@ -50,14 +49,14 @@ export const IssueNavCard: React.FC<IssueNavCardProps> = ({
   isSelected,
   isReadOnly = false,
   readOnlyReason,
-  isFirst = false,
-  isLast = false,
+  isFirst: _isFirst = false,
+  isLast: _isLast = false,
   isDragging = false,
   isOver = false,
   draggable = false,
   onSelect,
-  onMoveUp,
-  onMoveDown,
+  onMoveUp: _onMoveUp,
+  onMoveDown: _onMoveDown,
   onInclude: _onInclude,
   onDragStart,
   onDragOver,
@@ -87,12 +86,10 @@ export const IssueNavCard: React.FC<IssueNavCardProps> = ({
     return testProc.includes('IT');
   })();
 
-  const roleStr = (currentUser?.role || '').toLowerCase();
-  const isITUser = roleStr.includes('it');
-  const isFinOpsUser = roleStr.includes('finops') || roleStr.includes('fin');
-  const isVP = roleStr.includes('vp') || roleStr.includes('head');
-
-  const computedReadOnly = !isVP && ((isITUser && !isIT) || (isFinOpsUser && isIT));
+  const roleDetails = getRoleDetails(currentUser?.role);
+  const computedReadOnly =
+    roleDetails.baseRole === 'primary-business-contact' ||
+    (roleDetails.baseRole === 'unknown' && Boolean(currentUser?.role));
   const effectiveReadOnly = isReadOnly !== undefined ? isReadOnly : computedReadOnly;
 
   const functionLabel = isIT ? 'IT' : 'FinOps';
@@ -251,7 +248,7 @@ export const IssueNavCard: React.FC<IssueNavCardProps> = ({
           width: '100%',
         }}
       >
-        {/* Left Side: Drag handle and Up/Down arrows */}
+        {/* Left Side: Drag handle */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
           <span
             title={
@@ -283,90 +280,6 @@ export const IssueNavCard: React.FC<IssueNavCardProps> = ({
           >
             <GripHorizontal size={13} />
           </span>
-
-          <div
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              title="Move issue up"
-              aria-label="Move issue up"
-              disabled={isFirst}
-              onClick={(e) => {
-                e.stopPropagation();
-                onMoveUp?.();
-              }}
-              style={{
-                border: '1px solid #E2E8F0',
-                backgroundColor: isFirst ? 'transparent' : '#ffffff',
-                padding: '2px',
-                cursor: isFirst ? 'default' : 'pointer',
-                color: isFirst ? '#CBD5E1' : '#475569',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderRadius: '3px',
-                width: '20px',
-                height: '20px',
-                minHeight: '20px',
-                transition: 'all 0.12s ease',
-              }}
-              onMouseEnter={(e) => {
-                if (!isFirst) {
-                  e.currentTarget.style.borderColor = '#000099';
-                  e.currentTarget.style.color = '#000099';
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (!isFirst) {
-                  e.currentTarget.style.borderColor = '#E2E8F0';
-                  e.currentTarget.style.color = '#475569';
-                }
-              }}
-            >
-              <ArrowUp size={11} />
-            </button>
-            <button
-              type="button"
-              title="Move issue down"
-              aria-label="Move issue down"
-              disabled={isLast}
-              onClick={(e) => {
-                e.stopPropagation();
-                onMoveDown?.();
-              }}
-              style={{
-                border: '1px solid #E2E8F0',
-                backgroundColor: isLast ? 'transparent' : '#ffffff',
-                padding: '2px',
-                cursor: isLast ? 'default' : 'pointer',
-                color: isLast ? '#CBD5E1' : '#475569',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderRadius: '3px',
-                width: '20px',
-                height: '20px',
-                minHeight: '20px',
-                transition: 'all 0.12s ease',
-              }}
-              onMouseEnter={(e) => {
-                if (!isLast) {
-                  e.currentTarget.style.borderColor = '#000099';
-                  e.currentTarget.style.color = '#000099';
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (!isLast) {
-                  e.currentTarget.style.borderColor = '#E2E8F0';
-                  e.currentTarget.style.color = '#475569';
-                }
-              }}
-            >
-              <ArrowDown size={11} />
-            </button>
-          </div>
         </div>
 
         {/* Right Side: Ref #, Function, Excluded/Read Only/Locked, Criticality */}
@@ -431,10 +344,8 @@ export const IssueNavCard: React.FC<IssueNavCardProps> = ({
                 flexShrink: 0,
               }}
             >
-              <span className="lock-icon-blink" style={{ display: 'inline-flex', alignItems: 'center', gap: '3.5px' }}>
-                <Lock size={10.5} color="#334155" />
-                <span>Locked</span>
-              </span>
+              <Lock size={10.5} color="#334155" />
+              <span>Locked</span>
             </span>
           )}
 
@@ -457,7 +368,7 @@ export const IssueNavCard: React.FC<IssueNavCardProps> = ({
                 lineHeight: 'var(--type-badge-leading, 1.2)',
                 flexShrink: 0,
               }}
-              title={readOnlyReason || 'Read Only: Functional Domain Restriction'}
+              title={readOnlyReason || 'Read Only: Not editable in current review stage'}
             >
               <Eye size={10.5} color="#334155" />
               <span>Read Only</span>

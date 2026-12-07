@@ -12,7 +12,11 @@ import {
   getUserRoleOnEngagement,
   getRoleDetails,
 } from '../utils/reportingWorkflowEngine';
-import { fetchDataverseReportingData, createDataverseIssue } from '../../../services/dataverseReportingService';
+import {
+  fetchDataverseReportingData,
+  getCachedReportingPayload,
+  createDataverseIssue
+} from '../../../services/dataverseReportingService';
 import { CreateIssueDialog } from '../components/CreateIssueDialog';
 import { AuditQueueCardRow } from '../components/AuditQueueCardRow';
 import { AuditQueueHeader } from '../components/AuditQueueHeader';
@@ -44,10 +48,17 @@ export const AuditQueueView: React.FC = () => {
   const userRoleDetails = useMemo(() => getRoleDetails(userRole || 'it-auditor'), [userRole]);
   const isBusinessRole = userRoleDetails.baseRole === 'primary-business-contact';
 
-  const [jobs, setJobs] = useState<any[]>([]);
-  const [isLiveConnected, setIsLiveConnected] = useState<boolean>(false);
+  const initialCachedPayload = useMemo(() => getCachedReportingPayload(), []);
+  const hasWarmCache = Boolean(
+    initialCachedPayload?.isLiveConnected &&
+    Array.isArray(initialCachedPayload.jobs) &&
+    initialCachedPayload.jobs.length > 0
+  );
+
+  const [jobs, setJobs] = useState<any[]>(() => (hasWarmCache ? initialCachedPayload!.jobs : []));
+  const [isLiveConnected, setIsLiveConnected] = useState<boolean>(() => hasWarmCache);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
+  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(() => !hasWarmCache);
   const [auditTab, setAuditTab] = useState<'my-actions' | 'all-associated'>('my-actions');
 
   // Load Dataverse tables on mount and when manually refreshed

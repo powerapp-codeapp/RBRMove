@@ -76,14 +76,41 @@ const FIELD_DISPLAY_LABELS: Record<string, string> = {
   iar_function: 'Function Track',
   iar_issuetitle: 'Issue/Finding Title',
   iar_description: 'Issue/Finding Narrative',
+  iar_originalissue: 'Original Issue',
   iar_rootcause: 'Root Cause',
   iar_impact: 'Impact',
   iar_recommendation: 'Recommendation',
   iar_noncompliancereferences: 'References',
+  iar_testprocedure: 'Test Procedure',
   iar_criticality: 'Criticality',
   'iar_criticality@odata.bind': 'Criticality',
+  iar_issuecausetype: 'Issue Cause Type',
+  iar_processarea: 'Process Area',
+  iar_accountablefunction: 'Accountable Function',
+  iar_keytheme: 'Key Theme',
+  iar_repeatfinding: 'Repeat Finding',
+  iar_soxreportable: 'SOX Reportable',
+  iar_issuetype: 'Issue Type',
+  iar_issuesource: 'Issue Source',
+  iar_primarybusinessowner: 'Accountable Contact',
+  iar_businessmanagementreason: 'Reason for On-Behalf Response',
   iar_businessmanagementresponse: 'Business Management Response',
   iar_agreedremediationdate: 'Agreed Remediation Date',
+  iar_revisedremeddate: 'Revised Remediation Date',
+  iar_summaryfinding: 'Summary Finding',
+  iar_mitigatingcontrol: 'Mitigating Control',
+  iar_auditorresponse: 'Auditor Response',
+  iar_exceptionremedcomments: 'Exception Remediation Comments',
+  iar_exceptionremeddate: 'Exception Remediation Date',
+  iar_itassetaccountablesector: 'IT Asset Accountable Sector',
+  iar_impactedregion: 'Impacted Region',
+  iar_impactedsector: 'Impacted Sector',
+  iar_impactedmrc: 'Impacted MRC',
+  iar_quarterimpacted: 'Quarter Impacted',
+  iar_salesusd: 'Sales (USD)',
+  iar_ibtusd: 'IBT (USD)',
+  iar_netincomeusd: 'Net Income (USD)',
+  iar_totalassetsusd: 'Total Assets (USD)',
   iar_lockstatus: 'Editing Lock',
   iar_reportreference: 'Report Reference',
   iar_reportstatus: 'Engagement Report Status',
@@ -263,10 +290,15 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
         category = 'WORKFLOW';
         isJustification = true;
         actionTitle = 'Finding Excluded from Audit Report';
-      } else if (act === 'INCLUSION' || (prevStr?.toLowerCase() === 'excluded' && nextStr)) {
+      } else if (
+        act === 'INCLUSION' ||
+        (prevStr?.toLowerCase() === 'excluded' && nextStr) ||
+        remLower.includes('re-included') ||
+        remLower.includes('included in report')
+      ) {
         badgeType = 'include';
         category = 'WORKFLOW';
-        actionTitle = nextStr ? `Finding Restored & Included (${nextStr})` : 'Finding Restored & Included';
+        actionTitle = nextStr ? `Finding Included in Audit Report (${nextStr})` : 'Finding Included in Audit Report';
       } else if (act === 'LOCK_CHANGE' || Number(l.logSubType) === 4) {
         badgeType = 'update';
         category = 'WORKFLOW';
@@ -430,7 +462,7 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
       bg = '#F0FDF4';
       text = '#087D0D';
       border = '#BBF7D0';
-      label = 'Restored';
+      label = 'Included';
     } else if (type === 'signoff') {
       bg = '#F0FDF4';
       text = '#087D0D';

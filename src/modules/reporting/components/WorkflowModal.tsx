@@ -592,7 +592,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
                 flexShrink: 0,
               }}
             >
-              {isSkipped ? 'N/A' : `${node.completed}/${total}`}
+              {isSkipped ? 'N/A' : `${node.active}/${total}`}
             </span>
           </div>
 
@@ -609,7 +609,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
               {node.subtitle || statusText}
             </span>
             <span style={{ fontWeight: 600, color: statusColor }}>
-              {isSkipped ? 'Skipped' : node.active > 0 ? `${node.active} Active` : `${node.completed} Done`}
+              {isSkipped ? 'Skipped' : `${node.completed} Done`}
             </span>
           </div>
         </div>

@@ -96,8 +96,8 @@ class DataverseService implements IDataProvider {
     return syncIssueReportReferences(issues, engagementId);
   }
 
-  toggleIssueFunction(issueId: string, engagementId?: string, user?: { userId?: string; name?: string; email?: string; role?: string }, forcedTargetFunction?: 'IT' | 'FinOps') {
-    return toggleIssueFunction(issueId, engagementId, user, forcedTargetFunction);
+  toggleIssueFunction(issueId: string, engagementId?: string, user?: { userId?: string; name?: string; email?: string; role?: string }, forcedTargetFunction?: 'IT' | 'FinOps', allEngagementIssues?: any[], assignedUsers?: any[]) {
+    return toggleIssueFunction(issueId, engagementId, user, forcedTargetFunction, allEngagementIssues, assignedUsers);
   }
 
   advanceIssueWorkflow(issueId: string, engagementId?: string, targetStatus?: string, remarks?: string, user?: any, assignedUsers?: any[], currentIssue?: any) {
