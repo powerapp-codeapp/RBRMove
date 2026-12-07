@@ -15,8 +15,10 @@ import {
 import {
   fetchDataverseReportingData,
   getCachedReportingPayload,
-  createDataverseIssue
+  createDataverseIssue,
+  extractCleanGuid,
 } from '../../../services/dataverseReportingService';
+import { sortAndSequenceIssues } from '../utils/issueOrdering';
 import { CreateIssueDialog } from '../components/CreateIssueDialog';
 import { AuditQueueCardRow } from '../components/AuditQueueCardRow';
 import { AuditQueueHeader } from '../components/AuditQueueHeader';
@@ -260,7 +262,12 @@ export const AuditQueueView: React.FC = () => {
                 }
                 return sib;
               });
-              const updatedIssues = [...syncedSiblings, newIssue];
+              const normNewId = (extractCleanGuid(newIssue.id) || String(newIssue.id || '')).toLowerCase();
+              const withoutDuplicateNew = syncedSiblings.filter((sib: any) => {
+                const sibNorm = (extractCleanGuid(sib.id) || String(sib.id || '')).toLowerCase();
+                return !normNewId || sibNorm !== normNewId;
+              });
+              const updatedIssues = sortAndSequenceIssues([...withoutDuplicateNew, newIssue]);
               return {
                 ...j,
                 status: j.status === 'Not Started' ? 'In Progress' : j.status,

@@ -2400,18 +2400,27 @@ export async function createDataverseIssue(
   invalidateReportingFetchCache();
   if (_cachedReportingPayload?.jobs && cleanEngId) {
     const normTargetEng = (extractCleanGuid(cleanEngId) || cleanEngId).toLowerCase();
-    const cachedJob = _cachedReportingPayload.jobs.find((j: any) => {
+    const cachedJobIdx = _cachedReportingPayload.jobs.findIndex((j: any) => {
       const jNorm = (extractCleanGuid(j.id) || String(j.id || '')).toLowerCase();
       return jNorm === normTargetEng || String(j.jobId || '').toLowerCase() === cleanEngId.toLowerCase();
     });
-    if (cachedJob) {
+    if (cachedJobIdx >= 0) {
+      const cachedJob = _cachedReportingPayload.jobs[cachedJobIdx];
       const existingList = Array.isArray(cachedJob.issuesList) ? cachedJob.issuesList : [];
       const normNewIssueId = (extractCleanGuid(mappedUiIssue.id) || String(mappedUiIssue.id || '')).toLowerCase();
       const alreadyExists = existingList.some(
         (i: any) => (extractCleanGuid(i.id) || String(i.id || '')).toLowerCase() === normNewIssueId
       );
       if (!alreadyExists) {
-        cachedJob.issuesList = sortAndSequenceIssues([...existingList, mappedUiIssue]);
+        const nextJobs = [..._cachedReportingPayload.jobs];
+        nextJobs[cachedJobIdx] = {
+          ...cachedJob,
+          issuesList: sortAndSequenceIssues([...existingList, mappedUiIssue]),
+        };
+        _cachedReportingPayload = {
+          ..._cachedReportingPayload,
+          jobs: nextJobs,
+        };
       }
     }
   }
