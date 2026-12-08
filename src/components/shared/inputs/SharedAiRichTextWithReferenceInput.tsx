@@ -8,10 +8,8 @@ import {
   X,
   Check,
   Loader2,
-  FileText,
-  ShieldCheck,
-  Minimize2,
   Plus,
+  AlertCircle,
 } from 'lucide-react';
 import { SharedFieldLabel } from '../common/SharedFieldLabel';
 import { SharedTooltip } from '../feedback/SharedTooltip';
@@ -23,6 +21,14 @@ import {
   type RichTextToolbarOptions,
   type FontSizeOption,
 } from './SharedRichTextInput';
+import {
+  DEFAULT_AI_REWRITE_OPTIONS,
+  formatInlineSelectionResult,
+  normalizeAiRewriteAction,
+  resolveAiOptionIcon,
+  type AiFormattingMenuOption,
+  type AiRewriteAction,
+} from './SharedAiRichTextInput';
 import {
   ReferenceComponent,
   type FrameworkReferenceItem,
@@ -45,10 +51,13 @@ export interface SharedAiRichTextWithReferenceInputProps {
   maxHeight?: number | string;
   remark?: string;
   onRemarkChange?: (remark: string) => void;
+  aiOptions?: AiFormattingMenuOption[];
   onAiRewrite?: (
-    action: 'rewrite' | 'tone' | 'detailed' | 'shorter',
-    selectedText?: string
+    action: AiRewriteAction,
+    selectedText?: string,
+    option?: AiFormattingMenuOption
   ) => void | string | Promise<void | string>;
+  onAcceptAiProposal?: (acceptedValue: string, isSelection: boolean) => void;
   isAiLoading?: boolean;
   helperText?: string;
   error?: string;
@@ -93,7 +102,9 @@ export const SharedAiRichTextWithReferenceInput: React.FC<SharedAiRichTextWithRe
   maxHeight,
   remark = '',
   onRemarkChange,
+  aiOptions,
   onAiRewrite,
+  onAcceptAiProposal,
   isAiLoading = false,
   helperText,
   error,
@@ -120,8 +131,11 @@ export const SharedAiRichTextWithReferenceInput: React.FC<SharedAiRichTextWithRe
   const [isRemarkOpen, setIsRemarkOpen] = useState(false);
   const [localRemark, setLocalRemark] = useState(remark);
   const [pendingProposal, setPendingProposal] = useState<PendingRichProposal | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
   const [isFieldLoading, setIsFieldLoading] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
+
+  const resolvedAiOptions = aiOptions && aiOptions.length > 0 ? aiOptions : DEFAULT_AI_REWRITE_OPTIONS;
 
   const isEditable = !disabled && !readOnly;
   const effectiveLoading = isAiLoading || isFieldLoading;
@@ -234,18 +248,22 @@ export const SharedAiRichTextWithReferenceInput: React.FC<SharedAiRichTextWithRe
     }
   }, [editor, value]);
 
-  const handleTriggerAction = async (action: 'rewrite' | 'tone' | 'detailed' | 'shorter') => {
+  const handleTriggerAction = async (option: AiFormattingMenuOption) => {
+    const action = normalizeAiRewriteAction(option.action);
     setWandAnchorEl(null);
+    setAiError(null);
     setIsFieldLoading(true);
 
     try {
       if (onAiRewrite) {
-        const rewritten = await onAiRewrite(action);
+        const rewritten = await onAiRewrite(action, undefined, option);
         if (rewritten && typeof rewritten === 'string') {
           setPendingProposal({
             html: normalizeToRichHtml(rewritten),
             isSelection: false,
           });
+        } else {
+          setAiError('AI formatting returned no content.');
         }
       } else {
         await new Promise((res) => setTimeout(res, 500));
@@ -268,28 +286,34 @@ export const SharedAiRichTextWithReferenceInput: React.FC<SharedAiRichTextWithRe
           isSelection: false,
         });
       }
+    } catch (err: any) {
+      setAiError(err?.message || 'AI text formatting failed. Please verify the flow and try again.');
     } finally {
       setIsFieldLoading(false);
     }
   };
 
-  const handleTriggerSelectionAction = async (action: 'rewrite' | 'tone' | 'detailed' | 'shorter') => {
+  const handleTriggerSelectionAction = async (option: AiFormattingMenuOption) => {
     if (!selectedRange) return;
+    const action = normalizeAiRewriteAction(option.action);
     const targetSelection = { ...selectedRange };
     setSelectionAnchorEl(null);
+    setAiError(null);
     setIsFieldLoading(true);
 
     try {
       if (onAiRewrite) {
-        const rewritten = await onAiRewrite(action, targetSelection.text);
+        const rewritten = await onAiRewrite(action, targetSelection.text, option);
         if (rewritten && typeof rewritten === 'string') {
           setPendingProposal({
-            html: rewritten,
+            html: formatInlineSelectionResult(rewritten),
             isSelection: true,
             from: targetSelection.from,
             to: targetSelection.to,
             originalSelectionText: targetSelection.text,
           });
+        } else {
+          setAiError('AI formatting returned no content for the selected text.');
         }
       } else {
         await new Promise((res) => setTimeout(res, 450));
@@ -308,6 +332,8 @@ export const SharedAiRichTextWithReferenceInput: React.FC<SharedAiRichTextWithRe
           originalSelectionText: targetSelection.text,
         });
       }
+    } catch (err: any) {
+      setAiError(err?.message || 'AI text formatting failed. Please verify the flow and try again.');
     } finally {
       setIsFieldLoading(false);
     }
@@ -332,13 +358,16 @@ export const SharedAiRichTextWithReferenceInput: React.FC<SharedAiRichTextWithRe
       const updated = editor.isEmpty ? '' : editor.getHTML();
       lastEmittedRef.current = updated;
       onChange(updated);
+      onAcceptAiProposal?.(updated, true);
     } else {
       const normalized = normalizeToRichHtml(pendingProposal.html);
       lastEmittedRef.current = normalized;
       editor.commands.setContent(normalized, { emitUpdate: false });
       onChange(normalized);
+      onAcceptAiProposal?.(normalized, false);
     }
 
+    setAiError(null);
     setPendingProposal(null);
     setSelectedRange(null);
   };
@@ -434,21 +463,16 @@ export const SharedAiRichTextWithReferenceInput: React.FC<SharedAiRichTextWithRe
                 open={Boolean(wandAnchorEl)}
                 anchorEl={wandAnchorEl}
                 onClose={() => setWandAnchorEl(null)}
-                menuWidth={210}
+                menuWidth={220}
               >
-                {[
-                  { action: 'rewrite', label: 'Auto-rewrite with AI', icon: Sparkles },
-                  { action: 'tone', label: 'Adjust tone professionally', icon: ShieldCheck },
-                  { action: 'detailed', label: 'Make it more detailed', icon: FileText },
-                  { action: 'shorter', label: 'Make it concise / shorter', icon: Minimize2 },
-                ].map((item) => (
+                {resolvedAiOptions.map((item) => (
                   <SharedPopoverItem
-                    key={item.action}
-                    icon={item.icon}
+                    key={item.id || item.formattingId || `${item.action}-${item.label}`}
+                    icon={resolveAiOptionIcon(item.action)}
                     label={item.label}
                     onClick={() => {
                       setWandAnchorEl(null);
-                      handleTriggerAction(item.action as 'rewrite' | 'tone' | 'detailed' | 'shorter');
+                      handleTriggerAction(item);
                     }}
                   />
                 ))}
@@ -607,23 +631,14 @@ export const SharedAiRichTextWithReferenceInput: React.FC<SharedAiRichTextWithRe
                     open={Boolean(selectionAnchorEl)}
                     anchorEl={selectionAnchorEl}
                     onClose={() => setSelectionAnchorEl(null)}
-                    menuWidth={210}
+                    menuWidth={220}
                   >
-                    {[
-                      { action: 'rewrite', label: 'Auto-rewrite selection', icon: Sparkles },
-                      { action: 'tone', label: 'Adjust tone professionally', icon: ShieldCheck },
-                      { action: 'detailed', label: 'Make it more detailed', icon: FileText },
-                      { action: 'shorter', label: 'Make it concise / shorter', icon: Minimize2 },
-                    ].map((item) => (
+                    {resolvedAiOptions.map((item) => (
                       <SharedPopoverItem
-                        key={item.action}
-                        icon={item.icon}
+                        key={item.id || item.formattingId || `${item.action}-${item.label}`}
+                        icon={resolveAiOptionIcon(item.action)}
                         label={item.label}
-                        onClick={() =>
-                          handleTriggerSelectionAction(
-                            item.action as 'rewrite' | 'tone' | 'detailed' | 'shorter'
-                          )
-                        }
+                        onClick={() => handleTriggerSelectionAction(item)}
                       />
                     ))}
                   </SharedPopover>
@@ -682,6 +697,43 @@ export const SharedAiRichTextWithReferenceInput: React.FC<SharedAiRichTextWithRe
             position="bottom"
             disabled={!isEditable}
           />
+        )}
+
+        {/* Inline AI Formatting Error Banner */}
+        {aiError && (
+          <div
+            style={{
+              padding: '8px 12px',
+              backgroundColor: '#FEF2F2',
+              borderTop: '1px solid #FECACA',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              fontSize: '12px',
+              color: '#991B1B',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <AlertCircle size={14} color="#DC2626" style={{ flexShrink: 0 }} />
+              <span>{aiError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAiError(null)}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: '#991B1B',
+                cursor: 'pointer',
+                padding: '2px',
+                display: 'inline-flex',
+              }}
+              aria-label="Dismiss AI formatting error"
+            >
+              <X size={13} />
+            </button>
+          </div>
         )}
 
         {/* Pending AI Proposal Box */}

@@ -3,7 +3,11 @@ import { RotateCcw, AlertTriangle, BookOpen } from 'lucide-react';
 import type { Issue } from '../../../../types/dataverse.types';
 import { SharedAiRichTextWithReferenceInput } from '../../../../components/shared';
 import { SharedButton } from '../../../../components/shared/buttons/SharedButton';
-import { SharedAiRichTextInput } from '../../../../components/shared/inputs/SharedAiRichTextInput';
+import {
+  SharedAiRichTextInput,
+  type AiFormattingMenuOption,
+  type AiRewriteAction,
+} from '../../../../components/shared/inputs/SharedAiRichTextInput';
 
 export interface FieldRemarksState {
   title: string;
@@ -24,10 +28,12 @@ interface WorkpaperAiFieldsTabProps {
   onRegenerateAi: () => void;
   onDismissRegenerateBanner: () => void;
   onOpenGuidelinesDrawer: () => void;
+  aiFormattingOptions?: AiFormattingMenuOption[];
   onAiRewriteField: (
     fieldKey: string,
-    action: 'rewrite' | 'tone' | 'detailed' | 'shorter',
-    selectedText?: string
+    action: AiRewriteAction,
+    selectedText?: string,
+    option?: AiFormattingMenuOption
   ) => Promise<string>;
   renderCommentTrigger: (fieldKey: string, fieldLabel: string) => React.ReactNode;
 }
@@ -43,6 +49,7 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
   onRegenerateAi,
   onDismissRegenerateBanner,
   onOpenGuidelinesDrawer,
+  aiFormattingOptions,
   onAiRewriteField,
   renderCommentTrigger,
 }) => {
@@ -184,8 +191,9 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
           onChange={(val) => onFieldChange('title', val)}
           remark={fieldRemarks.title}
           onRemarkChange={(r) => onFieldRemarkChange('title', r)}
-          onAiRewrite={(action, selectedText) =>
-            onAiRewriteField('Issue Title', action, selectedText || issue.title)
+          aiOptions={aiFormattingOptions}
+          onAiRewrite={(action, selectedText, option) =>
+            onAiRewriteField('Issue Title', action, selectedText || issue.title, option)
           }
           required
           disabled={isFieldDisabled}
@@ -206,11 +214,13 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
           referenceExtraHeaderActions={renderCommentTrigger('nonComplianceReferences', 'References')}
           remark={fieldRemarks.issueNarrative}
           onRemarkChange={(r) => onFieldRemarkChange('issueNarrative', r)}
-          onAiRewrite={(action, selectedText) =>
+          aiOptions={aiFormattingOptions}
+          onAiRewrite={(action, selectedText, option) =>
             onAiRewriteField(
               'Description',
               action,
-              selectedText || issue.issueNarrative || issue.description || issue.issue || ''
+              selectedText || issue.issueNarrative || issue.description || issue.issue || '',
+              option
             )
           }
           required
@@ -228,8 +238,9 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
           onChange={(val) => onFieldChange('rootCause', val)}
           remark={fieldRemarks.rootCause}
           onRemarkChange={(r) => onFieldRemarkChange('rootCause', r)}
-          onAiRewrite={(action, selectedText) =>
-            onAiRewriteField('Root Cause', action, selectedText || issue.rootCause || '')
+          aiOptions={aiFormattingOptions}
+          onAiRewrite={(action, selectedText, option) =>
+            onAiRewriteField('Root Cause', action, selectedText || issue.rootCause || '', option)
           }
           required
           disabled={isFieldDisabled}
@@ -246,8 +257,9 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
           onChange={(val) => onFieldChange('impact', val)}
           remark={fieldRemarks.impact}
           onRemarkChange={(r) => onFieldRemarkChange('impact', r)}
-          onAiRewrite={(action, selectedText) =>
-            onAiRewriteField('Impact', action, selectedText || issue.impact || '')
+          aiOptions={aiFormattingOptions}
+          onAiRewrite={(action, selectedText, option) =>
+            onAiRewriteField('Impact', action, selectedText || issue.impact || '', option)
           }
           required
           disabled={isFieldDisabled}
@@ -264,8 +276,9 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
           onChange={(val) => onFieldChange('recommendation', val)}
           remark={fieldRemarks.recommendation}
           onRemarkChange={(r) => onFieldRemarkChange('recommendation', r)}
-          onAiRewrite={(action, selectedText) =>
-            onAiRewriteField('Recommendations', action, selectedText || issue.recommendation || '')
+          aiOptions={aiFormattingOptions}
+          onAiRewrite={(action, selectedText, option) =>
+            onAiRewriteField('Recommendations', action, selectedText || issue.recommendation || '', option)
           }
           required
           disabled={isFieldDisabled}

@@ -18,6 +18,8 @@ import { Iar_taxonomiesesService } from '../generated/services/Iar_taxonomiesesS
 import { Iar_issuelogsesService } from '../generated/services/Iar_issuelogsesService';
 import { Iar_issuecommentsesService } from '../generated/services/Iar_issuecommentsesService';
 import { AITextFormattingService } from '../generated/services/AITextFormattingService';
+import { Iar_aiformattedlogsesService } from '../generated/services/Iar_aiformattedlogsesService';
+import { Iar_aiformattingcontextsesService } from '../generated/services/Iar_aiformattingcontextsesService';
 import { NotificationService } from './notificationService';
 import { mockDataverseProvider } from './mock/mockDataverseProvider';
 import { getStandaloneOfflineJobs } from './mock/offlineFallbackData';
@@ -1310,6 +1312,7 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
               jobId: engCode,
               engagementId: engId,
               engagementName: engName,
+              auditableEntity: getProp(eng, 'iar_auditableentity', 'iar_auditableentityname', 'iar_plant', 'plant') || engName,
               title: iss.iar_issuetitle || iss.iar_name || 'Untitled Issue',
               header: iss.iar_issuetitle || iss.iar_name || 'Untitled Issue',
               status: isExcluded ? 'Excluded' : statusText,
@@ -5635,6 +5638,116 @@ export async function signOffAuditReport(
   };
 }
 
+export type BuiltInAiFormatAction = 'rewrite' | 'tone' | 'detailed' | 'shorter';
+
+export interface AiFormattingContextOption {
+  id?: string;
+  formattingId?: string;
+  action: BuiltInAiFormatAction | string;
+  label: string;
+  instruction: string;
+  sortOrder: number;
+}
+
+export const DEFAULT_AI_FORMATTING_OPTIONS: AiFormattingContextOption[] = [
+  {
+    action: 'rewrite',
+    label: 'Auto-rewrite with AI',
+    instruction:
+      'Rewrite and optimize the text with precision, technical accuracy, and adherence to GxP and internal audit reporting standards.',
+    sortOrder: 1,
+  },
+  {
+    action: 'tone',
+    label: 'Adjust tone professionally',
+    instruction:
+      'Adjust the tone to be formal, professional, objective, and executive-ready for audit committee presentation.',
+    sortOrder: 2,
+  },
+  {
+    action: 'detailed',
+    label: 'Make it more detailed',
+    instruction:
+      'Expand and elaborate with specific operational context, evidence criteria, and risk exposure clarity.',
+    sortOrder: 3,
+  },
+  {
+    action: 'shorter',
+    label: 'Make it concise / shorter',
+    instruction:
+      'Condense and summarize the text into a clear, punchy executive-level statement preserving key findings.',
+    sortOrder: 4,
+  },
+];
+
+let _cachedFormattingContexts: AiFormattingContextOption[] | null = null;
+let _formattingContextsPromise: Promise<AiFormattingContextOption[]> | null = null;
+
+function inferIconActionFromFormattingName(name: string, idx: number): BuiltInAiFormatAction {
+  const lower = (name || '').toLowerCase();
+  if (lower.includes('concise') || lower.includes('short') || lower.includes('summar')) return 'shorter';
+  if (lower.includes('detail') || lower.includes('expand') || lower.includes('elabor')) return 'detailed';
+  if (lower.includes('tone') || lower.includes('profess') || lower.includes('formal') || lower.includes('exec')) {
+    return 'tone';
+  }
+  if (lower.includes('rewrite') || lower.includes('optim') || lower.includes('rephras')) return 'rewrite';
+  const cycle: BuiltInAiFormatAction[] = ['rewrite', 'tone', 'detailed', 'shorter'];
+  return cycle[idx % cycle.length];
+}
+
+function normalizeFormattingGuid(val: any): string {
+  if (!val) return '';
+  return String(val).replace(/[{}]/g, '').trim().toLowerCase();
+}
+
+export async function fetchAiFormattingContexts(forceRefresh = false): Promise<AiFormattingContextOption[]> {
+  if (!forceRefresh && _cachedFormattingContexts && _cachedFormattingContexts.length > 0) {
+    return _cachedFormattingContexts;
+  }
+  if (!forceRefresh && _formattingContextsPromise) {
+    return _formattingContextsPromise;
+  }
+
+  _formattingContextsPromise = (async () => {
+    try {
+      const res: any = await withTimeout(
+        Iar_aiformattingcontextsesService.getAll({
+          filter: 'statecode eq 0',
+          orderBy: ['iar_sortorder asc'],
+        }),
+        10000,
+        'Iar_aiformattingcontextsesService.getAll'
+      );
+      const rows = Array.isArray(res?.data) ? res.data : [];
+      if (rows.length > 0) {
+        const mapped: AiFormattingContextOption[] = rows
+          .filter((r: any) => r?.iar_name && r?.iar_instruction)
+          .sort((a: any, b: any) => Number(a.iar_sortorder ?? 999) - Number(b.iar_sortorder ?? 999))
+          .map((r: any, idx: number) => ({
+            id: normalizeFormattingGuid(r.iar_aiformattingcontextsid),
+            formattingId: r.iar_formattingid || '',
+            action: inferIconActionFromFormattingName(r.iar_name, idx),
+            label: String(r.iar_name).trim(),
+            instruction: String(r.iar_instruction).trim(),
+            sortOrder: Number(r.iar_sortorder ?? idx + 1),
+          }));
+        if (mapped.length > 0) {
+          _cachedFormattingContexts = mapped;
+          return mapped;
+        }
+      }
+    } catch (err) {
+      console.warn('[fetchAiFormattingContexts] Unable to load iar_aiformattingcontextses, using defaults:', err);
+    } finally {
+      _formattingContextsPromise = null;
+    }
+    _cachedFormattingContexts = DEFAULT_AI_FORMATTING_OPTIONS;
+    return DEFAULT_AI_FORMATTING_OPTIONS;
+  })();
+
+  return _formattingContextsPromise;
+}
+
 export interface ReformatFieldTextParams {
   auditableEntity?: string;
   engagementId?: string;
@@ -5642,7 +5755,9 @@ export interface ReformatFieldTextParams {
   issueId: string;
   inputField: string;
   inputText: string;
-  action: 'rewrite' | 'tone' | 'detailed' | 'shorter';
+  action: BuiltInAiFormatAction | string;
+  instruction?: string;
+  formattingContextId?: string;
   issueHeader?: string;
   issue?: string;
   rootCause?: string;
@@ -5651,60 +5766,140 @@ export interface ReformatFieldTextParams {
   technologyRelated?: boolean;
 }
 
-export async function reformatFieldTextWithAi(params: ReformatFieldTextParams): Promise<string> {
-  const cleanText = (params.inputText || '').trim();
-  if (!cleanText) return '';
+function mapInputFieldToFormattedLogChoice(inputField: string): 1 | 2 | 3 | 4 | 5 | 6 {
+  const lower = (inputField || '').toLowerCase().trim();
+  if (lower.includes('original')) return 1;
+  if (lower.includes('title') || lower.includes('header')) return 2;
+  if (lower.includes('desc') || lower.includes('narrative') || lower === 'issue') return 3;
+  if (lower.includes('root')) return 4;
+  if (lower.includes('impact')) return 5;
+  if (lower.includes('recommend')) return 6;
+  return 3;
+}
 
-  const instructionMap: Record<string, string> = {
-    rewrite: 'Rewrite and optimize the text with precision, technical accuracy, and adherence to GxP and internal audit reporting standards.',
-    tone: 'Adjust the tone to be formal, professional, objective, and executive-ready for audit committee presentation.',
-    detailed: 'Expand and elaborate with specific operational context, evidence criteria, and risk exposure clarity.',
-    shorter: 'Condense and summarize the text into a clear, punchy executive-level statement preserving key findings.',
-  };
+function extractRegeneratedText(response: any): string {
+  if (!response) return '';
+  if (response.success === false) {
+    const errMsg =
+      response?.error?.message ||
+      response?.error?.description ||
+      (typeof response?.error === 'string' ? response.error : '') ||
+      'Power Automate AITextFormatting flow returned an error.';
+    throw new Error(errMsg);
+  }
 
-  const instructions = instructionMap[params.action] || 'Improve and professionalize audit finding text.';
+  const raw =
+    response?.data?.regenerateoutput ??
+    response?.data?.RegenerateOutput ??
+    response?.data?.output ??
+    response?.data;
 
-  try {
-    const response = await withTimeout(
-      AITextFormattingService.Run({
-        text: params.auditableEntity || '',
-        text_1: params.engagementId || '',
-        text_2: params.jobId || params.engagementId || '',
-        text_3: params.issueId || '',
-        text_5: params.inputField || 'Description',
-        text_6: cleanText,
-        text_7: instructions,
-        text_8: params.issueHeader || '',
-        text_9: params.issue || '',
-        text_10: params.rootCause || '',
-        text_11: params.impact || '',
-        text_12: params.recommendations || '',
-        boolean: Boolean(params.technologyRelated),
-      }),
-      18000,
-      'AITextFormattingService.Run'
-    );
-
-    const generated = response?.data?.regenerateoutput;
-    if (generated && typeof generated === 'string' && generated.trim().length > 0) {
-      return generated.trim();
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        const inner =
+          parsed?.regenerateoutput ??
+          parsed?.RegenerateOutput ??
+          parsed?.response?.regenerateoutput ??
+          parsed?.response?.text ??
+          parsed?.formatted_text ??
+          parsed?.output ??
+          parsed?.result ??
+          parsed?.text;
+        if (typeof inner === 'string' && inner.trim()) {
+          return inner.trim();
+        }
+      } catch {
+        // Treat as plain text string when not valid JSON
+      }
     }
-  } catch (err) {
-    console.warn('[reformatFieldTextWithAi] Power Automate flow execution warning, falling back to local formatting:', err);
+    return trimmed;
   }
 
-  // Graceful client fallback
-  if (params.action === 'rewrite') {
-    return `${cleanText} (Optimized & Verified by GxP AI)`;
-  } else if (params.action === 'tone') {
-    return `Corporate Audit Finding: ${cleanText.replace(/^(Corporate Audit Finding:\s*)+/, '')}`;
-  } else if (params.action === 'detailed') {
-    return `${cleanText} Specifically, forensic inspection confirmed deviation from approved operational criteria and lack of secondary authorization logs.`;
-  } else if (params.action === 'shorter') {
-    const firstSentence = cleanText.split('.')[0];
-    return firstSentence ? `${firstSentence.trim()}.` : cleanText;
+  if (raw && typeof raw === 'object') {
+    const candidate =
+      raw.regenerateoutput ??
+      raw.RegenerateOutput ??
+      raw.formatted_text ??
+      raw.output ??
+      raw.result ??
+      raw.text;
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim();
+    }
   }
-  return cleanText;
+
+  return '';
+}
+
+export async function reformatFieldTextWithAi(params: ReformatFieldTextParams): Promise<string> {
+  const cleanText = stripHtmlToText(params.inputText);
+  if (!cleanText) {
+    throw new Error('Please enter text before running AI formatting.');
+  }
+
+  const contexts = await fetchAiFormattingContexts().catch(() => DEFAULT_AI_FORMATTING_OPTIONS);
+  const matchedContext =
+    (params.formattingContextId &&
+      contexts.find((c) => c.id === normalizeFormattingGuid(params.formattingContextId))) ||
+    contexts.find((c) => c.formattingId === params.action || c.id === params.action || c.action === params.action) ||
+    DEFAULT_AI_FORMATTING_OPTIONS.find((c) => c.action === params.action);
+
+  const instructions =
+    (params.instruction || '').trim() ||
+    matchedContext?.instruction ||
+    'Improve and professionalize audit finding text.';
+
+  const response: any = await withTimeout(
+    AITextFormattingService.Run({
+      text: (params.auditableEntity || '').trim(),
+      text_1: (params.engagementId || '').trim(),
+      text_2: (params.jobId || params.engagementId || '').trim(),
+      text_3: (params.issueId || '').trim(),
+      text_5: params.inputField || 'Description',
+      text_6: cleanText,
+      text_7: instructions,
+      text_8: stripHtmlToText(params.issueHeader),
+      text_9: stripHtmlToText(params.issue),
+      text_10: stripHtmlToText(params.rootCause),
+      text_11: stripHtmlToText(params.impact),
+      text_12: stripHtmlToText(params.recommendations),
+      boolean: Boolean(params.technologyRelated),
+    }),
+    45000,
+    'AITextFormattingService.Run'
+  );
+
+  const generated = extractRegeneratedText(response);
+  if (!generated) {
+    throw new Error('AITextFormatting flow completed without returning formatted text.');
+  }
+
+  // Persist execution telemetry in iar_aiformattedlogses (non-blocking if optional binding unavailable)
+  const resolvedContextGuid = normalizeFormattingGuid(params.formattingContextId || matchedContext?.id || '');
+  const logPayload: Record<string, any> = {
+    iar_id: `FMT-${Date.now().toString().slice(-6)}`,
+    iar_idreferences: (params.issueId || params.engagementId || 'DRAFT').trim(),
+    iar_module: 822500000, // Issue Generation
+    iar_fields: mapInputFieldToFormattedLogChoice(params.inputField),
+    iar_textinput: cleanText,
+    iar_airesult: generated,
+    iar_isedited: false,
+    statecode: 0,
+    statuscode: 1,
+  };
+  if (resolvedContextGuid && resolvedContextGuid.includes('-')) {
+    logPayload['iar_FormattingID@odata.bind'] = `/iar_aiformattingcontextses(${resolvedContextGuid})`;
+  }
+
+  Iar_aiformattedlogsesService.create(logPayload as any).catch((logErr) => {
+    console.warn('[reformatFieldTextWithAi] Unable to log to iar_aiformattedlogses:', logErr);
+  });
+
+  return generated;
 }
 
 

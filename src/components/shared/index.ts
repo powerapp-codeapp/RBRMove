@@ -11,7 +11,11 @@ export type {
 } from './inputs/SharedRichTextInput';
 
 export { SharedAiRichTextInput } from './inputs/SharedAiRichTextInput';
-export type { SharedAiRichTextInputProps } from './inputs/SharedAiRichTextInput';
+export type {
+  SharedAiRichTextInputProps,
+  AiFormattingMenuOption,
+  AiRewriteAction,
+} from './inputs/SharedAiRichTextInput';
 
 export { SharedAiRichTextWithReferenceInput } from './inputs/SharedAiRichTextWithReferenceInput';
 export type { SharedAiRichTextWithReferenceInputProps } from './inputs/SharedAiRichTextWithReferenceInput';

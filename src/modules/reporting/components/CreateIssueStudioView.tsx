@@ -17,6 +17,8 @@ import {
   SharedRichTextInput,
   SharedAiRichTextInput,
   SharedAiRichTextWithReferenceInput,
+  type AiFormattingMenuOption,
+  type AiRewriteAction,
 } from '../../../components/shared';
 import {
   IssueAdditionalFieldsSection,
@@ -53,6 +55,14 @@ export interface CreateIssueStudioViewProps {
   onAiFieldChange: (key: keyof AiFields, val: string) => void;
   fieldRemarks: Record<keyof AiFields, string>;
   onFieldRemarkChange: (key: keyof AiFields, val: string) => void;
+  aiFormattingOptions?: AiFormattingMenuOption[];
+  onAiRewriteField?: (
+    fieldKey: string,
+    action: AiRewriteAction,
+    selectedText?: string,
+    option?: AiFormattingMenuOption
+  ) => Promise<string>;
+  onAiFormattedField?: (key: keyof AiFields) => void;
 
   // Footer actions
   onOpenGuidelines: () => void;
@@ -83,6 +93,9 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
   onAiFieldChange,
   fieldRemarks,
   onFieldRemarkChange,
+  aiFormattingOptions,
+  onAiRewriteField,
+  onAiFormattedField,
   onOpenGuidelines,
   onSaveDraft,
   onSubmitFinding,
@@ -334,6 +347,19 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
                   onChange={(v) => onAiFieldChange('updatedIssueHeader', v)}
                   remark={fieldRemarks.updatedIssueHeader}
                   onRemarkChange={(r) => onFieldRemarkChange('updatedIssueHeader', r)}
+                  aiOptions={aiFormattingOptions}
+                  onAiRewrite={
+                    onAiRewriteField
+                      ? (action, selectedText, option) =>
+                          onAiRewriteField(
+                            'Issue Title',
+                            action,
+                            selectedText || aiData.updatedIssueHeader,
+                            option
+                          )
+                      : undefined
+                  }
+                  onAcceptAiProposal={() => onAiFormattedField?.('updatedIssueHeader')}
                   required
                   isAiLoading={isAiLoading}
                   placeholder="AI generated finding title..."
@@ -351,6 +377,19 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
                   referenceRequired
                   remark={fieldRemarks.description}
                   onRemarkChange={(r) => onFieldRemarkChange('description', r)}
+                  aiOptions={aiFormattingOptions}
+                  onAiRewrite={
+                    onAiRewriteField
+                      ? (action, selectedText, option) =>
+                          onAiRewriteField(
+                            'Description',
+                            action,
+                            selectedText || aiData.description,
+                            option
+                          )
+                      : undefined
+                  }
+                  onAcceptAiProposal={() => onAiFormattedField?.('description')}
                   required
                   isAiLoading={isAiLoading}
                   placeholder="Synthesized condition narrative and standard citations..."
@@ -364,6 +403,19 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
                   onChange={(v) => onAiFieldChange('rootCause', v)}
                   remark={fieldRemarks.rootCause}
                   onRemarkChange={(r) => onFieldRemarkChange('rootCause', r)}
+                  aiOptions={aiFormattingOptions}
+                  onAiRewrite={
+                    onAiRewriteField
+                      ? (action, selectedText, option) =>
+                          onAiRewriteField(
+                            'Root Cause',
+                            action,
+                            selectedText || aiData.rootCause,
+                            option
+                          )
+                      : undefined
+                  }
+                  onAcceptAiProposal={() => onAiFormattedField?.('rootCause')}
                   required
                   isAiLoading={isAiLoading}
                   placeholder="Underlying operational or technical root cause gap..."
@@ -377,6 +429,19 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
                   onChange={(v) => onAiFieldChange('impact', v)}
                   remark={fieldRemarks.impact}
                   onRemarkChange={(r) => onFieldRemarkChange('impact', r)}
+                  aiOptions={aiFormattingOptions}
+                  onAiRewrite={
+                    onAiRewriteField
+                      ? (action, selectedText, option) =>
+                          onAiRewriteField(
+                            'Impact',
+                            action,
+                            selectedText || aiData.impact,
+                            option
+                          )
+                      : undefined
+                  }
+                  onAcceptAiProposal={() => onAiFormattedField?.('impact')}
                   required
                   isAiLoading={isAiLoading}
                   placeholder="Compliance, financial, or data integrity impact..."
@@ -390,6 +455,19 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
                   onChange={(v) => onAiFieldChange('recommendation', v)}
                   remark={fieldRemarks.recommendation}
                   onRemarkChange={(r) => onFieldRemarkChange('recommendation', r)}
+                  aiOptions={aiFormattingOptions}
+                  onAiRewrite={
+                    onAiRewriteField
+                      ? (action, selectedText, option) =>
+                          onAiRewriteField(
+                            'Recommendations',
+                            action,
+                            selectedText || aiData.recommendation,
+                            option
+                          )
+                      : undefined
+                  }
+                  onAcceptAiProposal={() => onAiFormattedField?.('recommendation')}
                   required
                   isAiLoading={isAiLoading}
                   placeholder="Corrective action recommendations..."

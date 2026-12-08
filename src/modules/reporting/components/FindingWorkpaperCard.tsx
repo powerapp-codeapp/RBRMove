@@ -1,7 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import type { Issue, IssueStatus, IssueComment } from '../../../types/dataverse.types';
 import { FieldCommentPopover, type CommentUser } from './FieldCommentPopover';
-import { SharedTooltip } from '../../../components/shared';
+import {
+  SharedTooltip,
+  type AiFormattingMenuOption,
+  type AiRewriteAction,
+} from '../../../components/shared';
 import { MessageSquare, PanelLeftOpen } from 'lucide-react';
 import { synthesizeAiDraft } from '../utils/aiSynthesisHelper';
 import { getRoleDetails, isITIssue } from '../utils/reportingWorkflowEngine';
@@ -16,7 +20,11 @@ import { WorkflowRemarksModal } from './WorkflowRemarksModal';
 import type { AssignedTeamMember } from './SendToModal';
 import { useTaxonomies } from '../../../services/taxonomyService';
 import { SystemusersService } from '../../../generated/services/SystemusersService';
-import { reformatFieldTextWithAi } from '../../../services/dataverseReportingService';
+import {
+  reformatFieldTextWithAi,
+  fetchAiFormattingContexts,
+  DEFAULT_AI_FORMATTING_OPTIONS,
+} from '../../../services/dataverseReportingService';
 
 import {
   WorkpaperHeaderToolbar,
@@ -132,6 +140,19 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
 
   const [activeSectionTab, setActiveSectionTab] = useState<SectionTab>('all');
   const [activeCommentField, setActiveCommentField] = useState<string | null>(null);
+  const [aiFormattingOptions, setAiFormattingOptions] = useState<AiFormattingMenuOption[]>(
+    DEFAULT_AI_FORMATTING_OPTIONS
+  );
+
+  useEffect(() => {
+    fetchAiFormattingContexts()
+      .then((opts) => {
+        if (opts && opts.length > 0) setAiFormattingOptions(opts);
+      })
+      .catch(() => {
+        // Fallback options stay active
+      });
+  }, []);
 
   const [remarksModalConfig, setRemarksModalConfig] = useState<{
     isOpen: boolean;
@@ -1030,17 +1051,24 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   // Field-level AI text formatting calling the Power Automate flow
   const handleAiRewriteField = async (
     fieldKey: string,
-    action: 'rewrite' | 'tone' | 'detailed' | 'shorter',
-    inputText?: string
+    action: AiRewriteAction,
+    inputText?: string,
+    option?: AiFormattingMenuOption
   ): Promise<string> => {
     return reformatFieldTextWithAi({
-      auditableEntity: (issue as any).auditableEntity,
+      auditableEntity:
+        (issue as any).auditableEntity ||
+        (issue as any).plant ||
+        (issue as any).engagementName ||
+        '',
       engagementId: issue.engagementId || issue.jobId,
       jobId: issue.jobId,
       issueId: issue.id,
       inputField: fieldKey,
       inputText: inputText || '',
       action,
+      instruction: option?.instruction,
+      formattingContextId: option?.id,
       issueHeader: issue.title,
       issue: issue.issueNarrative || issue.description,
       rootCause: issue.rootCause,
@@ -1323,6 +1351,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
             onRegenerateAi={handleRegenerateAi}
             onDismissRegenerateBanner={() => setIsBannerDismissed(true)}
             onOpenGuidelinesDrawer={() => setIsGuidelinesDrawerOpen(true)}
+            aiFormattingOptions={aiFormattingOptions}
             onAiRewriteField={handleAiRewriteField}
             renderCommentTrigger={renderCommentTrigger}
           />

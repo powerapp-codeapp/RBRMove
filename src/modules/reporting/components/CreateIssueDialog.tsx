@@ -7,7 +7,12 @@ import {
   sortAndSequenceIssues,
 } from '../utils/issueOrdering';
 import type { CriticalityLevel, Issue } from '../../../types/dataverse.types';
-import { SharedConfirmDialog, SharedToast } from '../../../components/shared';
+import {
+  SharedConfirmDialog,
+  SharedToast,
+  type AiFormattingMenuOption,
+  type AiRewriteAction,
+} from '../../../components/shared';
 
 // Dataverse SDK Services & AI Flows
 import { AIIssueGenerationService } from '../../../generated/services/AIIssueGenerationService';
@@ -18,6 +23,9 @@ import { useTaxonomies } from '../../../services/taxonomyService';
 import {
   fetchProceduresForEngagement,
   fetchAllActiveSystemUsers,
+  fetchAiFormattingContexts,
+  reformatFieldTextWithAi,
+  DEFAULT_AI_FORMATTING_OPTIONS,
 } from '../../../services/dataverseReportingService';
 
 // Subcomponents
@@ -407,8 +415,22 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const previousFieldLogIdsRef = useRef<Partial<Record<keyof AiFields, string>>>({});
   const baselineAiDataRef = useRef<AiFields | null>(null);
   const candidateBaselineRef = useRef<AiFields | null>(null);
-  const fieldEditTypeRef = useRef<Partial<Record<keyof AiFields, 2 | 3 | 4>>>({});
+  const fieldEditTypeRef = useRef<Partial<Record<keyof AiFields, 1 | 2 | 3 | 4>>>({});
   const hasSavedIssueRef = useRef<boolean>(false);
+  const [aiFormattingOptions, setAiFormattingOptions] = useState<AiFormattingMenuOption[]>(
+    DEFAULT_AI_FORMATTING_OPTIONS
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    fetchAiFormattingContexts()
+      .then((opts) => {
+        if (opts && opts.length > 0) setAiFormattingOptions(opts);
+      })
+      .catch(() => {
+        // Default options remain active
+      });
+  }, [open]);
 
   const AI_FIELD_ENUM: Array<{ key: keyof AiFields; num: 1 | 2 | 3 | 4 | 5 | 6 }> = [
     { key: 'updatedIssueHeader', num: 1 },
@@ -994,7 +1016,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
 
     const nextActiveLogs: Partial<Record<keyof AiFields, string>> = {};
     const nextBaseline: AiFields = { ...merged };
-    const nextEditTypes: Partial<Record<keyof AiFields, 2 | 3 | 4>> = {};
+    const nextEditTypes: Partial<Record<keyof AiFields, 1 | 2 | 3 | 4>> = {};
 
     for (const item of AI_FIELD_ENUM) {
       const k = item.key;
@@ -1074,6 +1096,37 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const handleAiFieldChange = (key: keyof AiFields, val: string) => {
     setAiData((prev) => ({ ...prev, [key]: val }));
     fieldEditTypeRef.current[key] = fieldEditTypeRef.current[key] === 3 || fieldEditTypeRef.current[key] === 4 ? 4 : 2;
+  };
+
+  // Mark AI field as formatted via AITextFormatting when user accepts proposal
+  const handleAiFormattedField = (key: keyof AiFields) => {
+    fieldEditTypeRef.current[key] = 1;
+  };
+
+  // Field-level AI text formatting calling the AITextFormatting Power Automate flow
+  const handleAiRewriteField = async (
+    fieldKey: string,
+    action: AiRewriteAction,
+    inputText?: string,
+    option?: AiFormattingMenuOption
+  ): Promise<string> => {
+    return reformatFieldTextWithAi({
+      auditableEntity: job?.auditableEntity || job?.plant || resolvedEngagementName,
+      engagementId,
+      jobId: job?.jobId || engagementId,
+      issueId: aiSessionLogId || `DRAFT-${engagementId}`,
+      inputField: fieldKey,
+      inputText: inputText || '',
+      action,
+      instruction: option?.instruction,
+      formattingContextId: option?.id,
+      issueHeader: aiData.updatedIssueHeader,
+      issue: aiData.description,
+      rootCause: aiData.rootCause,
+      impact: aiData.impact,
+      recommendations: aiData.recommendation,
+      technologyRelated: selectedFunction === 'IT',
+    });
   };
 
   // Remark change handler for AI fields
@@ -1577,6 +1630,9 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         onAiFieldChange={handleAiFieldChange}
         fieldRemarks={fieldRemarks}
         onFieldRemarkChange={handleFieldRemarkChange}
+        aiFormattingOptions={aiFormattingOptions}
+        onAiRewriteField={handleAiRewriteField}
+        onAiFormattedField={handleAiFormattedField}
         onOpenGuidelines={() => setIsGuidelinesDrawerOpen(true)}
         onSaveDraft={() => handleSaveFinding('draft', false)}
         onSubmitFinding={() => handleSaveFinding('submit', false)}
