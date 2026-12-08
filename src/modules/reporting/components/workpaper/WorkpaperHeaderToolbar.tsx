@@ -17,6 +17,11 @@ import { SharedListBoxFilter, SharedTooltip, type ListBoxFilterOption } from '..
 import { SharedSelectButton } from '../../../../components/shared/buttons/SharedSelectButton';
 import { WorkflowSubmitButton } from '../WorkflowSubmitButton';
 import { stripHtmlToText } from '../../../../utils/richTextUtils';
+import {
+  isTbdRating,
+  isValidSubmissionRating,
+  TBD_RATING_SUBMISSION_ERROR,
+} from '../../utils/workflowValidation';
 
 export type SectionTab = 'all' | 'basic' | 'ai' | 'taxonomies' | 'biz';
 
@@ -53,8 +58,8 @@ interface WorkpaperHeaderToolbarProps {
   userRole?: string;
   canCallBack: boolean;
   canSendTo: boolean;
+  canMarkNotMyFunction?: boolean;
   canExclude: boolean;
-  isFieldDisabled: boolean;
   canShowIssueButtons: boolean;
   showBizTab?: boolean;
   activeSectionTab: SectionTab;
@@ -94,8 +99,8 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
   userRole,
   canCallBack,
   canSendTo,
+  canMarkNotMyFunction = false,
   canExclude,
-  isFieldDisabled,
   canShowIssueButtons,
   showBizTab = true,
   activeSectionTab,
@@ -262,6 +267,14 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
           <Ban style={{ width: '13px', height: '13px', color: '#EB1700', flexShrink: 0 }} />
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
             <strong style={{ color: '#1E293B' }}>Issue Excluded</strong>
+            {(issue.excludedBy || issue.lastEditedBy) && (
+              <>
+                <span style={{ color: '#94A3B8' }}>&mdash;</span>
+                <span style={{ color: '#475569' }}>
+                  Excluded by <strong style={{ color: '#1E293B' }}>{issue.excludedBy || issue.lastEditedBy}</strong>
+                </span>
+              </>
+            )}
             {canEdit && (
               <>
                 <span style={{ color: '#94A3B8' }}>&mdash;</span>
@@ -475,7 +488,8 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                   issue.agreedRemediationDate ||
                   issue.remediationTargetDate
                 );
-                const hasCriticality = Boolean(issue.criticality);
+                const isCriticalityTbd = isTbdRating(issue.criticality);
+                const hasCriticality = isValidSubmissionRating(issue.criticality);
 
                 // If Business Response NOT yet provided -> Manager's action is "Submit to Business" (Gate 2)
                 if (!hasBusinessResponse) {
@@ -486,7 +500,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                       disabled={!canSubmitToBusiness}
                       title={
                         !canSubmitToBusiness
-                          ? 'Gate 2 Required: Primary Business Contact and Agreed Remediation Date must be populated before submitting to Business.'
+                          ? 'Accountable Contact and Agreed Remediation Date must be populated before submitting to Business.'
                           : 'Submit finding to Business Contact for management response'
                       }
                       onClickDirect={() => onAdvanceWorkflow('Pending Business Manager')}
@@ -503,14 +517,20 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                 }
 
                 // If Business Response IS provided (direct or on-behalf) -> Manager's action is "Submit Issue" (Gate 3)
-                const canSubmitToDirector = hasPrimaryBusinessOwner && hasAgreedRemediationDate && hasCriticality && hasBusinessResponse;
+                const hasOtherGate3Fields =
+                  hasPrimaryBusinessOwner && hasAgreedRemediationDate && hasBusinessResponse;
+                const canSubmitToDirector = hasOtherGate3Fields && hasCriticality;
                 return (
                   <WorkflowSubmitButton
                     label="Submit Issue"
                     disabled={!canSubmitToDirector}
                     title={
                       !canSubmitToDirector
-                        ? 'Gate 3 Required: Criticality, Primary Business Contact, Agreed Remediation Date, and Business Management Response are mandatory before submitting to Director.'
+                        ? isCriticalityTbd && hasOtherGate3Fields
+                          ? TBD_RATING_SUBMISSION_ERROR
+                          : isCriticalityTbd
+                            ? `${TBD_RATING_SUBMISSION_ERROR} Also ensure Accountable Contact, Agreed Remediation Date, and Business Management Response are filled.`
+                            : 'Rating, Accountable Contact, Agreed Remediation Date, and Business Management Response are mandatory before submitting to Director.'
                         : 'Submit cleared finding for Manager Review Completion & Director clearance'
                     }
                     onClickDirect={() => onAdvanceWorkflow('Ready for Director Submission' as any)}
@@ -635,7 +655,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                       },
                       disabled: !canSendTo,
                       title: !canSendTo
-                        ? 'Send To is not available for this finding in its current state.'
+                        ? 'Send To is disabled because this finding is not currently in your review queue.'
                         : 'Hand over this finding to another assigned team member on this engagement',
                     },
                   ]
@@ -648,16 +668,16 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                       style={{
                         width: '13px',
                         height: '13px',
-                        color: isFieldDisabled ? '#94A3B8' : '#047857',
+                        color: !canMarkNotMyFunction ? '#94A3B8' : '#047857',
                       }}
                     />
                   ),
-                  disabled: isFieldDisabled,
-                  title: isFieldDisabled
-                    ? 'Function re-assignment is not available while this finding is read-only.'
+                  disabled: !canMarkNotMyFunction,
+                  title: !canMarkNotMyFunction
+                    ? 'Mark Not my Function Issue is only active for the current owner of this finding.'
                     : `Re-assign finding function from ${issue.function || (issue.tech === 'FinOps' ? 'FinOps' : 'IT')} to ${(issue.function || (issue.tech === 'FinOps' ? 'FinOps' : 'IT')) === 'IT' ? 'FinOps' : 'IT'} and route to Pending Staff`,
                   onClick: () => {
-                    if (!isFieldDisabled) onMarkNotAnIssue?.(issue.id);
+                    if (canMarkNotMyFunction) onMarkNotAnIssue?.(issue.id);
                   },
                 },
                 {

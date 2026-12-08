@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  RotateCcw,
   Filter
 } from 'lucide-react';
 import { useEngagement } from '../../../context/EngagementContext';
@@ -516,25 +515,49 @@ export const AuditQueueView: React.FC = () => {
               disabled={!isFilterActive}
               aria-label="Clear filters"
               style={{
-                width: 'var(--control-min-height-sm, 2.25rem)',
-                height: 'var(--control-min-height-sm, 2.25rem)',
-                minWidth: 'var(--control-min-height-sm, 2.25rem)',
-                minHeight: 'var(--control-min-height-sm, 2.25rem)',
+                width: '36px',
+                height: '36px',
+                minWidth: '36px',
+                minHeight: '36px',
+                boxSizing: 'border-box',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                backgroundColor: isFilterActive ? '#EFF6FF' : '#F8FAFC',
-                borderColor: isFilterActive ? '#BFDBFE' : '#E2E8F0',
+                backgroundColor: isFilterActive ? '#EFF6FF' : '#FFFFFF',
+                border: `1px solid ${isFilterActive ? '#BFDBFE' : '#CBD5E1'}`,
+                boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
                 borderRadius: '4px',
                 padding: 0,
                 flexShrink: 0,
               }}
             >
-              <RotateCcw
-                size={15}
-                color={isFilterActive ? '#000099' : '#94A3B8'}
-                strokeWidth={2.2}
-              />
+              <svg
+                width={18}
+                height={18}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke={isFilterActive ? '#000099' : '#64748B'}
+                strokeWidth={1.65}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                style={{
+                  width: '18px',
+                  height: '18px',
+                  display: 'block',
+                  flexShrink: 0,
+                  opacity: isFilterActive ? 1 : 0.65,
+                }}
+                aria-hidden="true"
+              >
+                <path d="M3 4.5H19.5V6.2L13 13V20.5L9.5 18.2V13L3 6.2V4.5Z" />
+                <circle
+                  cx="17"
+                  cy="16"
+                  r="4.8"
+                  fill={isFilterActive ? '#EFF6FF' : '#FFFFFF'}
+                />
+                <path d="M15.2 14.2L18.8 17.8M18.8 14.2L15.2 17.8" />
+              </svg>
             </SharedButton>
           </SharedTooltip>
         </div>

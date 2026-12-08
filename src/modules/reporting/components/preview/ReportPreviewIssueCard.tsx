@@ -1,7 +1,6 @@
 import React from 'react';
 import type { Issue } from '../../../../types/dataverse.types';
 import { parseDescriptionWithViolations } from '../../utils/violationParser';
-import { isITIssue } from '../../utils/reportingWorkflowEngine';
 import { isHtmlString, sanitizeRichHtml, stripHtmlToText } from '../../../../utils/richTextUtils';
 
 interface ReportPreviewIssueCardProps {
@@ -49,13 +48,13 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
             : '#64748B';
   const critTextColor = '#ffffff';
 
-  const narrative = item.issueNarrative || item.description || item.originalIssue || item.issue || '';
+  const narrative =
+    item.issueNarrative !== undefined || item.description !== undefined
+      ? item.issueNarrative || item.description || item.issue || ''
+      : item.originalIssue || item.issue || '';
   const parsedViolations = parseDescriptionWithViolations(narrative);
 
-  const resolvedFunction =
-    item.accountableFunction ||
-    item.function ||
-    (isITIssue(item) ? 'IT' : 'FinOps');
+  const resolvedFunction = item.accountableFunction || '—';
 
   const resolvedIssueCauseType = item.rootCauseType || item.issueCauseType || '—';
   const resolvedRecommendation = item.recommendation || item.recommendationDetails || '';
@@ -305,7 +304,7 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
               <div style={{ fontWeight: 700, fontSize: '11px', color: '#000000', marginBottom: '3px' }}>
                 Management Response:
               </div>
-              {renderPreviewBody(resolvedBizResponse, 'Pending formal business response')}
+              {renderPreviewBody(resolvedBizResponse, '—')}
             </td>
           </tr>
 

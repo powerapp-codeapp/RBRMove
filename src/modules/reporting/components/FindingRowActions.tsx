@@ -28,7 +28,7 @@ export const FindingRowActions: React.FC<FindingRowActionsProps> = ({
     >
       {!editable ? (
         /* Read-only row: View replaces Edit, while Workflow and Track Changes remain visible */
-        <SharedTooltip title="View Issue in Studio (Read-Only)" placement="top">
+        <SharedTooltip title="View Issue" placement="top">
           <SharedButton
             variant="secondary"
             size="small"
@@ -39,14 +39,14 @@ export const FindingRowActions: React.FC<FindingRowActionsProps> = ({
               fontSize: 'var(--type-caption-size, 11px)',
               fontWeight: 700,
             }}
-            aria-label="View Issue in Studio (Read-Only)"
+            aria-label="View Issue"
           >
             View
           </SharedButton>
         </SharedTooltip>
       ) : (
         /* Editable row: Edit */
-        <SharedTooltip title="Edit Issue in Studio" placement="top">
+        <SharedTooltip title="Edit Issue" placement="top">
           <SharedButton
             variant="outline"
             size="small"
@@ -57,7 +57,7 @@ export const FindingRowActions: React.FC<FindingRowActionsProps> = ({
               fontSize: 'var(--type-caption-size, 11px)',
               fontWeight: 700,
             }}
-            aria-label="Edit Issue in Studio"
+            aria-label="Edit Issue"
           >
             Edit
           </SharedButton>
@@ -65,7 +65,7 @@ export const FindingRowActions: React.FC<FindingRowActionsProps> = ({
       )}
 
       {/* 2. Workflow (Always visible on all rows) */}
-      <SharedTooltip title="View Workflow Pipeline" placement="top">
+      <SharedTooltip title="View Workflow" placement="top">
         <SharedButton
           variant="secondary"
           size="small"
@@ -76,14 +76,14 @@ export const FindingRowActions: React.FC<FindingRowActionsProps> = ({
             fontSize: 'var(--type-caption-size, 11px)',
             fontWeight: 700,
           }}
-          aria-label="View Workflow Pipeline"
+          aria-label="View Workflow"
         >
           Workflow
         </SharedButton>
       </SharedTooltip>
 
       {/* 3. Track Changes (Always visible on all rows) */}
-      <SharedTooltip title="Track Changes & Event History" placement="top">
+      <SharedTooltip title="View Track Changes" placement="top">
         <SharedButton
           variant="secondary"
           size="small"
@@ -94,7 +94,7 @@ export const FindingRowActions: React.FC<FindingRowActionsProps> = ({
             fontSize: 'var(--type-caption-size, 11px)',
             fontWeight: 700,
           }}
-          aria-label="Track Changes & Event History"
+          aria-label="View Track Changes"
         >
           Track Changes
         </SharedButton>

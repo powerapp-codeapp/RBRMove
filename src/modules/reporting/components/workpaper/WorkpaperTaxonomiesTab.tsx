@@ -25,7 +25,10 @@ interface WorkpaperTaxonomiesTabProps {
   impactedSectorOptions: { value: string; label: string }[];
   impactedMrcOptions: { value: string; label: string }[];
   systemUsers: { value: string; label: string; email?: string }[];
+  isUsersLoading?: boolean;
+  onSearchUsers?: (query: string, reason?: string) => void;
   onFieldChange: (field: keyof Issue, value: any) => void;
+  onFieldsPatch?: (patch: Partial<Issue>) => void;
   renderCommentTrigger: (fieldKey: string, fieldLabel: string) => React.ReactNode;
   canAddBizOnBehalf?: boolean;
   onOpenBizOnBehalf?: () => void;
@@ -50,7 +53,10 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
   impactedSectorOptions,
   impactedMrcOptions,
   systemUsers,
+  isUsersLoading = false,
+  onSearchUsers,
   onFieldChange,
+  onFieldsPatch,
   renderCommentTrigger,
   canAddBizOnBehalf = true,
   onOpenBizOnBehalf,
@@ -70,19 +76,30 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
     return null;
   }, [systemUsers, issue.primaryBusinessOwnerId, issue.businessContactId, issue.accountableContact, issue.primaryBusinessOwnerName, issue.businessContactName]);
 
-  const supportingContactIds = React.useMemo(() => {
-    if (Array.isArray(issue.secondaryBusinessOwnerIds) && issue.secondaryBusinessOwnerIds.length > 0) {
-      return issue.secondaryBusinessOwnerIds;
-    }
-    return [];
-  }, [issue.secondaryBusinessOwnerIds]);
-
   const findingOwnerIds = React.useMemo(() => {
     if (Array.isArray(issue.findingOwners) && issue.findingOwners.length > 0) {
       return issue.findingOwners.map((o) => o.ownerId || o.id).filter(Boolean);
     }
     return [];
   }, [issue.findingOwners]);
+
+  const supportingContactIds = React.useMemo(() => {
+    if (issue.secondaryBusinessOwnerIds !== undefined) {
+      return issue.secondaryBusinessOwnerIds;
+    }
+    return findingOwnerIds;
+  }, [issue.secondaryBusinessOwnerIds, findingOwnerIds]);
+
+  const patchFields = React.useCallback(
+    (patch: Partial<Issue>) => {
+      if (onFieldsPatch) {
+        onFieldsPatch(patch);
+      } else {
+        Object.entries(patch).forEach(([k, v]) => onFieldChange(k as keyof Issue, v));
+      }
+    },
+    [onFieldsPatch, onFieldChange]
+  );
 
   const hasBizResponse = Boolean(issue.businessManagementResponse || issue.managementResponse);
 
@@ -110,14 +127,25 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
         label="Accountable contact"
         value={selectedAccountableContact}
         onChange={(option) => {
-          onFieldChange('primaryBusinessOwnerId', option?.value || '');
-          onFieldChange('accountableContact', option?.label || '');
-          onFieldChange('primaryBusinessOwnerName', option?.label || '');
-          onFieldChange('businessContactName', option?.label || '');
+          const contactPatch: Partial<Issue> = {
+            primaryBusinessOwnerId: option?.value || '',
+            accountableContact: option?.label || '',
+            primaryBusinessOwnerName: option?.label || '',
+            businessContactName: option?.label || '',
+          };
+          if (onFieldsPatch) {
+            onFieldsPatch(contactPatch);
+          } else {
+            onFieldChange('primaryBusinessOwnerId', contactPatch.primaryBusinessOwnerId);
+          }
         }}
+        onInputChange={(val, reason) => onSearchUsers?.(val, reason)}
+        loading={isUsersLoading}
+        loadingText="Searching contacts..."
         options={systemUsers}
         getOptionLabel={(option) => option.label || ''}
-        placeholder="Search network ID, email, or name..."
+        isOptionEqualToValue={(option, val) => option.value === val.value}
+        placeholder="Search by name or email..."
         disabled={isFieldDisabled}
       />
 
@@ -126,9 +154,12 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
         label="Supporting Contact(s)"
         value={supportingContactIds}
         onChange={(vals) => onFieldChange('secondaryBusinessOwnerIds', vals)}
+        onInputChange={(val, reason) => onSearchUsers?.(val, reason)}
+        loading={isUsersLoading}
+        loadingText="Searching contacts..."
         options={systemUsers}
         disabled={isFieldDisabled}
-        placeholder="Select Supporting Contact(s)..."
+        placeholder="Search Supporting Contact(s) by name or email..."
       />
 
       {/* 4. On-Behalf Management Response Trigger Card (hidden for Staff / read-only personas) */}
@@ -255,8 +286,7 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
           label="Issue/ Finding Cause type"
           value={issue.rootCauseType || issue.issueCauseType || ''}
           onChange={(val) => {
-            onFieldChange('rootCauseType', val);
-            onFieldChange('issueCauseType', val);
+            patchFields({ rootCauseType: val, issueCauseType: val });
           }}
           options={rootCauseTypeOptions}
           disabled={isFieldDisabled}
@@ -293,8 +323,7 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
           label="Area"
           value={issue.processArea || issue.accountableProcessArea || ''}
           onChange={(val) => {
-            onFieldChange('processArea', val);
-            onFieldChange('accountableProcessArea', val);
+            patchFields({ processArea: val, accountableProcessArea: val });
           }}
           options={processAreaOptions}
           disabled={isFieldDisabled}
@@ -430,8 +459,7 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
           type="date"
           value={issue.initialAgreedRemediationDate || issue.agreedRemediationDate || issue.remediationTargetDate || ''}
           onChange={(val) => {
-            onFieldChange('initialAgreedRemediationDate', val);
-            onFieldChange('agreedRemediationDate', val);
+            patchFields({ initialAgreedRemediationDate: val, agreedRemediationDate: val });
           }}
           disabled={isFieldDisabled}
           extraHeaderActions={renderCommentTrigger('agreedRemediationDate', 'Initial agreed remediation date')}

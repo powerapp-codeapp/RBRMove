@@ -164,7 +164,7 @@ export const CreateIssueCompactDialog: React.FC<CreateIssueCompactDialogProps> =
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0px' }}>
                 <h2 style={{ fontSize: '14.5px', fontWeight: 800, color: '#0F172A', margin: 0, lineHeight: 1.25 }}>
-                  Add Audit Finding
+                  Add Issue
                 </h2>
                 <span style={{ fontSize: '11px', color: '#64748B', fontWeight: 600, lineHeight: 1.25 }}>
                   {resolvedEngagementName}

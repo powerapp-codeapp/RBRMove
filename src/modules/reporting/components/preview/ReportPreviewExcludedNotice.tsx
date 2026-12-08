@@ -4,10 +4,12 @@ import { SharedButton } from '../../../../components/shared/buttons/SharedButton
 
 interface ReportPreviewExcludedNoticeProps {
   onIncludeIssue: () => void;
+  excludedBy?: string | null;
 }
 
 export const ReportPreviewExcludedNotice: React.FC<ReportPreviewExcludedNoticeProps> = ({
   onIncludeIssue,
+  excludedBy,
 }) => {
   return (
     <div
@@ -23,13 +25,19 @@ export const ReportPreviewExcludedNotice: React.FC<ReportPreviewExcludedNoticePr
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: '8px',
+        flexWrap: 'wrap',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-        <Ban style={{ width: '15px', height: '15px', color: '#64748B' }} />
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+        <Ban style={{ width: '15px', height: '15px', color: '#64748B', flexShrink: 0 }} />
         <span>
-          <strong>Notice:</strong> This issue is currently <strong>Excluded</strong> and
-          omitted from the final generated report findings.
+          <strong>Notice:</strong> This issue is currently <strong>Excluded</strong>
+          {excludedBy ? (
+            <>
+              {' '}by <strong>{excludedBy}</strong>
+            </>
+          ) : null}{' '}
+          and omitted from the final generated report findings.
         </span>
       </div>
       <SharedButton

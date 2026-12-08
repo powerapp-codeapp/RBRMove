@@ -111,6 +111,8 @@ export interface IssueAdditionalFieldsState {
 
   // Options & Lookups
   systemUsers: Array<{ value: string; label: string; email?: string }>;
+  isUsersLoading?: boolean;
+  onSearchUsers?: (query: string, reason?: string) => void;
 }
 
 export interface IssueAdditionalFieldsSectionProps {
@@ -153,9 +155,13 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
         label="Accountable contact"
         value={selectedAccountableContact}
         onChange={(option) => state.setAccountableContact(option?.value || '')}
+        onInputChange={(val, reason) => state.onSearchUsers?.(val, reason)}
+        loading={state.isUsersLoading}
+        loadingText="Searching contacts..."
         options={state.systemUsers}
         getOptionLabel={(option) => option.label || ''}
-        placeholder="Search network ID, email, or name..."
+        isOptionEqualToValue={(option, val) => option.value === val.value}
+        placeholder="Search by name or email..."
       />
 
       {/* 3. Supporting Contact(s) */}
@@ -163,8 +169,11 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
         label="Supporting Contact(s)"
         value={state.supportingContacts}
         onChange={(vals) => state.setSupportingContacts(vals)}
+        onInputChange={(val, reason) => state.onSearchUsers?.(val, reason)}
+        loading={state.isUsersLoading}
+        loadingText="Searching contacts..."
         options={state.systemUsers}
-        placeholder="Select Supporting Contact(s)..."
+        placeholder="Search Supporting Contact(s) by name or email..."
       />
 
       {/* 4. On-Behalf Management Response (hidden for Staff role; opens shared dialog) */}

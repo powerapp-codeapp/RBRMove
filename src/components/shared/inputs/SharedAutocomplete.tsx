@@ -17,7 +17,7 @@ export interface SharedAutocompleteProps<T> {
   options: readonly T[];
   placeholder?: string;
   inputValue?: string;
-  onInputChange?: (inputValue: string) => void;
+  onInputChange?: (inputValue: string, reason?: string) => void;
   getOptionLabel?: (option: T) => string;
   isOptionEqualToValue?: (option: T, value: T) => boolean;
   renderOption?: AutocompleteProps<T, false, boolean, false>['renderOption'];
@@ -119,18 +119,30 @@ export function SharedAutocomplete<T>({
             onChange(newValue);
           }}
           inputValue={inputValue}
-          onInputChange={(_event, newInputValue) => {
+          onInputChange={(_event, newInputValue, reason) => {
             if (onInputChange) {
-              onInputChange(newInputValue);
+              onInputChange(newInputValue, reason);
             }
           }}
           getOptionLabel={getOptionLabel}
           isOptionEqualToValue={isOptionEqualToValue}
-          disabled={disabled || loading}
+          disabled={disabled}
           readOnly={readOnly}
           loading={loading}
           disableClearable={!clearable}
-          filterOptions={filterOptions}
+          filterOptions={
+            filterOptions ||
+            ((opts, state) => {
+              const q = (state.inputValue || '').trim().toLowerCase();
+              if (!q) return opts as T[];
+              return (opts as T[]).filter((option) => {
+                const label = getOptionLabel(option).toLowerCase();
+                const email = String((option as any)?.email || '').toLowerCase();
+                const networkId = String((option as any)?.networkId || '').toLowerCase();
+                return label.includes(q) || email.includes(q) || networkId.includes(q);
+              });
+            })
+          }
           noOptionsText={noOptionsText}
           loadingText={loadingText}
           popupIcon={
@@ -145,6 +157,7 @@ export function SharedAutocomplete<T>({
             renderOption ||
             ((props, option, { selected }) => {
               const { key, ...liProps } = props;
+              const email = String((option as any)?.email || '').trim();
               return (
                 <li
                   key={key}
@@ -152,8 +165,18 @@ export function SharedAutocomplete<T>({
                   className={`px-3 py-2 text-sm cursor-pointer transition-colors ${
                     selected ? 'bg-blue-50 text-blue-700 font-medium' : 'text-slate-700 hover:bg-slate-100'
                   }`}
+                  style={{
+                    padding: '6px 12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'flex-start',
+                    gap: '1px',
+                  }}
                 >
-                  {getOptionLabel(option)}
+                  <span style={{ fontSize: '13px', lineHeight: 1.3 }}>{getOptionLabel(option)}</span>
+                  {email && (
+                    <span style={{ fontSize: '11px', color: '#64748B', lineHeight: 1.2 }}>{email}</span>
+                  )}
                 </li>
               );
             })
@@ -193,7 +216,12 @@ export function SharedAutocomplete<T>({
                   aria-describedby={errorMessage || helperText ? helperId : undefined}
                   aria-required={required}
                 />
-                {loading && <CircularProgress size={16} className="text-slate-400 shrink-0 mr-1" />}
+                {loading && (
+                  <CircularProgress
+                    size={14}
+                    style={{ color: '#000099', flexShrink: 0, marginRight: '4px' }}
+                  />
+                )}
                 {endAdornment}
               </div>
             );

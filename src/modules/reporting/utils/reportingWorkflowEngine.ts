@@ -1,4 +1,5 @@
 import { isIssueExcluded } from './issueOrdering';
+import { Iar_tmrolesesiar_rolename } from '../../../generated/models/Iar_tmrolesesModel';
 
 // ==============================================================================
 // Audit Workflow Engine & Data Resolver
@@ -87,6 +88,192 @@ export const formatUSDateTime = (dateTimeStr?: string): string => {
   return `${formattedDate}, ${formattedTime}`;
 };
 
+const buildOwnerInitials = (name: string): string => {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'U';
+  return parts.map((p) => p[0]).join('').slice(0, 2).toUpperCase();
+};
+
+const getAssigneeKey = (a: { email?: string; id?: string; displayName?: string; name?: string }): string =>
+  (a.email || a.id || a.displayName || a.name || '').toLowerCase().trim();
+
+const dedupeOwnerAssignees = (list: EngagementAssignee[]): EngagementAssignee[] => {
+  const map = new Map<string, EngagementAssignee>();
+  for (const item of list) {
+    const key = getAssigneeKey(item);
+    if (!key) continue;
+    if (!map.has(key)) {
+      map.set(key, item);
+    }
+  }
+  const all = Array.from(map.values());
+  const namedOnly = all.filter((a) => (a.displayName || a.name || '').toLowerCase() !== 'unassigned');
+  return namedOnly.length > 0 ? namedOnly : all;
+};
+
+export const resolveIssueStageRole = (iss: any): {
+  queueRoleLabel: string;
+  baseRole: string;
+  isCompleted: boolean;
+  issueDomain: 'IT' | 'FinOps';
+} => {
+  const s = (iss?.status || '').toLowerCase().trim();
+  const lvl = (iss?.currentLevel || '').toLowerCase().trim();
+  const isCompleted =
+    isIssueExcluded(iss) ||
+    s === 'completed' ||
+    s === 'signed off' ||
+    lvl.includes('signed off') ||
+    lvl.includes('completed');
+  const issueDomain: 'IT' | 'FinOps' = isITIssue(iss) ? 'IT' : 'FinOps';
+
+  if (s.includes('vp') || lvl.includes('vp')) {
+    return { queueRoleLabel: 'Vice President', baseRole: 'vp', isCompleted, issueDomain };
+  }
+  if (s.includes('ready for director') || lvl.includes('ready for director')) {
+    return { queueRoleLabel: 'Manager', baseRole: 'manager', isCompleted, issueDomain };
+  }
+  if (s.includes('director') || lvl.includes('director')) {
+    return { queueRoleLabel: 'Director', baseRole: 'director', isCompleted, issueDomain };
+  }
+  if (s.includes('business') || lvl.includes('business') || s.includes('auditee')) {
+    return { queueRoleLabel: 'Business Contact', baseRole: 'primary-business-contact', isCompleted, issueDomain };
+  }
+  if (s.includes('manager') || lvl.includes('manager') || s.includes('mgr')) {
+    return { queueRoleLabel: 'Manager', baseRole: 'manager', isCompleted, issueDomain };
+  }
+  if (s.includes('tc') || lvl.includes('tc') || s.includes('coordinator')) {
+    return { queueRoleLabel: 'Team Coordinator', baseRole: 'team-coordinator', isCompleted, issueDomain };
+  }
+  return { queueRoleLabel: 'Staff', baseRole: 'auditor', isCompleted, issueDomain };
+};
+
+export const resolveActiveIssueOwner = (
+  iss: any,
+  job: any,
+  precomputedAssignees?: EngagementAssignee[]
+): EngagementAssignee | null => {
+  if (!iss) return null;
+  const { baseRole, isCompleted, issueDomain } = resolveIssueStageRole(iss);
+  if (isCompleted) return null;
+
+  const assignees = precomputedAssignees ?? getEngagementAssignees(job);
+  const findMatchingAssigneeByName = (nameVal: string): EngagementAssignee | undefined => {
+    const clean = nameVal.toLowerCase().trim();
+    if (!clean) return undefined;
+    return assignees.find(
+      (a) =>
+        (a.displayName && a.displayName.toLowerCase().trim() === clean) ||
+        (a.name && a.name.toLowerCase().trim() === clean)
+    );
+  };
+
+  const explicitOwnerRaw = String(iss.currentOwner || iss.owner || '').trim();
+  const hasExplicitOwner =
+    Boolean(explicitOwnerRaw) &&
+    explicitOwnerRaw.toLowerCase() !== 'unassigned' &&
+    explicitOwnerRaw !== '-';
+
+  const inferredDomainPrefix = issueDomain === 'IT' ? 'IT' : 'FIN';
+  const inferredRoleAbbrMap: Record<string, string> = {
+    auditor:
+      issueDomain === 'IT'
+        ? Iar_tmrolesesiar_rolename[828900000]
+        : Iar_tmrolesesiar_rolename[828900001],
+    'team-coordinator':
+      issueDomain === 'IT'
+        ? Iar_tmrolesesiar_rolename[828900002]
+        : Iar_tmrolesesiar_rolename[828900003],
+    manager:
+      issueDomain === 'IT'
+        ? Iar_tmrolesesiar_rolename[828900004]
+        : Iar_tmrolesesiar_rolename[828900005],
+    director:
+      issueDomain === 'IT'
+        ? Iar_tmrolesesiar_rolename[828900006]
+        : Iar_tmrolesesiar_rolename[828900007],
+    vp:
+      issueDomain === 'IT'
+        ? Iar_tmrolesesiar_rolename[828900008]
+        : Iar_tmrolesesiar_rolename[828900009],
+    'primary-business-contact': 'BIZ',
+  };
+
+  if (baseRole === 'primary-business-contact') {
+    const bizName = String(
+      iss.primaryBusinessOwnerName ||
+        iss.primaryContact ||
+        iss.accountableContact ||
+        iss.businessContactName ||
+        (hasExplicitOwner ? explicitOwnerRaw : '')
+    ).trim();
+    if (bizName && bizName.toLowerCase() !== 'unassigned') {
+      return {
+        id: iss.primaryBusinessOwnerId || bizName,
+        name: bizName,
+        displayName: bizName,
+        email: iss.primaryBusinessOwnerEmail || '',
+        initials: buildOwnerInitials(bizName),
+        roleId: 'business-contact',
+        roleName: 'Primary Business Contact',
+        roleAbbr: 'BIZ',
+      };
+    }
+  }
+
+  if (hasExplicitOwner) {
+    const matched = findMatchingAssigneeByName(explicitOwnerRaw);
+    if (matched) return matched;
+    return {
+      id: explicitOwnerRaw,
+      name: explicitOwnerRaw,
+      displayName: explicitOwnerRaw,
+      email: '',
+      initials: buildOwnerInitials(explicitOwnerRaw),
+      roleId: baseRole,
+      roleName: baseRole,
+      roleAbbr: inferredRoleAbbrMap[baseRole] || `${inferredDomainPrefix} Staff`,
+    };
+  }
+
+  const domainMatch = assignees.find((a) => {
+    const details = getRoleDetails(a.roleId || a.roleName);
+    return details.baseRole === baseRole && details.domain === issueDomain;
+  });
+  const roleMatch =
+    domainMatch ||
+    assignees.find((a) => getRoleDetails(a.roleId || a.roleName).baseRole === baseRole);
+
+  if (roleMatch) return roleMatch;
+
+  if (baseRole === 'auditor' && iss.createdBy && String(iss.createdBy).trim()) {
+    const creator = String(iss.createdBy).trim();
+    const matchedCreator = findMatchingAssigneeByName(creator);
+    if (matchedCreator) return matchedCreator;
+    return {
+      id: creator,
+      name: creator,
+      displayName: creator,
+      email: '',
+      initials: buildOwnerInitials(creator),
+      roleId: baseRole,
+      roleName: `${inferredDomainPrefix} Staff`,
+      roleAbbr: `${inferredDomainPrefix} Staff`,
+    };
+  }
+
+  return {
+    id: '',
+    name: 'Unassigned',
+    displayName: 'Unassigned',
+    email: '',
+    initials: 'U',
+    roleId: baseRole,
+    roleName: 'Unassigned',
+    roleAbbr: '',
+  };
+};
+
 export const getEngagementWorkflowState = (job: any) => {
   if (!job) {
     return {
@@ -95,6 +282,7 @@ export const getEngagementWorkflowState = (job: any) => {
       queueList: ['Staff'],
       queueVariant: 'staff',
       owners: ['Unassigned'],
+      ownerAssignees: [] as EngagementAssignee[],
       ownerText: 'Unassigned',
       ownersByRole: { Staff: ['Unassigned'] } as Record<string, string[]>,
       isPendingBusiness: false,
@@ -184,17 +372,50 @@ export const getEngagementWorkflowState = (job: any) => {
   if (vpUsers.length === 0) vpUsers = getUsersByEngagementAndRole(jobId, 'it-vp').concat(getUsersByEngagementAndRole(jobId, 'finops-vp'));
   if (bizUsers.length === 0) bizUsers = getUsersByEngagementAndRole(jobId, 'business-contact');
 
-  // Assigned fallback names from real Dataverse users on the job
-  const assignedFallback = (Array.isArray(job.assignedUsers) && job.assignedUsers.length > 0)
-    ? job.assignedUsers.map((u: any) => u.displayName || u.name)
-    : (job.leadOwner ? [job.leadOwner] : []);
+  const toEngagementAssignees = (rawList: any[], fallbackBaseRole: string): EngagementAssignee[] => {
+    const fallbackAbbrMap: Record<string, string> = {
+      auditor: Iar_tmrolesesiar_rolename[828900000],
+      'team-coordinator': Iar_tmrolesesiar_rolename[828900002],
+      manager: Iar_tmrolesesiar_rolename[828900004],
+      director: Iar_tmrolesesiar_rolename[828900006],
+      vp: Iar_tmrolesesiar_rolename[828900008],
+      'primary-business-contact': 'BIZ',
+    };
+    const results: EngagementAssignee[] = [];
+    for (const u of rawList) {
+      const displayName = String(u?.displayName || u?.name || '').trim();
+      if (!displayName) continue;
+      const roleId = String(u?.roleId || u?.roleName || fallbackBaseRole);
+      const roleName = String(u?.roleName || fallbackBaseRole);
+      const matched = allAssignees.find(
+        (a) =>
+          (u?.email && a.email && u.email.toLowerCase().trim() === a.email.toLowerCase().trim()) ||
+          a.displayName.toLowerCase().trim() === displayName.toLowerCase()
+      );
+      results.push(
+        matched || {
+          id: String(u?.id || displayName),
+          name: displayName,
+          displayName,
+          email: String(u?.email || ''),
+          initials: u?.initials || buildOwnerInitials(displayName),
+          roleId,
+          roleName,
+          roleAbbr: u?.roleAbbr || getRoleAbbreviation(roleId || roleName) || fallbackAbbrMap[fallbackBaseRole] || Iar_tmrolesesiar_rolename[828900000],
+        }
+      );
+    }
+    return dedupeOwnerAssignees(results);
+  };
 
-  const defaultStaff = staffUsers.length > 0 ? staffUsers.map((u: any) => u.displayName || u.name) : (assignedFallback.length > 0 ? assignedFallback : ['Unassigned']);
-  const defaultTC = tcUsers.length > 0 ? tcUsers.map((u: any) => u.displayName || u.name) : (assignedFallback.length > 0 ? assignedFallback : ['Unassigned']);
-  const defaultMgr = mgrUsers.length > 0 ? mgrUsers.map((u: any) => u.displayName || u.name) : (assignedFallback.length > 0 ? assignedFallback : ['Unassigned']);
-  const defaultDir = dirUsers.length > 0 ? dirUsers.map((u: any) => u.displayName || u.name) : (assignedFallback.length > 0 ? assignedFallback : ['Unassigned']);
-  const defaultVP = vpUsers.length > 0 ? vpUsers.map((u: any) => u.displayName || u.name) : (assignedFallback.length > 0 ? assignedFallback : ['Unassigned']);
-  const defaultBiz = bizUsers.length > 0 ? bizUsers.map((u: any) => u.displayName || u.name) : (assignedFallback.length > 0 ? assignedFallback : ['Unassigned']);
+  const allAssignees = getEngagementAssignees(job);
+  const staffAssignees = toEngagementAssignees(staffUsers, 'auditor');
+  const dirAssignees = toEngagementAssignees(dirUsers, 'director');
+  const mgrAssignees = toEngagementAssignees(mgrUsers, 'manager');
+  const vpAssignees = toEngagementAssignees(vpUsers, 'vp');
+
+  const defaultStaff = staffAssignees.length > 0 ? staffAssignees.map((u) => u.displayName) : ['Unassigned'];
+  const defaultDir = dirAssignees.length > 0 ? dirAssignees.map((u) => u.displayName) : ['Unassigned'];
 
   // Rule A: Completed -> Closed / Finalized
   if (status === ENGAGEMENT_STATUS.COMPLETED) {
@@ -204,6 +425,7 @@ export const getEngagementWorkflowState = (job: any) => {
       queueList: ['Closed'],
       queueVariant: 'completed',
       owners: [],
+      ownerAssignees: [] as EngagementAssignee[],
       ownerText: '',
       ownersByRole: {},
       isPendingBusiness: false,
@@ -219,6 +441,7 @@ export const getEngagementWorkflowState = (job: any) => {
       queueList: ['Executive Report'],
       queueVariant: 'audit-completed',
       owners: defaultDir,
+      ownerAssignees: dirAssignees,
       ownerText: defaultDir.join(', '),
       ownersByRole: { Director: defaultDir },
       isPendingBusiness: false,
@@ -234,6 +457,7 @@ export const getEngagementWorkflowState = (job: any) => {
       queueList: ['Executive Report'],
       queueVariant: 'exec-inprogress',
       owners: defaultDir,
+      ownerAssignees: dirAssignees,
       ownerText: defaultDir.join(', '),
       ownersByRole: { Director: defaultDir },
       isPendingBusiness: false,
@@ -249,6 +473,7 @@ export const getEngagementWorkflowState = (job: any) => {
       queueList: ['Staff'],
       queueVariant: 'staff',
       owners: defaultStaff,
+      ownerAssignees: staffAssignees,
       ownerText: defaultStaff.join(', '),
       ownersByRole: { Staff: defaultStaff },
       isPendingBusiness: false,
@@ -263,6 +488,7 @@ export const getEngagementWorkflowState = (job: any) => {
       queueList: ['Staff'],
       queueVariant: 'staff',
       owners: defaultStaff,
+      ownerAssignees: staffAssignees,
       ownerText: defaultStaff.join(', '),
       ownersByRole: { Staff: defaultStaff },
       isPendingBusiness: false,
@@ -273,14 +499,22 @@ export const getEngagementWorkflowState = (job: any) => {
   // Rule C: Report-Level Executive Review Gates (VP & Director)
   const isAllVP = engIssues.length > 0 && engIssues.every((iss: any) => (iss.status || '').toLowerCase().includes('vp'));
   if (isAllVP) {
+    const issueVpOwners = dedupeOwnerAssignees(
+      engIssues
+        .map((iss: any) => resolveActiveIssueOwner(iss, job, allAssignees))
+        .filter((o: EngagementAssignee | null): o is EngagementAssignee => Boolean(o))
+    );
+    const activeVpOwners = issueVpOwners.length > 0 ? issueVpOwners : vpAssignees;
+    const activeVpNames = activeVpOwners.length > 0 ? activeVpOwners.map((o) => o.displayName) : ['Unassigned'];
     return {
       status,
       queue: 'Vice President',
       queueList: ['Vice President'],
       queueVariant: 'vp',
-      owners: defaultVP,
-      ownerText: defaultVP.join(', '),
-      ownersByRole: { 'Vice President': defaultVP },
+      owners: activeVpNames,
+      ownerAssignees: activeVpOwners,
+      ownerText: activeVpNames.join(', '),
+      ownersByRole: { 'Vice President': activeVpNames },
       isPendingBusiness: false,
       issuesCount: engIssues.length
     };
@@ -291,67 +525,74 @@ export const getEngagementWorkflowState = (job: any) => {
     return s.includes('pending director') || (s.includes('director') && !s.includes('ready'));
   });
   if (isAllDirector) {
+    const issueDirOwners = dedupeOwnerAssignees(
+      engIssues
+        .map((iss: any) => resolveActiveIssueOwner(iss, job, allAssignees))
+        .filter((o: EngagementAssignee | null): o is EngagementAssignee => Boolean(o))
+    );
+    const activeDirOwners = issueDirOwners.length > 0 ? issueDirOwners : dirAssignees;
+    const activeDirNames = activeDirOwners.length > 0 ? activeDirOwners.map((o) => o.displayName) : ['Unassigned'];
     return {
       status,
       queue: 'Director',
       queueList: ['Director'],
       queueVariant: 'director',
-      owners: defaultDir,
-      ownerText: defaultDir.join(', '),
-      ownersByRole: { Director: defaultDir },
+      owners: activeDirNames,
+      ownerAssignees: activeDirOwners,
+      ownerText: activeDirNames.join(', '),
+      ownersByRole: { Director: activeDirNames },
       isPendingBusiness: false,
       issuesCount: engIssues.length
     };
   }
 
-  // Rule E: Pre-Director Distributed Issue Workflow
-  const ROLE_ORDER = ['Staff', 'Team Coordinator', 'Manager', 'Business Contact'];
+  // Rule E: Pre-Director Distributed Issue Workflow (owners derived strictly from active open issues)
+  const ROLE_ORDER = ['Staff', 'Team Coordinator', 'Manager', 'Business Contact', 'Director', 'Vice President'];
   const activeRolesSet = new Set<string>();
-  const bizContactNames: string[] = [];
+  const roleOwnersMap: Record<string, EngagementAssignee[]> = {};
+  const allOpenIssueOwners: EngagementAssignee[] = [];
 
   engIssues.forEach((iss: any) => {
     const s = ((iss.status || '') + ' ' + (iss.currentLevel || '')).toLowerCase();
-    if (s === 'completed' || s.includes('waiting other') || s.includes('waiting on other')) {
+    const { queueRoleLabel, isCompleted } = resolveIssueStageRole(iss);
+    if (isCompleted) return;
+
+    const ownerObj = resolveActiveIssueOwner(iss, job, allAssignees);
+    if (ownerObj) {
+      allOpenIssueOwners.push(ownerObj);
+    }
+
+    if (s.includes('waiting other') || s.includes('waiting on other')) {
       return;
     }
-    if (s.includes('business') || s.includes('auditee')) {
-      activeRolesSet.add('Business Contact');
-      const contact = iss.accountableContact || iss.primaryContact;
-      if (contact) bizContactNames.push(contact);
-    } else if (s.includes('ready for director') || s.includes('manager') || s.includes('mgr')) {
-      activeRolesSet.add('Manager');
-    } else if (s.includes('tc') || s.includes('team coordinator') || s.includes('coordinator')) {
-      activeRolesSet.add('Team Coordinator');
-    } else {
-      activeRolesSet.add('Staff');
+
+    activeRolesSet.add(queueRoleLabel);
+    if (ownerObj) {
+      if (!roleOwnersMap[queueRoleLabel]) {
+        roleOwnersMap[queueRoleLabel] = [];
+      }
+      roleOwnersMap[queueRoleLabel].push(ownerObj);
     }
   });
 
   if (activeRolesSet.size === 0) {
     activeRolesSet.add('Manager');
+    if (allOpenIssueOwners.length === 0 && mgrAssignees.length > 0) {
+      allOpenIssueOwners.push(...mgrAssignees);
+    }
   }
 
-  const queueList = ROLE_ORDER.filter(role => activeRolesSet.has(role));
+  const queueList = ROLE_ORDER.filter((role) => activeRolesSet.has(role));
   const queueText = queueList.join(', ');
 
-  const resolvedOwners: string[] = [];
+  const activeOwnerAssignees = dedupeOwnerAssignees(allOpenIssueOwners);
+  const resolvedOwners = activeOwnerAssignees.length > 0
+    ? activeOwnerAssignees.map((o) => o.displayName)
+    : ['Unassigned'];
   const ownersByRole: Record<string, string[]> = {};
-
-  queueList.forEach(role => {
-    let roleOwners: string[] = [];
-    if (role === 'Staff') roleOwners = defaultStaff;
-    else if (role === 'Team Coordinator') roleOwners = defaultTC;
-    else if (role === 'Manager') roleOwners = defaultMgr;
-    else if (role === 'Business Contact') {
-      roleOwners = bizContactNames.length > 0 ? Array.from(new Set(bizContactNames)) : defaultBiz;
-    }
-
-    ownersByRole[role] = roleOwners;
-    roleOwners.forEach(name => {
-      if (!resolvedOwners.includes(name)) {
-        resolvedOwners.push(name);
-      }
-    });
+  queueList.forEach((role) => {
+    const deduped = dedupeOwnerAssignees(roleOwnersMap[role] || []);
+    ownersByRole[role] = deduped.length > 0 ? deduped.map((o) => o.displayName) : ['Unassigned'];
   });
 
   const queueVariant = queueList.length === 1 ? queueList[0].toLowerCase().replace(' ', '-') : 'multi-role';
@@ -362,6 +603,7 @@ export const getEngagementWorkflowState = (job: any) => {
     queueList,
     queueVariant,
     owners: resolvedOwners,
+    ownerAssignees: activeOwnerAssignees,
     ownerText: resolvedOwners.join(', '),
     ownersByRole,
     isPendingBusiness: activeRolesSet.has('Business Contact'),
@@ -714,34 +956,53 @@ export interface EngagementAssignee {
 }
 
 export const getRoleAbbreviation = (roleIdOrName?: any): string => {
-  if (!roleIdOrName) return 'AUD';
+  if (roleIdOrName === undefined || roleIdOrName === null || roleIdOrName === '') {
+    return Iar_tmrolesesiar_rolename[828900000];
+  }
   const r = String(roleIdOrName).trim();
+
+  // Direct Dataverse Choice numeric value lookup (828900000..828900009)
+  const numericChoice = Number(r);
+  if (!Number.isNaN(numericChoice) && (Iar_tmrolesesiar_rolename as Record<number, string>)[numericChoice]) {
+    return (Iar_tmrolesesiar_rolename as Record<number, string>)[numericChoice];
+  }
+
   const rUpper = r.toUpperCase();
   const rLower = r.toLowerCase();
 
-  // 1. Direct Dataverse LogicKey & TM ID lookups
-  if (rUpper === 'ITS' || rUpper === 'TM-2' || rUpper === '1') return 'IT AUD';
-  if (rUpper === 'FIS' || rUpper === 'TM-3' || rUpper === '2') return 'FIN AUD';
-  if (rUpper === 'ITT' || rUpper === 'TM-4' || rUpper === '3') return 'IT TC';
-  if (rUpper === 'FIT' || rUpper === 'TM-5' || rUpper === '4') return 'FIN TC';
-  if (rUpper === 'ITM' || rUpper === 'TM-6' || rUpper === '5') return 'IT MGR';
-  if (rUpper === 'FIM' || rUpper === 'TM-7' || rUpper === '6') return 'FIN MGR';
-  if (rUpper === 'ITD' || rUpper === 'TM-8' || rUpper === '7') return 'IT DIR';
-  if (rUpper === 'FID' || rUpper === 'TM-9' || rUpper === '8') return 'FIN DIR';
-  if (rUpper === 'ITV' || rUpper === 'TM-10' || rUpper === '9') return 'IT VP';
-  if (rUpper === 'FVP' || rUpper === 'TM-12' || rUpper === '10') return 'FIN VP';
+  // 1. Direct Dataverse LogicKey & TM ID lookups -> Dataverse Choice labels (Iar_tmrolesesiar_rolename)
+  if (rUpper === 'ITS' || rUpper === 'TM-2' || rUpper === '1') return Iar_tmrolesesiar_rolename[828900000]; // IT Staff
+  if (rUpper === 'FIS' || rUpper === 'TM-3' || rUpper === '2') return Iar_tmrolesesiar_rolename[828900001]; // FIN Staff
+  if (rUpper === 'ITT' || rUpper === 'TM-4' || rUpper === '3') return Iar_tmrolesesiar_rolename[828900002]; // IT TC
+  if (rUpper === 'FIT' || rUpper === 'TM-5' || rUpper === '4') return Iar_tmrolesesiar_rolename[828900003]; // FIN TC
+  if (rUpper === 'ITM' || rUpper === 'TM-6' || rUpper === '5') return Iar_tmrolesesiar_rolename[828900004]; // IT MGR
+  if (rUpper === 'FIM' || rUpper === 'TM-7' || rUpper === '6') return Iar_tmrolesesiar_rolename[828900005]; // FIN MGR
+  if (rUpper === 'ITD' || rUpper === 'TM-8' || rUpper === '7') return Iar_tmrolesesiar_rolename[828900006]; // IT DIR
+  if (rUpper === 'FID' || rUpper === 'TM-9' || rUpper === '8') return Iar_tmrolesesiar_rolename[828900007]; // FIN DIR
+  if (rUpper === 'ITV' || rUpper === 'TM-10' || rUpper === '9') return Iar_tmrolesesiar_rolename[828900008]; // IT VP
+  if (rUpper === 'FVP' || rUpper === 'TM-12' || rUpper === '10') return Iar_tmrolesesiar_rolename[828900009]; // FIN VP
 
-  // 2. String-based matching
+  // 2. String-based matching -> Dataverse Choice labels
   const isFin = rLower.includes('fin') || rLower.includes('financial');
 
-  if (rLower.includes('vp') || rLower.includes('president')) return isFin ? 'FIN VP' : 'IT VP';
-  if (rLower.includes('director') || rLower.includes('dir')) return isFin ? 'FIN DIR' : 'IT DIR';
-  if (rLower.includes('manager') || rLower.includes('mgr')) return isFin ? 'FIN MGR' : 'IT MGR';
-  if (rLower.includes('coordinator') || rLower.includes('tc')) return isFin ? 'FIN TC' : 'IT TC';
-  if (rLower.includes('auditor') || rLower.includes('staff')) return isFin ? 'FIN AUD' : 'IT AUD';
+  if (rLower.includes('vp') || rLower.includes('president')) {
+    return isFin ? Iar_tmrolesesiar_rolename[828900009] : Iar_tmrolesesiar_rolename[828900008];
+  }
+  if (rLower.includes('director') || rLower.includes('dir')) {
+    return isFin ? Iar_tmrolesesiar_rolename[828900007] : Iar_tmrolesesiar_rolename[828900006];
+  }
+  if (rLower.includes('manager') || rLower.includes('mgr')) {
+    return isFin ? Iar_tmrolesesiar_rolename[828900005] : Iar_tmrolesesiar_rolename[828900004];
+  }
+  if (rLower.includes('coordinator') || rLower.includes('tc')) {
+    return isFin ? Iar_tmrolesesiar_rolename[828900003] : Iar_tmrolesesiar_rolename[828900002];
+  }
+  if (rLower.includes('auditor') || rLower.includes('staff')) {
+    return isFin ? Iar_tmrolesesiar_rolename[828900001] : Iar_tmrolesesiar_rolename[828900000];
+  }
   if (rLower.includes('business') || rLower.includes('contact') || rLower.includes('owner')) return 'BIZ';
 
-  return 'AUD';
+  return Iar_tmrolesesiar_rolename[828900000];
 };
 
 export const getEngagementAssignees = (job: any): EngagementAssignee[] => {
@@ -852,116 +1113,71 @@ export const getEngagementAssignees = (job: any): EngagementAssignee[] => {
 export const resolveEngagementQueueAvatars = (
   job: any,
   currentUser: { email?: string; userId?: string; name?: string; avatar?: string; role?: string },
-  auditTab: 'my-actions' | 'all-associated',
+  _auditTab: 'my-actions' | 'all-associated',
   workflowState: any
 ) => {
-  const allAssignees = getEngagementAssignees(job);
-
-  if (allAssignees.length === 0) {
-    const rawOwner = job?.leadOwner || '';
-    const defaultName = rawOwner || (auditTab === 'my-actions' ? (currentUser?.name || 'Unassigned') : 'Unassigned');
-    const defaultInitials = defaultName !== 'Unassigned'
-      ? defaultName.split(/\s+/).filter(Boolean).map((n: string) => n[0]).join('').slice(0, 2).toUpperCase()
-      : 'U';
-    const userRoleLabel = currentUser?.role && currentUser.role !== 'Global Audit Administrator' ? currentUser.role : '';
-    const defaultRoleAbbr =
-      defaultName !== 'Unassigned' && userRoleLabel ? getRoleAbbreviation(userRoleLabel) : '';
-
+  const wf = workflowState || getEngagementWorkflowState(job);
+  if (wf?.queue === 'Closed') {
     return {
       primaryUser: {
-        name: defaultName,
-        displayName: defaultName,
-        initials: defaultInitials,
-        roleAbbr: defaultRoleAbbr
+        name: '',
+        displayName: '',
+        initials: '',
+        roleAbbr: '',
       },
-      remainingAssignees: []
+      remainingAssignees: [],
+    };
+  }
+
+  const rawActiveOwners: EngagementAssignee[] = Array.isArray(wf?.ownerAssignees)
+    ? wf.ownerAssignees
+    : [];
+  const activeOwners = dedupeOwnerAssignees(rawActiveOwners).filter(
+    (a) => (a.displayName || a.name || '').toLowerCase() !== 'unassigned'
+  );
+
+  if (activeOwners.length === 0) {
+    return {
+      primaryUser: {
+        name: 'Unassigned',
+        displayName: 'Unassigned',
+        initials: 'U',
+        roleAbbr: '',
+      },
+      remainingAssignees: [],
     };
   }
 
   const currentEmail = (currentUser?.email || '').toLowerCase().trim();
-  const currentId = currentUser?.userId || '';
+  const currentId = String(currentUser?.userId || '').toLowerCase().replace(/[{}]/g, '').trim();
   const currentName = (currentUser?.name || '').toLowerCase().trim();
 
-  const userAssignee = allAssignees.find(a =>
-    (a.email && currentEmail && a.email.toLowerCase().trim() === currentEmail) ||
-    (a.id && currentId && a.id.toLowerCase().replace(/[{}]/g, '') === currentId.toLowerCase().replace(/[{}]/g, '')) ||
-    (a.name && currentName && a.name.toLowerCase().trim() === currentName)
-  );
-
-  const isUserInCurrentQueue = Boolean(
-    userAssignee && (() => {
-      const userRoleKey = userAssignee.roleId || userAssignee.roleName;
-      const { baseRole: assigneeBaseRole } = getRoleDetails(userRoleKey);
-      if ((job?.issuesList || []).some((iss: any) => isIssueNeedingUserAction(iss, userRoleKey))) {
-        return true;
-      }
-      if (workflowState?.status === ENGAGEMENT_STATUS.NOT_STARTED && assigneeBaseRole === 'auditor') {
-        return true;
-      }
-      return (workflowState?.queueList || []).some((qRole: string) => {
-        const qLower = qRole.toLowerCase();
-        if (qLower.includes('staff') || qLower.includes('auditor')) return assigneeBaseRole === 'auditor';
-        if (qLower.includes('coordinator') || qLower.includes('tc')) return assigneeBaseRole === 'team-coordinator';
-        if (qLower.includes('manager')) return assigneeBaseRole === 'manager';
-        if (qLower.includes('director')) return assigneeBaseRole === 'director';
-        if (qLower.includes('vp')) return assigneeBaseRole === 'vp';
-        if (qLower.includes('business')) return assigneeBaseRole === 'primary-business-contact';
-        return false;
-      });
-    })()
+  const matchingCurrentOwner = activeOwners.find(
+    (a) =>
+      (a.email && currentEmail && a.email.toLowerCase().trim() === currentEmail) ||
+      (a.id && currentId && a.id.toLowerCase().replace(/[{}]/g, '').trim() === currentId) ||
+      (a.name && currentName && a.name.toLowerCase().trim() === currentName) ||
+      (a.displayName && currentName && a.displayName.toLowerCase().trim() === currentName)
   );
 
   let primary: EngagementAssignee;
-
-  if (auditTab === 'my-actions') {
-    // "In the Audit Queue's 'My Action Audits' tab, the logged-in user is always the primary visible avatar."
-    if (userAssignee) {
-      primary = userAssignee;
-    } else {
-      const fallbackName = currentUser?.name || currentUser?.email || 'Unassigned';
-      const fallbackInitials =
-        currentUser?.avatar ||
-        fallbackName
-          .split(/\s+/)
-          .filter(Boolean)
-          .map((n: string) => n[0])
-          .join('')
-          .slice(0, 2)
-          .toUpperCase() ||
-        'U';
-      const userRoleLabel = currentUser?.role && currentUser.role !== 'Global Audit Administrator' ? currentUser.role : '';
-      primary = {
-        id: currentId,
-        name: fallbackName,
-        displayName: fallbackName,
-        email: currentEmail,
-        initials: fallbackInitials,
-        roleId: userRoleLabel,
-        roleName: userRoleLabel,
-        roleAbbr: userRoleLabel ? getRoleAbbreviation(userRoleLabel) : ''
-      };
-    }
+  if (matchingCurrentOwner) {
+    primary = matchingCurrentOwner;
   } else {
-    // "In 'All Associated', the logged-in user is shown if they are part of the current queue of any active issue, or otherwise the first assigned user alphabetically."
-    if (userAssignee && isUserInCurrentQueue) {
-      primary = userAssignee;
-    } else {
-      const sortedAlphabetical = [...allAssignees].sort((a, b) => a.displayName.localeCompare(b.displayName));
-      primary = sortedAlphabetical[0];
-    }
+    const sortedAlphabetical = [...activeOwners].sort((a, b) =>
+      a.displayName.localeCompare(b.displayName)
+    );
+    primary = sortedAlphabetical[0];
   }
 
-  // "The multi-user popover (+ more users) lists all assignees alphabetically with their role name appended in parentheses (e.g. Tamilselvan (IT MGR))."
-  const getAssigneeIdentityKey = (a: EngagementAssignee) =>
-    (a.email || a.id || a.name || '').toLowerCase().trim();
-  const primaryKey = getAssigneeIdentityKey(primary);
-  const remaining = allAssignees
-    .filter(a => getAssigneeIdentityKey(a) !== primaryKey)
+  const primaryKey = getAssigneeKey(primary);
+  const remaining = activeOwners
+    .filter((a) => getAssigneeKey(a) !== primaryKey)
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
 
   return {
     primaryUser: primary,
-    remainingAssignees: remaining
+    remainingAssignees: remaining,
   };
 };
 

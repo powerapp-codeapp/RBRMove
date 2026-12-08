@@ -129,6 +129,7 @@ export const AuditReportPreviewPane: React.FC<AuditReportPreviewPaneProps> = ({
                 <div>
                   <ReportPreviewExcludedNotice
                     onIncludeIssue={() => onIncludeIssue(selectedIssue.id)}
+                    excludedBy={selectedIssue.excludedBy || selectedIssue.lastEditedBy}
                   />
                   <div
                     style={{

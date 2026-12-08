@@ -32,6 +32,11 @@ import { StudioPaneSplitter } from '../components/StudioPaneSplitter';
 import { StudioDialogContainer } from '../components/StudioDialogContainer';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
 import { downloadAuditReportPdf } from '../utils/auditReportPdfGenerator';
+import {
+  isTbdRating,
+  isValidSubmissionRating,
+  TBD_RATING_SUBMISSION_ERROR,
+} from '../utils/workflowValidation';
 
 export const AuditReportStudioView: React.FC = () => {
   const {
@@ -343,9 +348,6 @@ export const AuditReportStudioView: React.FC = () => {
             ? targetContextIssueId
             : sequenced[0].id;
         setSelectedIssueId((prev) => prev || preferredId);
-        if (targetContextIssueId && preferredId === targetContextIssueId) {
-          setContextSelectedIssueId(null);
-        }
       }
     }
 
@@ -407,15 +409,14 @@ export const AuditReportStudioView: React.FC = () => {
     };
   }, [selectedEngagementId, activeEngagement?.id, currentUser?.userId, currentRole, refreshIssuesFromDataverse, sortAndSequenceIssues, setContextSelectedIssueId]);
 
-  // Honor explicit issue deep-link from EngagementContext (Audit Queue row Edit/View or Notification Drawer)
+  // Honor explicit issue deep-link or persisted route issue from EngagementContext
   useEffect(() => {
     if (contextSelectedIssueId && issues.some((i) => i.id === contextSelectedIssueId)) {
       const engId = selectedEngagementId || activeEngagement?.id || null;
       autoSelectedEngRef.current = engId;
       setSelectedIssueId(contextSelectedIssueId);
-      setContextSelectedIssueId(null);
     }
-  }, [contextSelectedIssueId, issues, selectedEngagementId, activeEngagement?.id, setContextSelectedIssueId]);
+  }, [contextSelectedIssueId, issues, selectedEngagementId, activeEngagement?.id]);
 
   // Load comments & audit logs for active issue and engagement
   useEffect(() => {
@@ -652,8 +653,9 @@ export const AuditReportStudioView: React.FC = () => {
         flushPendingIssueSave();
       }
       setSelectedIssueId(issueId);
+      setContextSelectedIssueId(issueId);
     },
-    [selectedIssueId, flushPendingIssueSave]
+    [selectedIssueId, flushPendingIssueSave, setContextSelectedIssueId]
   );
 
   // Reorder Handler: always accepts reorder, showing warning toast across criticalities or success toast within same bucket
@@ -731,6 +733,15 @@ export const AuditReportStudioView: React.FC = () => {
         reportRef: undefined,
         reportReference: undefined,
         workflowRemarks: reason,
+        excludedBy:
+          updated.excludedBy ||
+          engagementActorUser?.name ||
+          currentUser?.name ||
+          '',
+        lastEditedBy:
+          engagementActorUser?.name ||
+          currentUser?.name ||
+          target.lastEditedBy,
         excludedTimestamp: nowIso,
         excludedAt: new Date(nowIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         isLocked: false,
@@ -793,6 +804,7 @@ export const AuditReportStudioView: React.FC = () => {
         owner: updated.currentOwner || (target as any).owner,
         reportRef: newRefNumber,
         reportReference: newRefNumber,
+        excludedBy: null,
         excludedAt: null,
         excludedTimestamp: null,
         isLocked: false,
@@ -1067,6 +1079,8 @@ export const AuditReportStudioView: React.FC = () => {
               status: 'Pending Staff' as any,
               currentLevel: 'Pending Staff',
               currentOwner: nextOwnerName,
+              currentOwnerId: res?.currentOwnerId || (matchedStaffUser as any)?.systemUserId || matchedStaffUser?.userId || '',
+              currentOwnerEmail: res?.currentOwnerEmail || matchedStaffUser?.email || '',
               workflowRemarks: `Function re-assigned from ${currentFn} to ${nextFn} via "Mark Not My Function"; routed to Pending Staff (${nextOwnerName}).`,
               isLocked: false,
               lockedBy: null,
@@ -1113,6 +1127,8 @@ export const AuditReportStudioView: React.FC = () => {
               status: 'Pending Staff' as any,
               currentLevel: 'Pending Staff',
               currentOwner: fallbackStaffOwnerName,
+              currentOwnerId: (matchedStaffUser as any)?.systemUserId || matchedStaffUser?.userId || '',
+              currentOwnerEmail: matchedStaffUser?.email || '',
               isLocked: false,
               lockedBy: null,
               lockedAt: null,
@@ -1161,6 +1177,8 @@ export const AuditReportStudioView: React.FC = () => {
               ...item,
               status: updated.status,
               currentOwner: currentUser?.name || 'Reviewer',
+              currentOwnerId: currentUser?.userId || '',
+              currentOwnerEmail: currentUser?.email || '',
               workflowRemarks: reason,
               callbackReason: reason,
               callbackTimestamp: new Date().toISOString(),
@@ -1224,6 +1242,8 @@ export const AuditReportStudioView: React.FC = () => {
               ...item,
               status: updated.status,
               currentOwner: recipient.displayName || recipient.name,
+              currentOwnerId: (recipient as any).systemUserId || recipient.userId || recipient.id || '',
+              currentOwnerEmail: recipient.email || '',
               workflowRemarks: remarks,
               isLocked: false,
               lockedBy: null,
@@ -1299,6 +1319,15 @@ export const AuditReportStudioView: React.FC = () => {
       const assignedUsers = (activeEngagement as any)?.assignedUsers || [];
 
       if (isManagerWorkflowSubmission) {
+        if (!isValidSubmissionRating(selectedIssue.criticality)) {
+          setToastMessage({
+            message: isTbdRating(selectedIssue.criticality)
+              ? TBD_RATING_SUBMISSION_ERROR
+              : 'Please select a valid Rating before submitting the issue.',
+            severity: 'warning',
+          });
+          return;
+        }
         const result = await dataverseService.managerSubmitIssueWorkflow(
           selectedIssue.id,
           engId,
@@ -1365,6 +1394,8 @@ export const AuditReportStudioView: React.FC = () => {
               testProcedureCode: updated.testProcedureCode || item.testProcedureCode,
               status: targetStatus,
               currentOwner: updated.currentOwner || item.currentOwner,
+              currentOwnerId: (updated as any).currentOwnerId ?? (updated.currentOwner && updated.currentOwner !== item.currentOwner ? '' : (item as any).currentOwnerId),
+              currentOwnerEmail: (updated as any).currentOwnerEmail ?? (updated.currentOwner && updated.currentOwner !== item.currentOwner ? '' : (item as any).currentOwnerEmail),
               isLocked: false,
               lockedBy: null,
               workflowRemarks: remarks

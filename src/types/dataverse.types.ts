@@ -154,6 +154,7 @@ export interface Issue {
 
   // Exclusion & Callback Mechanism
   isExcluded?: boolean;
+  excludedBy?: string | null;
   excludedAt?: string | null;
   excludedTimestamp?: string | null;
   previousStatus?: string | null;

@@ -27,7 +27,8 @@ import {
   getCategoryFilteredIssues,
   isITIssue,
   getRoleDetails,
-  resolveEngagementQueueAvatars
+  resolveEngagementQueueAvatars,
+  resolveActiveIssueOwner
 } from '../utils/reportingWorkflowEngine';
 import { WorkflowModal } from './WorkflowModal';
 import { IssueLogsDialog } from './IssueLogsDialog';
@@ -125,54 +126,8 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
   };
 
   const getIssueOwner = (iss: any, currentJob: any): string => {
-    if (iss.currentOwner && typeof iss.currentOwner === 'string' && iss.currentOwner.trim()) {
-      return iss.currentOwner;
-    }
-    if (iss.owner && typeof iss.owner === 'string' && iss.owner.trim()) {
-      return iss.owner;
-    }
-    const s = (iss.status || '').toLowerCase();
-    const lvl = (iss.currentLevel || '').toLowerCase();
-
-    if (s === 'completed' || s === 'signed off' || lvl.includes('signed off') || lvl.includes('completed')) {
-      return '-';
-    }
-
-    const assigned: any[] = Array.isArray(currentJob?.assignedUsers) ? currentJob.assignedUsers : [];
-    const issueDomain = isITIssue(iss) ? 'IT' : 'FinOps';
-    const findByRole = (roleType: string) => {
-      const domainMatch = assigned.find((u: any) => {
-        const { baseRole, domain } = getRoleDetails(u.roleId || u.roleName);
-        return baseRole === roleType && domain === issueDomain;
-      });
-      const fallbackMatch =
-        domainMatch ||
-        assigned.find((u: any) => {
-          const { baseRole } = getRoleDetails(u.roleId || u.roleName);
-          return baseRole === roleType;
-        });
-      return fallbackMatch?.displayName || fallbackMatch?.name;
-    };
-
-    if (s.includes('vp') || lvl.includes('vp')) {
-      return findByRole('vp') || 'Unassigned';
-    }
-    if (s.includes('ready for director') || lvl.includes('ready for director')) {
-      return findByRole('manager') || 'Unassigned';
-    }
-    if (s.includes('director') || lvl.includes('director')) {
-      return findByRole('director') || 'Unassigned';
-    }
-    if (s.includes('business') || lvl.includes('business')) {
-      return iss.primaryBusinessOwnerName || iss.primaryContact || iss.accountableContact || 'Unassigned';
-    }
-    if (s.includes('manager') || lvl.includes('manager')) {
-      return findByRole('manager') || 'Unassigned';
-    }
-    if (s.includes('tc') || lvl.includes('tc') || lvl.includes('coordinator')) {
-      return findByRole('team-coordinator') || 'Unassigned';
-    }
-    return findByRole('auditor') || iss.createdBy || currentJob?.leadOwner || 'Unassigned';
+    const resolved = resolveActiveIssueOwner(iss, currentJob);
+    return resolved ? resolved.displayName : '-';
   };
 
   const wf = getEngagementWorkflowState(job);
@@ -598,7 +553,18 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
         {/* 2. Engagement Title (Matching AccordionGroup with Parent Header: 15px font-medium text-slate-700, truncated with ellipsis + SharedTooltip on hover) */}
         <div style={{ paddingRight: '12px', minWidth: 0, overflow: 'hidden' }}>
           <SharedTooltip
-            title={job.fileName || job.engagement}
+            title={(() => {
+              const engDisplayName = String(job.fileName || job.engagement || job.engagementName || '').trim();
+              const engDisplayCode = String(job.jobId || '').trim();
+              if (
+                engDisplayCode &&
+                engDisplayName &&
+                engDisplayCode.toLowerCase() !== engDisplayName.toLowerCase()
+              ) {
+                return `${engDisplayCode} - ${engDisplayName}`;
+              }
+              return engDisplayName || engDisplayCode;
+            })()}
             placement="top"
             wrapperStyle={{ display: 'block', minWidth: 0, width: '100%', overflow: 'hidden' }}
           >

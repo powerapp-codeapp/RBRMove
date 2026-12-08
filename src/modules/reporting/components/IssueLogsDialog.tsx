@@ -68,6 +68,7 @@ export interface IssueLogsDialogProps {
   engagementId?: string;
   engagementTitle?: string;
   initialScope?: TrackChangesScope;
+  reportHeading?: string;
   logs?: AuditTrailLog[];
 }
 
@@ -139,13 +140,14 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
   open,
   onClose,
   issueId,
-  issueTitle,
+  issueTitle: _issueTitle,
   issue,
   issues = [],
   assignedUsers = [],
   engagementId,
   engagementTitle,
   initialScope = 'issue',
+  reportHeading = 'Audit Report Track Changes',
   logs,
 }) => {
   const [activeFilter, setActiveFilter] = useState<'ALL' | LogCategoryKey>('ALL');
@@ -405,17 +407,12 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
         ? issueId
         : 'Finding';
 
-  const resolvedIssueTitle =
-    stripHtmlToText(issue?.title) ||
-    stripHtmlToText(issueTitle) ||
-    'Audit Finding';
-
   const resolvedEngName = engagementTitle || 'Audit Engagement';
 
   const modalTitle =
     activeScope === 'issue'
-      ? resolvedIssueTitle
-      : `Engagement Track Changes — ${resolvedEngName}`;
+      ? 'Track Changes'
+      : reportHeading;
 
   const renderBadge = (type: LogBadgeType) => {
     let bg = '#EFF6FF';
@@ -597,7 +594,7 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
                 }}
               >
                 <span>
-                  {activeScope === 'issue' ? `Track Changes • ${resolvedRefBadge}` : 'Engagement Track Changes'}
+                  {activeScope === 'issue' ? resolvedRefBadge : resolvedEngName}
                 </span>
                 <span>•</span>
                 <span

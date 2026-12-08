@@ -185,7 +185,7 @@ export const SharedButton: React.FC<SharedButtonProps> = ({
         // Transition
         'transition-all duration-150',
         // Native appearance reset for clean Tailwind rendering
-        'appearance-none border-0 outline-none',
+        'appearance-none outline-none',
         isDisabled ? 'cursor-not-allowed' : 'cursor-pointer',
         // Variant + disabled
         variantClass,

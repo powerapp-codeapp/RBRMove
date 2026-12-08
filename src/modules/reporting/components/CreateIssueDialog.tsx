@@ -2,6 +2,11 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { GuidelinesDrawer } from './GuidelinesDrawer';
 import { getRoleDetails, getUserRoleOnEngagement } from '../utils/reportingWorkflowEngine';
 import {
+  isTbdRating,
+  isValidSubmissionRating,
+  TBD_RATING_SUBMISSION_ERROR,
+} from '../utils/workflowValidation';
+import {
   insertIssueIntoCriticalityBucket,
   isIssueExcluded,
   sortAndSequenceIssues,
@@ -22,11 +27,12 @@ import { Iar_aigeneratedfieldeditlogsesService } from '../../../generated/servic
 import { useTaxonomies } from '../../../services/taxonomyService';
 import {
   fetchProceduresForEngagement,
-  fetchAllActiveSystemUsers,
   fetchAiFormattingContexts,
   reformatFieldTextWithAi,
   DEFAULT_AI_FORMATTING_OPTIONS,
 } from '../../../services/dataverseReportingService';
+import { useSystemUserSearch } from '../hooks/useSystemUserSearch';
+import { stripHtmlToText } from '../../../utils/richTextUtils';
 
 // Subcomponents
 import {
@@ -162,29 +168,6 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     return defaultFunction;
   }, [job, currentUser, userRole, defaultFunction]);
 
-  // Live System Users for Primary/Secondary Business Owners (full paginated fetch, no hardcoded fallbacks)
-  const [systemUsers, setSystemUsers] = useState<Array<{ value: string; label: string; email?: string }>>([]);
-
-  useEffect(() => {
-    if (!open) return;
-    let isSubscribed = true;
-
-    fetchAllActiveSystemUsers()
-      .then((userOpts) => {
-        if (!isSubscribed) return;
-        setSystemUsers(userOpts);
-      })
-      .catch(() => {
-        if (isSubscribed) {
-          setSystemUsers([]);
-        }
-      });
-
-    return () => {
-      isSubscribed = false;
-    };
-  }, [open]);
-
   // ---------------------------------------------------------------------------
   // Stage 1 Mandatory Fields State
   // ---------------------------------------------------------------------------
@@ -205,6 +188,18 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const [secondaryBusinessOwners, setSecondaryBusinessOwners] = useState<string[]>([]);
   const [reasonToAddManagementResponse, setReasonToAddManagementResponse] = useState<string>('');
   const [accountableFunction, setAccountableFunction] = useState<string>('');
+
+  const selectedContactIds = useMemo(() => {
+    const ids: string[] = [];
+    if (primaryBusinessOwner) ids.push(primaryBusinessOwner);
+    if (secondaryBusinessOwners.length > 0) ids.push(...secondaryBusinessOwners);
+    return ids;
+  }, [primaryBusinessOwner, secondaryBusinessOwners]);
+
+  const { systemUsers, isUsersLoading, handleSearchUsers } = useSystemUserSearch({
+    enabled: open,
+    selectedIds: selectedContactIds,
+  });
 
   // Classifications & Taxonomies
   const [criticality, setCriticality] = useState<CriticalityLevel>('' as CriticalityLevel);
@@ -582,7 +577,8 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const hasParamsChanged = useMemo(() => {
     if (!lastGeneratedParams || !isAiGenerated) return false;
     return (
-      lastGeneratedParams.originalIssue.trim() !== originalIssue.trim() ||
+      stripHtmlToText(lastGeneratedParams.originalIssue).trim() !==
+        stripHtmlToText(originalIssue).trim() ||
       lastGeneratedParams.selectedFunction !== selectedFunction ||
       lastGeneratedParams.testProcedure !== testProcedure
     );
@@ -1174,12 +1170,19 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     // Manager / Director / VP submitting WITH Business Management Response -> Manager Review Completion / Director / VP
     if ((baseRole === 'manager' || baseRole === 'director' || baseRole === 'vp') && hasBizResponse) {
       const missing: string[] = [];
-      if (!criticality) missing.push('Rating');
+      const ratingIsTbd = isTbdRating(criticality);
+      if (!isValidSubmissionRating(criticality) && !ratingIsTbd) missing.push('Rating');
       if (!primaryBusinessOwner) missing.push('Accountable contact');
       if (!initialAgreedRemediationDate) missing.push('Initial agreed remediation date');
       if (!reasonToAddManagementResponse.trim()) missing.push('Reason to add Management Response');
-      if (missing.length > 0) {
+      if (ratingIsTbd || missing.length > 0) {
         setIsAdditionalOpen(true);
+        if (ratingIsTbd && missing.length === 0) {
+          return TBD_RATING_SUBMISSION_ERROR;
+        }
+        if (ratingIsTbd) {
+          return `${TBD_RATING_SUBMISSION_ERROR} Also please fill in: ${missing.join(', ')}.`;
+        }
         return `Before completing review submission with a Management Response, please fill in: ${missing.join(', ')}.`;
       }
     }
@@ -1544,6 +1547,8 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     setAssignments,
 
     systemUsers,
+    isUsersLoading,
+    onSearchUsers: handleSearchUsers,
   };
 
   // ===========================================================================

@@ -10,6 +10,8 @@ import { SharedFieldError } from '../common/SharedFieldError';
 export interface SelectOption<T = string> {
   value: T;
   label: string;
+  email?: string;
+  networkId?: string;
   disabled?: boolean;
 }
 

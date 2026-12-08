@@ -3,7 +3,6 @@ import { FileText, Trash2, Upload } from 'lucide-react';
 import { SharedButton } from '../../../../components/shared/buttons/SharedButton';
 import { SharedTextArea } from '../../../../components/shared/inputs/SharedTextArea';
 import { SharedFieldLabel } from '../../../../components/shared/common/SharedFieldLabel';
-import { stripHtmlToText } from '../../../../utils/richTextUtils';
 
 export interface BizOnBehalfDraft {
   reason: string;
@@ -32,7 +31,7 @@ interface WorkpaperRespondOnBehalfDialogProps {
 export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDialogProps> = ({
   isOpen,
   onClose,
-  findingTitle,
+  findingTitle: _findingTitle,
   draft,
   errors,
   onChangeDraft,
@@ -105,7 +104,7 @@ export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDi
               wordBreak: 'break-word',
             }}
           >
-            {stripHtmlToText(findingTitle) || 'Finding'}
+            {draft.response ? 'Edit Response on Behalf' : 'Add Response on Behalf'}
           </h3>
         </div>
 

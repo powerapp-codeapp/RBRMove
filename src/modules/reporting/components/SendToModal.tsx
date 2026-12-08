@@ -6,7 +6,6 @@ import { SharedTextArea } from '../../../components/shared/inputs/SharedTextArea
 import { SharedRecipientSelect } from '../../../components/shared/inputs/SharedRecipientSelect';
 import { deriveReevaluationStatusForRole } from '../../../services/dataverseReportingService';
 import { getRoleDetails, isITIssue } from '../utils/reportingWorkflowEngine';
-import { stripHtmlToText } from '../../../utils/richTextUtils';
 
 export interface AssignedTeamMember {
   id?: string;
@@ -92,34 +91,54 @@ export const SendToModal: React.FC<SendToModalProps> = ({
     }
   ], []);
 
-  // Compute available peers (only same-function users assigned to this engagement, excluding the logged-in user)
+  // Compute available recipients: strictly lower-tier, same-function audit team members assigned to this engagement
+  // (excludes logged-in user, Business Contacts, cross-functional users, and same/higher-tier roles per US30)
   const issueDomain: 'IT' | 'FinOps' = issue && !isITIssue(issue) ? 'FinOps' : 'IT';
+
+  const getRoleTier = (baseRole: string, rawRole?: string): number => {
+    if ((rawRole || '').toLowerCase().includes('admin') || baseRole === 'admin') return 99;
+    if (baseRole === 'vp') return 5;
+    if (baseRole === 'director') return 4;
+    if (baseRole === 'manager') return 3;
+    if (baseRole === 'team-coordinator') return 2;
+    if (baseRole === 'auditor') return 1;
+    return 0;
+  };
+
+  const rawSenderRole = userRole || currentUser?.role || '';
+  const { baseRole: senderBaseRole } = getRoleDetails(rawSenderRole);
+  const senderTier = getRoleTier(senderBaseRole, rawSenderRole);
+  const isDirectorOrVP = senderBaseRole === 'director' || senderBaseRole === 'vp';
 
   const peerList = useMemo(() => {
     const source = (Array.isArray(assignedUsers) && assignedUsers.length > 0)
       ? assignedUsers
       : defaultRoster;
 
+    const normGuid = (val?: string) => String(val || '').replace(/[{}]/g, '').trim().toLowerCase();
     const currentEmail = (currentUser?.email || '').toLowerCase().trim();
     const currentName = (currentUser?.name || '').toLowerCase().trim();
-    const currentId = (currentUser?.userId || '').toLowerCase().trim();
+    const currentId = normGuid(currentUser?.userId || (currentUser as any)?.id);
 
     return source
       .map((u) => {
         const uEmail = (u.email || '').toLowerCase().trim();
-        const uName = (u.displayName || u.name || '').toLowerCase().trim();
-        const uId = (u.id || u.userId || '').toLowerCase().trim();
+        const uDisplayName = (u.displayName || '').toLowerCase().trim();
+        const uFullName = (u.name || '').toLowerCase().trim();
+        const uIds = [u.id, u.userId, (u as any).systemUserId].map(normGuid).filter(Boolean);
 
         const isCurrent = Boolean(
           (currentEmail && uEmail && currentEmail === uEmail) ||
-          (currentId && uId && currentId === uId) ||
-          (currentName && uName && (currentName === uName || currentName.includes(uName.split(' ')[0])))
+          (currentId && uIds.includes(currentId)) ||
+          (currentName && ((uDisplayName && currentName === uDisplayName) || (uFullName && currentName === uFullName)))
         );
 
         const roleKey = u.roleId || u.roleName || u.roleAbbr || '';
         const { domain: roleDomain, baseRole: roleBase } = getRoleDetails(roleKey);
+        const roleTier = getRoleTier(roleBase, roleKey);
         const isSameFunction = roleDomain === issueDomain || roleDomain === 'All';
         const isBusinessContact = roleBase === 'primary-business-contact';
+        const isAllowedTier = roleTier > 0 && (senderTier === 99 || roleTier < senderTier);
         const targetInfo = deriveReevaluationStatusForRole(u.roleName || u.roleId);
 
         return {
@@ -127,14 +146,12 @@ export const SendToModal: React.FC<SendToModalProps> = ({
           isCurrent,
           isSameFunction,
           isBusinessContact,
+          isAllowedTier,
           targetStatus: targetInfo.statusText,
         };
       })
-      .filter((u) => !u.isCurrent && u.isSameFunction && !u.isBusinessContact);
-  }, [assignedUsers, defaultRoster, currentUser, issueDomain]);
-
-  const { baseRole: senderBaseRole } = getRoleDetails(userRole || currentUser?.role || '');
-  const isDirectorOrVP = senderBaseRole === 'director' || senderBaseRole === 'vp';
+      .filter((u) => !u.isCurrent && u.isSameFunction && !u.isBusinessContact && u.isAllowedTier);
+  }, [assignedUsers, defaultRoster, currentUser, issueDomain, senderTier]);
 
   useEffect(() => {
     if (isOpen) {
@@ -242,7 +259,7 @@ export const SendToModal: React.FC<SendToModalProps> = ({
                 lineHeight: 1.35,
               }}
             >
-              {stripHtmlToText(issue.title) || 'Untitled Issue'}
+              Send To
             </h3>
             <div>
               <span
@@ -311,7 +328,7 @@ export const SendToModal: React.FC<SendToModalProps> = ({
           />
           {peerList.length === 0 && (
             <div style={{ fontSize: '12px', color: '#B45309', backgroundColor: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: '6px', padding: '8px 12px' }}>
-              No other <strong>{issueDomain}</strong> team members are assigned to this engagement. Non-function ({issueDomain === 'IT' ? 'FinOps' : 'IT'}) assignees cannot receive this finding via Send To.
+              No eligible lower-tier <strong>{issueDomain}</strong> team members are assigned to this engagement. Higher-tier, Business Owner, and non-function ({issueDomain === 'IT' ? 'FinOps' : 'IT'}) users are excluded.
             </div>
           )}
 

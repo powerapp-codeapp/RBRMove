@@ -175,13 +175,13 @@ export const FindingNavigator: React.FC<FindingNavigatorProps> = ({
 
       {/* Cards List */}
       <div
-        className="no-scrollbar"
+        className="slim-light-scrollbar"
         style={{
           flex: 1,
           minHeight: 0,
           overflowY: 'auto',
-          scrollbarWidth: 'none',
-          msOverflowStyle: 'none',
+          scrollbarWidth: 'thin',
+          scrollbarColor: '#CBD5E1 transparent',
           padding: '6px 10px 10px 10px',
           display: 'flex',
           flexDirection: 'column',

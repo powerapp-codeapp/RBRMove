@@ -916,7 +916,7 @@ export const ExecutiveStudioView: React.FC = () => {
           </div>
         ) : (
           <div
-            className="no-scrollbar"
+            className="slim-light-scrollbar"
             style={{
               width: isRightCollapsed ? '100%' : `${leftWidth}%`,
               minWidth: '320px',
@@ -932,8 +932,8 @@ export const ExecutiveStudioView: React.FC = () => {
               position: 'relative',
               flexShrink: 0,
               transition: isDraggingSplitter ? 'none' : 'width 0.2s ease',
-              scrollbarWidth: 'none',
-              msOverflowStyle: 'none',
+              scrollbarWidth: 'thin',
+              scrollbarColor: '#CBD5E1 transparent',
             }}
           >
             <div style={{ padding: '18px 28px 24px 28px', display: 'flex', flexDirection: 'column', gap: '14px', flex: 1 }}>
@@ -2532,6 +2532,7 @@ export const ExecutiveStudioView: React.FC = () => {
         engagementId={(activeEngagement as any)?.id || ''}
         engagementTitle={(activeEngagement as any)?.engagementName || (activeEngagement as any)?.fileName || execData.fileName}
         initialScope="report"
+        reportHeading="Executive Report Track Changes"
         logs={auditLogs}
       />
 

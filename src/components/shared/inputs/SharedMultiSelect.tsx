@@ -30,7 +30,11 @@ export interface SharedMultiSelectProps<T = string> {
   limitTags?: number;
   showCheckbox?: boolean;
   accentArrow?: boolean;
-  noOptionsText?: string;
+  noOptionsText?: React.ReactNode;
+  loadingText?: React.ReactNode;
+  inputValue?: string;
+  onInputChange?: (inputValue: string, reason?: string) => void;
+  filterOptions?: AutocompleteProps<SelectOption<T>, true, false, false>['filterOptions'];
   slotProps?: {
     autocomplete?: Partial<
       AutocompleteProps<SelectOption<T>, true, false, false>
@@ -65,6 +69,10 @@ export function SharedMultiSelect<T extends string | number>({
   showCheckbox = true,
   accentArrow = false,
   noOptionsText = 'No options available',
+  loadingText = 'Searching...',
+  inputValue,
+  onInputChange,
+  filterOptions,
   slotProps,
   extraHeaderActions,
 }: SharedMultiSelectProps<T>) {
@@ -118,15 +126,33 @@ export function SharedMultiSelect<T extends string | number>({
           id={selectId}
           options={options}
           value={selectedOptions}
-          disabled={disabled || loading}
+          inputValue={inputValue}
+          onInputChange={(_event, newInputValue, reason) => {
+            onInputChange?.(newInputValue, reason);
+          }}
+          disabled={disabled}
           readOnly={readOnly}
           loading={loading}
+          loadingText={loadingText}
           limitTags={limitTags}
           noOptionsText={noOptionsText}
           disableCloseOnSelect
           getOptionLabel={(option) => option?.label ?? ''}
           isOptionEqualToValue={(option, val) => option.value === val.value}
           getOptionDisabled={(option) => !!option.disabled}
+          filterOptions={
+            filterOptions ||
+            ((opts, state) => {
+              const q = (state.inputValue || '').trim().toLowerCase();
+              if (!q) return opts as SelectOption<T>[];
+              return (opts as SelectOption<T>[]).filter((opt) => {
+                const label = String(opt?.label || '').toLowerCase();
+                const email = String(opt?.email || '').toLowerCase();
+                const networkId = String(opt?.networkId || '').toLowerCase();
+                return label.includes(q) || email.includes(q) || networkId.includes(q);
+              });
+            })
+          }
           onChange={(_event, newValue) => {
             onChange(newValue.map((item) => item.value));
           }}
@@ -154,17 +180,29 @@ export function SharedMultiSelect<T extends string | number>({
                 key={key}
                 {...optionProps}
                 className="flex items-center px-3 py-1.5 hover:bg-slate-100 cursor-pointer text-sm text-slate-700 transition-colors"
+                style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 12px' }}
               >
                 {showCheckbox && (
                   <Checkbox
                     checked={selected}
                     size="small"
                     className="!p-0 !mr-2.5 !text-slate-400 [&.Mui-checked]:!text-blue-600"
+                    style={{ padding: 0 }}
                   />
                 )}
-                <span className={selected ? 'font-medium text-blue-700' : ''}>
-                  {option.label}
-                </span>
+                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                  <span
+                    className={selected ? 'font-medium text-blue-700' : ''}
+                    style={{ fontSize: '13px', lineHeight: 1.3 }}
+                  >
+                    {option.label}
+                  </span>
+                  {option.email && (
+                    <span style={{ fontSize: '11px', color: '#64748B', lineHeight: 1.2 }}>
+                      {option.email}
+                    </span>
+                  )}
+                </div>
               </li>
             );
           }}
@@ -222,7 +260,12 @@ export function SharedMultiSelect<T extends string | number>({
                   />
                 </div>
 
-                {loading && <CircularProgress size={16} className="text-slate-400 shrink-0 mr-1" />}
+                {loading && (
+                  <CircularProgress
+                    size={14}
+                    style={{ color: '#000099', flexShrink: 0, marginRight: '4px' }}
+                  />
+                )}
 
                 {/* Arrow / End Adornment pinned to right on the same line */}
                 <div

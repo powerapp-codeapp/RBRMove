@@ -7,6 +7,7 @@ import {
   type AiRewriteAction,
 } from '../../../components/shared';
 import { MessageSquare, PanelLeftOpen } from 'lucide-react';
+import { stripHtmlToText } from '../../../utils/richTextUtils';
 import { synthesizeAiDraft } from '../utils/aiSynthesisHelper';
 import { getRoleDetails, isITIssue } from '../utils/reportingWorkflowEngine';
 import { AiVersionCompareModal, type AiFields } from './AiVersionCompareModal';
@@ -19,7 +20,7 @@ import {
 import { WorkflowRemarksModal } from './WorkflowRemarksModal';
 import type { AssignedTeamMember } from './SendToModal';
 import { useTaxonomies } from '../../../services/taxonomyService';
-import { SystemusersService } from '../../../generated/services/SystemusersService';
+import { useSystemUserSearch } from '../hooks/useSystemUserSearch';
 import {
   reformatFieldTextWithAi,
   fetchAiFormattingContexts,
@@ -118,25 +119,67 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   const isExcluded = Boolean(issue.isExcluded || issue.status === 'Excluded');
 
   const { getOptions: getTaxonomyOpts } = useTaxonomies();
-  const criticalityOptions = useMemo(() => getTaxonomyOpts('criticality'), [getTaxonomyOpts]);
-  const rootCauseTypeOptions = useMemo(() => getTaxonomyOpts('issue_cause_type'), [getTaxonomyOpts]);
-  const keyThemeOptions = useMemo(() => getTaxonomyOpts('key_theme'), [getTaxonomyOpts]);
-  const processAreaOptions = useMemo(() => getTaxonomyOpts('process_area'), [getTaxonomyOpts]);
-  const repeatFindingOptions = useMemo(() => getTaxonomyOpts('repeat_finding'), [getTaxonomyOpts]);
-  const itAssetAccountableSectorOptions = useMemo(() => getTaxonomyOpts('it_asset_accountable_sector'), [getTaxonomyOpts]);
-  const accountableFunctionOptions = useMemo(() => getTaxonomyOpts('accountable_function'), [getTaxonomyOpts]);
-  const impactedRegionOptions = useMemo(() => getTaxonomyOpts('impacted_region'), [getTaxonomyOpts]);
-  const impactedSectorOptions = useMemo(() => getTaxonomyOpts('impacted_sector'), [getTaxonomyOpts]);
-  const impactedMrcOptions = useMemo(() => getTaxonomyOpts('impacted_mrc'), [getTaxonomyOpts]);
+  const withCurrentValue = (
+    opts: { value: string; label: string }[],
+    currentVal?: string | null
+  ) => {
+    const clean = (currentVal || '').trim();
+    if (!clean || opts.some((o) => o.value === clean)) return opts;
+    return [{ value: clean, label: clean }, ...opts];
+  };
+
+  const criticalityOptions = useMemo(
+    () => withCurrentValue(getTaxonomyOpts('criticality'), issue.criticality),
+    [getTaxonomyOpts, issue.criticality]
+  );
+  const rootCauseTypeOptions = useMemo(
+    () => withCurrentValue(getTaxonomyOpts('issue_cause_type'), issue.rootCauseType || issue.issueCauseType),
+    [getTaxonomyOpts, issue.rootCauseType, issue.issueCauseType]
+  );
+  const keyThemeOptions = useMemo(
+    () => withCurrentValue(getTaxonomyOpts('key_theme'), issue.keyTheme),
+    [getTaxonomyOpts, issue.keyTheme]
+  );
+  const processAreaOptions = useMemo(
+    () => withCurrentValue(getTaxonomyOpts('process_area'), issue.processArea || issue.accountableProcessArea),
+    [getTaxonomyOpts, issue.processArea, issue.accountableProcessArea]
+  );
+  const repeatFindingOptions = useMemo(
+    () => withCurrentValue(getTaxonomyOpts('repeat_finding'), issue.repeatFinding),
+    [getTaxonomyOpts, issue.repeatFinding]
+  );
+  const itAssetAccountableSectorOptions = useMemo(
+    () => withCurrentValue(getTaxonomyOpts('it_asset_accountable_sector'), issue.itAssetAccountableSector),
+    [getTaxonomyOpts, issue.itAssetAccountableSector]
+  );
+  const accountableFunctionOptions = useMemo(
+    () => withCurrentValue(getTaxonomyOpts('accountable_function'), issue.accountableFunction),
+    [getTaxonomyOpts, issue.accountableFunction]
+  );
+  const impactedRegionOptions = useMemo(
+    () => withCurrentValue(getTaxonomyOpts('impacted_region'), issue.impactedRegion),
+    [getTaxonomyOpts, issue.impactedRegion]
+  );
+  const impactedSectorOptions = useMemo(
+    () => withCurrentValue(getTaxonomyOpts('impacted_sector'), issue.impactedSector),
+    [getTaxonomyOpts, issue.impactedSector]
+  );
+  const impactedMrcOptions = useMemo(
+    () => withCurrentValue(getTaxonomyOpts('impacted_mrc'), issue.impactedMrc),
+    [getTaxonomyOpts, issue.impactedMrc]
+  );
   const soxReportableOptions = useMemo(() => {
     const opts = getTaxonomyOpts('sox_reportable');
-    if (opts && opts.length > 0) return opts;
-    return [
-      { value: 'Yes', label: 'Yes' },
-      { value: 'No', label: 'No' },
-      { value: 'TBD', label: 'TBD' },
-    ];
-  }, [getTaxonomyOpts]);
+    const base =
+      opts && opts.length > 0
+        ? opts
+        : [
+            { value: 'Yes', label: 'Yes' },
+            { value: 'No', label: 'No' },
+            { value: 'TBD', label: 'TBD' },
+          ];
+    return withCurrentValue(base, issue.soxReportable);
+  }, [getTaxonomyOpts, issue.soxReportable]);
 
   const [activeSectionTab, setActiveSectionTab] = useState<SectionTab>('all');
   const [activeCommentField, setActiveCommentField] = useState<string | null>(null);
@@ -344,11 +387,43 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
 
   const canSendTo =
     canEdit &&
+    !isCrossFunction &&
     !isExcluded &&
-    issue.status !== 'Completed' &&
-    issue.status !== 'Signed Off' &&
-    (!isLocked || isLockedByCurrentUser) &&
-    (!isFurtherStage || isUserAdmin);
+    isStageEditable &&
+    (!isLocked || isLockedByCurrentUser);
+
+  const isCurrentIssueOwner = useMemo(() => {
+    const issOwnerId = ((issue as any).currentOwnerId || '').replace(/[{}]/g, '').trim().toLowerCase();
+    const issOwnerEmail = ((issue as any).currentOwnerEmail || '').trim().toLowerCase();
+    const issOwnerName = (issue.currentOwner || (issue as any).owner || '').trim().toLowerCase();
+    const hasExplicitOwner = Boolean(
+      issOwnerId || issOwnerEmail || (issOwnerName && issOwnerName !== 'unassigned')
+    );
+    if (hasExplicitOwner) {
+      return Boolean(
+        (currentUserId && issOwnerId && currentUserId === issOwnerId) ||
+        (currentUserEmail && issOwnerEmail && currentUserEmail === issOwnerEmail) ||
+        (currentUserName && issOwnerName && currentUserName === issOwnerName)
+      );
+    }
+    return !isUserAdmin && isStageEditable && !isCrossFunction;
+  }, [
+    issue,
+    currentUserId,
+    currentUserEmail,
+    currentUserName,
+    isUserAdmin,
+    isStageEditable,
+    isCrossFunction,
+  ]);
+
+  const canMarkNotMyFunction =
+    canEdit &&
+    !isCrossFunction &&
+    !isExcluded &&
+    isStageEditable &&
+    isCurrentIssueOwner &&
+    (!isLocked || isLockedByCurrentUser);
 
   const isFieldDisabled = !canEdit || isExcluded || !isStageEditable || (isLocked && !isLockedByCurrentUser);
 
@@ -417,64 +492,67 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
 
   const canShowIssueButtons = !isExcluded;
 
-  const [systemUsers, setSystemUsers] = useState<{ value: string; label: string }[]>([]);
-
-  useEffect(() => {
-    let isSubscribed = true;
-    SystemusersService.getAll()
-      .then((res: any) => {
-        if (!isSubscribed) return;
-        const users = Array.isArray(res?.data) ? res.data : Array.isArray(res?.value) ? res.value : Array.isArray(res) ? res : [];
-        if (users.length > 0) {
-          const mapped = users
-            .filter((u: any) => u.fullname || u.internalemailaddress)
-            .map((u: any) => ({
-              value: u.systemuserid || u.id || u.internalemailaddress,
-              label: `${u.fullname || u.internalemailaddress}${u.internalemailaddress ? ` (${u.internalemailaddress})` : ''}`,
-            }));
-          setSystemUsers(mapped);
-        } else {
-          const fallbackList = (assignedUsers || []).map((u, i) => ({
-            value: u.userId || u.id || `user-fallback-${i}`,
-            label: `${u.displayName || u.name} (${u.roleName || u.roleAbbr || 'Team'})`,
-          }));
-          if (currentUser?.name) {
-            fallbackList.unshift({
-              value: currentUser.userId || 'current-user',
-              label: `${currentUser.name} (${userRole || 'Auditor'})`,
-            });
-          }
-          setSystemUsers(
-            fallbackList.length > 0
-              ? fallbackList
-              : [{ value: currentUser?.userId || 'usr-1', label: currentUser?.name || 'Assigned Auditor' }]
-          );
-        }
-      })
-      .catch(() => {
-        if (isSubscribed) {
-          const fallbackList = (assignedUsers || []).map((u, i) => ({
-            value: u.userId || u.id || `user-fallback-${i}`,
-            label: `${u.displayName || u.name} (${u.roleName || u.roleAbbr || 'Team'})`,
-          }));
-          if (currentUser?.name) {
-            fallbackList.unshift({
-              value: currentUser.userId || 'current-user',
-              label: `${currentUser.name} (${userRole || 'Auditor'})`,
-            });
-          }
-          setSystemUsers(
-            fallbackList.length > 0
-              ? fallbackList
-              : [{ value: currentUser?.userId || 'usr-1', label: currentUser?.name || 'Assigned Auditor' }]
-          );
-        }
+  const contactSeedUsers = useMemo(() => {
+    const seeds: Array<{ value: string; label: string; email?: string }> = [];
+    const pboId = issue.primaryBusinessOwnerId || issue.businessContactId;
+    const pboName =
+      issue.primaryBusinessOwnerName || issue.accountableContact || issue.businessContactName;
+    if (pboId && pboName) {
+      seeds.push({
+        value: pboId,
+        label: pboName,
+        email: (issue as any).primaryBusinessOwnerEmail || '',
       });
+    }
+    if (Array.isArray(issue.findingOwners)) {
+      for (const fo of issue.findingOwners) {
+        const foId = fo?.ownerId || fo?.id;
+        const foName = fo?.ownerName;
+        if (foId && foName) {
+          seeds.push({
+            value: foId,
+            label: foName,
+            email: fo?.ownerEmail || '',
+          });
+        }
+      }
+    }
+    return seeds;
+  }, [
+    issue.primaryBusinessOwnerId,
+    issue.businessContactId,
+    issue.primaryBusinessOwnerName,
+    issue.accountableContact,
+    issue.businessContactName,
+    (issue as any).primaryBusinessOwnerEmail,
+    issue.findingOwners,
+  ]);
 
-    return () => {
-      isSubscribed = false;
-    };
-  }, [assignedUsers, currentUser]);
+  const selectedContactIds = useMemo(() => {
+    const ids: string[] = [];
+    if (issue.primaryBusinessOwnerId) ids.push(issue.primaryBusinessOwnerId);
+    else if (issue.businessContactId) ids.push(issue.businessContactId);
+    if (Array.isArray(issue.secondaryBusinessOwnerIds)) {
+      ids.push(...issue.secondaryBusinessOwnerIds);
+    } else if (Array.isArray(issue.findingOwners)) {
+      issue.findingOwners.forEach((fo) => {
+        const foId = fo?.ownerId || fo?.id;
+        if (foId) ids.push(foId);
+      });
+    }
+    return ids;
+  }, [
+    issue.primaryBusinessOwnerId,
+    issue.businessContactId,
+    issue.secondaryBusinessOwnerIds,
+    issue.findingOwners,
+  ]);
+
+  const { systemUsers, isUsersLoading, handleSearchUsers } = useSystemUserSearch({
+    enabled: true,
+    seedUsers: contactSeedUsers,
+    selectedIds: selectedContactIds,
+  });
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -814,7 +892,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     setIsEditingBizOnBehalf(false);
     setBizOnBehalfErrors({});
     setLastGeneratedParams({
-      originalIssue: (issue.originalIssue || issue.description || issue.title || '').trim(),
+      originalIssue: stripHtmlToText(issue.originalIssue || issue.description || issue.title || '').trim(),
       function: isIT ? 'IT' : 'FinOps',
       testProcedureCode: issue.testProcedureCode || '',
     });
@@ -828,12 +906,13 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   }, [issue.id]);
 
   const currentOriginalIssue = (issue.originalIssue || issue.description || issue.title || '').trim();
+  const normalizedOriginalIssue = stripHtmlToText(currentOriginalIssue).trim();
   const currentFunction: 'IT' | 'FinOps' = isIT ? 'IT' : 'FinOps';
   const currentTestProc = issue.testProcedureCode || '';
 
   const hasParamsChanged = Boolean(
     lastGeneratedParams && (
-      lastGeneratedParams.originalIssue !== currentOriginalIssue ||
+      lastGeneratedParams.originalIssue !== normalizedOriginalIssue ||
       lastGeneratedParams.function !== currentFunction ||
       lastGeneratedParams.testProcedureCode !== currentTestProc
     )
@@ -967,7 +1046,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       });
     }
     setLastGeneratedParams({
-      originalIssue: currentOriginalIssue,
+      originalIssue: normalizedOriginalIssue,
       function: currentFunction,
       testProcedureCode: currentTestProc,
     });
@@ -1021,7 +1100,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       activeAiVersionNumber: (issue.activeAiVersionNumber || 1) + 1,
     });
     setLastGeneratedParams({
-      originalIssue: currentOriginalIssue,
+      originalIssue: normalizedOriginalIssue,
       function: currentFunction,
       testProcedureCode: currentTestProc,
     });
@@ -1031,7 +1110,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
 
   const handleDiscardCompare = () => {
     setLastGeneratedParams({
-      originalIssue: currentOriginalIssue,
+      originalIssue: normalizedOriginalIssue,
       function: currentFunction,
       testProcedureCode: currentTestProc,
     });
@@ -1041,10 +1120,29 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
 
   const handleFieldChange = (field: keyof Issue, value: any) => {
     if (isFieldDisabled) return;
+    if (field === 'originalIssue' || field === 'testProcedureCode' || field === 'function') {
+      setIsBannerDismissed(false);
+    }
     setHasUnsavedEdits(true);
     onUpdateIssue({
       ...issue,
       [field]: value,
+    });
+  };
+
+  const handleFieldsPatch = (patch: Partial<Issue>) => {
+    if (isFieldDisabled) return;
+    if (
+      patch.originalIssue !== undefined ||
+      patch.testProcedureCode !== undefined ||
+      patch.function !== undefined
+    ) {
+      setIsBannerDismissed(false);
+    }
+    setHasUnsavedEdits(true);
+    onUpdateIssue({
+      ...issue,
+      ...patch,
     });
   };
 
@@ -1278,8 +1376,8 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
         userRole={userRole}
         canCallBack={canCallBack}
         canSendTo={canSendTo}
+        canMarkNotMyFunction={canMarkNotMyFunction}
         canExclude={canExclude}
-        isFieldDisabled={isFieldDisabled}
         canShowIssueButtons={canShowIssueButtons}
         showBizTab={canViewBizTab}
         activeSectionTab={activeSectionTab}
@@ -1300,7 +1398,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
 
       {/* Pane 2 Main Body */}
       <div
-        className="no-scrollbar"
+        className="slim-light-scrollbar"
         onFocusCapture={() => {
           if (!isLocked && canEdit && !isExcluded && onAcquireLock) {
             onAcquireLock(issue.id);
@@ -1316,8 +1414,8 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
           flexDirection: 'column',
           gap: 'clamp(16px, 1.8vh, 22px)',
           backgroundColor: '#ffffff',
-          scrollbarWidth: 'none',
-          msOverflowStyle: 'none',
+          scrollbarWidth: 'thin',
+          scrollbarColor: '#CBD5E1 transparent',
         }}
       >
         {/* Row 4: Business Owner Feedback Banner (when comments exist) */}
@@ -1374,10 +1472,17 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
             impactedSectorOptions={impactedSectorOptions}
             impactedMrcOptions={impactedMrcOptions}
             systemUsers={systemUsers}
+            isUsersLoading={isUsersLoading}
+            onSearchUsers={handleSearchUsers}
             onFieldChange={handleFieldChange}
+            onFieldsPatch={handleFieldsPatch}
             renderCommentTrigger={renderCommentTrigger}
-            canAddBizOnBehalf={canAddBizOnBehalf}
-            onOpenBizOnBehalf={() => handleToggleBizOnBehalf(true)}
+            canAddBizOnBehalf={canAddBizOnBehalf && !(activeSectionTab === 'all' && canViewBizTab)}
+            onOpenBizOnBehalf={
+              activeSectionTab === 'all' && canViewBizTab
+                ? undefined
+                : () => handleToggleBizOnBehalf(true)
+            }
           />
         )}
 

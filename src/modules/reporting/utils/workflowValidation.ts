@@ -5,6 +5,17 @@ export interface Stage2ValidationResult {
   missingFields: { key: string; label: string }[];
 }
 
+export const TBD_RATING_SUBMISSION_ERROR = 'Please choose the rating except TBD for submission.';
+
+export function isTbdRating(rating?: string | null): boolean {
+  return String(rating || '').trim().toUpperCase() === 'TBD';
+}
+
+export function isValidSubmissionRating(rating?: string | null): boolean {
+  const clean = String(rating || '').trim();
+  return Boolean(clean) && !isTbdRating(clean);
+}
+
 /**
  * Validates the Stage 2 Mandatory Fields Gate for Audit Manager submission
  * per FRD_REPORTING_MODULE.md Section 4.2 & DATAVERSE_SCHEMA_SPEC.md Section 4:
@@ -30,13 +41,14 @@ export function validateManagerSubmissionGate(issue: Issue): Stage2ValidationRes
     ((issue as any).primaryContact && String((issue as any).primaryContact).trim())
   );
   if (!hasPrimaryOwner) {
-    missing.push({ key: 'primaryBusinessOwner', label: 'Primary Business Owner' });
+    missing.push({ key: 'primaryBusinessOwner', label: 'Accountable Contact' });
   }
 
-  // 2. Criticality
-  const hasCriticality = Boolean(issue.criticality && issue.criticality.trim());
-  if (!hasCriticality) {
-    missing.push({ key: 'criticality', label: 'Criticality' });
+  // 2. Rating (Criticality — must not be blank or 'TBD')
+  if (isTbdRating(issue.criticality)) {
+    missing.push({ key: 'criticality', label: 'Rating (except TBD)' });
+  } else if (!isValidSubmissionRating(issue.criticality)) {
+    missing.push({ key: 'criticality', label: 'Rating' });
   }
 
   // 3. Root Cause

@@ -11,33 +11,43 @@ export const ReportPreviewFooter: React.FC<ReportPreviewFooterProps> = ({ pageTe
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: '8px 16px',
         marginTop: 'auto',
         paddingTop: '16px',
         fontSize: '10px',
         color: '#555555',
-        position: 'relative',
       }}
     >
-      {/* Left: Page Number */}
-      <div style={{ color: '#555555' }}>
+      {/* Left: Page Number / Exclusion Status */}
+      <div
+        style={{
+          color: '#555555',
+          flex: '1 1 140px',
+          minWidth: 0,
+          textAlign: 'left',
+          lineHeight: 1.35,
+        }}
+      >
         {pageText}
       </div>
 
       {/* Center: Confidential Statement */}
       <div
         style={{
-          position: 'absolute',
-          left: '50%',
-          transform: 'translateX(-50%)',
           textAlign: 'center',
           color: '#555555',
           fontSize: '10px',
+          flex: '0 1 auto',
+          margin: '0 auto',
+          lineHeight: 1.35,
         }}
       >
         Confidential – Use Pursuant to Company Instructions
       </div>
 
-      <div />
+      {/* Right spacer to keep Confidential statement optically centered on wide viewports */}
+      <div aria-hidden="true" style={{ flex: '1 1 140px', minWidth: 0 }} />
     </div>
   );
 };

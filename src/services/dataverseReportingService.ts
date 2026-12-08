@@ -807,6 +807,8 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
       );
 
       if (engGuid && asgFkGuid && engGuid === asgFkGuid) return true;
+      const isValidAsgFkGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(asgFkGuid);
+      if (isValidAsgFkGuid && engGuid && asgFkGuid !== engGuid) return false;
 
       // (b) Check if asg.iar_engagementid is an object
       const asgLookupObj = getProp(asg, 'iar_engagementid', 'iar_EngagementID', 'engagementid');
@@ -874,9 +876,23 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
     };
 
     // Pre-index engagements, assignments, issues, and issue owners in O(N) once
-    // instead of rescanning full arrays on every engagement iteration
+    // instead of rescanning full arrays on every engagement iteration.
+    // Track ambiguous keys (e.g. duplicate engagement names across different codes) so they
+    // never silently collapse assignments or issues onto only the first engagement.
     const engGuidByKey = new Map<string, string>();
+    const ambiguousEngKeys = new Set<string>();
     const engByGuid = new Map<string, any>();
+    const registerEngKey = (key: string, guid: string) => {
+      if (!key || ambiguousEngKeys.has(key)) return;
+      const existing = engGuidByKey.get(key);
+      if (existing && existing !== guid) {
+        engGuidByKey.delete(key);
+        ambiguousEngKeys.add(key);
+      } else if (!existing) {
+        engGuidByKey.set(key, guid);
+      }
+    };
+
     for (const eng of liveEngagements) {
       const eGuid = normalizeId(getProp(eng, 'iar_engagementsid', 'id') || eng.iar_engagementsid);
       if (!eGuid) continue;
@@ -885,9 +901,9 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
       const eTmId = String(getProp(eng, 'iar_name', 'name') || '').trim().toLowerCase();
       const eCode = String(getProp(eng, 'iar_engagementcode', 'engagementcode') || '').trim().toLowerCase();
       const eTitle = String(getProp(eng, 'iar_engagementname', 'engagementname') || '').trim().toLowerCase();
-      if (eTmId && !engGuidByKey.has(eTmId)) engGuidByKey.set(eTmId, eGuid);
-      if (eCode && !engGuidByKey.has(eCode)) engGuidByKey.set(eCode, eGuid);
-      if (eTitle && !engGuidByKey.has(eTitle)) engGuidByKey.set(eTitle, eGuid);
+      registerEngKey(eTmId, eGuid);
+      registerEngKey(eCode, eGuid);
+      registerEngKey(eTitle, eGuid);
     }
 
     const assignmentsByEngGuid = new Map<string, any[]>();
@@ -904,6 +920,15 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
         )
       );
       let matchedEngGuid = (asgFkGuid && engByGuid.has(asgFkGuid) ? asgFkGuid : '') || (asgFkGuid ? engGuidByKey.get(asgFkGuid) || '' : '');
+
+      if (!matchedEngGuid) {
+        const asgCodeVal = String(
+          getProp(asg, 'iar_engagementcode', 'engagementcode', 'iar_tmengagementcode') || ''
+        ).trim().toLowerCase();
+        if (asgCodeVal) {
+          matchedEngGuid = engGuidByKey.get(asgCodeVal) || '';
+        }
+      }
 
       if (!matchedEngGuid) {
         const asgLookupName = String(
@@ -959,8 +984,17 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
         iss['iar_EngagementID@odata.bind'] ||
         iss['iar_engagementid@odata.bind']
       );
+      const isValidIssFkGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(issEngFk);
       let targetEngGuid = issEngFk && engByGuid.has(issEngFk) ? issEngFk : '';
-      if (!targetEngGuid) {
+      if (!targetEngGuid && !isValidIssFkGuid) {
+        const issEngCode = String(
+          getProp(iss, 'iar_engagementcode', 'engagementcode') || ''
+        ).trim().toLowerCase();
+        if (issEngCode) {
+          targetEngGuid = engGuidByKey.get(issEngCode) || '';
+        }
+      }
+      if (!targetEngGuid && !isValidIssFkGuid) {
         const issEngName = String(iss.iar_engagementidname || iss.iar_engagementid || '').trim().toLowerCase();
         if (issEngName) {
           targetEngGuid = engGuidByKey.get(issEngName) || '';
@@ -1135,13 +1169,17 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
             (tmRoleName ? tmRoleByTmId.get(tmRoleName.toLowerCase()) : null);
 
           // tmRole.iar_rolename in Dataverse is Choice integer (828900000..828900009)
-          const roleLabel =
+          const dataverseChoiceLabel =
             tmRole?.iar_rolenamename ||
-            (tmRole?.iar_rolename && (Iar_tmrolesesiar_rolename as any)[tmRole.iar_rolename]) ||
-            tmRoleName ||
-            'Auditor';
+            (tmRole?.iar_rolename !== undefined && tmRole?.iar_rolename !== null
+              ? (Iar_tmrolesesiar_rolename as any)[tmRole.iar_rolename]
+              : '') ||
+            '';
+          const roleLabel = dataverseChoiceLabel || tmRoleName || Iar_tmrolesesiar_rolename[828900000];
           const roleTitle = String(roleLabel);
-          const roleAbbr = getRoleAbbreviation(tmRoleName || tmRole?.iar_logickey || tmRoleId || roleTitle);
+          const roleAbbr = dataverseChoiceLabel
+            ? String(dataverseChoiceLabel).trim()
+            : getRoleAbbreviation(tmRoleName || tmRole?.iar_logickey || tmRoleId || roleTitle);
 
           const rawFullName = matchedUser?.fullname || matchedUser?.name;
           let userName = '';
@@ -1318,6 +1356,13 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
               status: isExcluded ? 'Excluded' : statusText,
               currentLevel: isExcluded ? 'Excluded' : statusText,
               isExcluded: isExcluded,
+              excludedBy: isExcluded
+                ? (modifierUser?.fullname ||
+                    iss.modifiedbyname ||
+                    iss['_modifiedby_value@OData.Community.Display.V1.FormattedValue'] ||
+                    creatorUser?.fullname ||
+                    '')
+                : null,
               excludedAt: isExcluded ? (iss.modifiedon ? new Date(iss.modifiedon).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Excluded') : null,
               excludedTimestamp: isExcluded ? (iss.modifiedon || new Date().toISOString()) : null,
               previousStatus: iss.iar_workflowremarks && iss.iar_workflowremarks.includes('[EXCLUDED_FROM:')
@@ -1400,6 +1445,8 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
               primaryContact: pboName,
               owner: resolvedIssueOwner,
               currentOwner: resolvedIssueOwner,
+              currentOwnerId: ownerId,
+              currentOwnerEmail: ownerUser?.internalemailaddress || '',
               createdBy: creatorUser?.fullname || '',
               lastEditedBy: modifierUser?.fullname || creatorUser?.fullname || '',
               createdAt: iss.createdon || '',
@@ -1643,46 +1690,145 @@ export interface CreateDataverseIssueInput {
   reportRef?: number;
 }
 
+export interface SystemUserOption {
+  value: string;
+  label: string;
+  email: string;
+  networkId?: string;
+}
+
+const SYSTEM_USER_SELECT_FIELDS = ['systemuserid', 'fullname', 'internalemailaddress', 'domainname'];
+let _cachedInitialSystemUsers: SystemUserOption[] | null = null;
+let _initialSystemUsersPromise: Promise<SystemUserOption[]> | null = null;
+
+function mapSystemUserRows(rows: any[]): SystemUserOption[] {
+  const seen = new Set<string>();
+  const options: SystemUserOption[] = [];
+  for (const u of rows || []) {
+    const id = extractCleanGuid(u?.systemuserid || u?.id);
+    const label = String(u?.fullname || u?.name || u?.internalemailaddress || u?.domainname || '').trim();
+    const email = String(u?.internalemailaddress || u?.domainname || '').trim();
+    const networkId = String(u?.domainname || '').trim();
+    if (!id || !label || seen.has(id)) continue;
+    seen.add(id);
+    options.push({ value: id, label, email, networkId });
+  }
+  return options.sort((a, b) => a.label.localeCompare(b.label));
+}
+
 /**
- * Fetches all active systemusers across Dataverse with full skipToken pagination (`maxPageSize: 5000`),
- * removing the 100-row / 500-row ceiling for people pickers.
+ * Loads a fast initial batch of active systemusers (single request capped at `limit`,
+ * session-cached) so Contact dropdowns render immediately without full-tenant pagination.
  */
-export async function fetchAllActiveSystemUsers(): Promise<Array<{ value: string; label: string; email: string }>> {
-  try {
-    let res = await fetchAllDataversePages<any>(
-      (opts) => SystemusersService.getAll(opts),
-      {
-        filter: 'isdisabled eq false',
-        maxPageSize: 5000,
-        select: ['systemuserid', 'fullname', 'internalemailaddress', 'domainname'],
-        opName: 'SystemusersService.getAll(active)',
+export async function fetchInitialSystemUsers(limit = 50): Promise<SystemUserOption[]> {
+  if (_cachedInitialSystemUsers && _cachedInitialSystemUsers.length > 0) {
+    return _cachedInitialSystemUsers;
+  }
+  if (_initialSystemUsersPromise) {
+    return _initialSystemUsersPromise;
+  }
+
+  _initialSystemUsersPromise = (async () => {
+    try {
+      let res: any = await withTimeout(
+        SystemusersService.getAll({
+          filter: 'isdisabled eq false',
+          orderBy: ['fullname asc'],
+          top: limit,
+          select: SYSTEM_USER_SELECT_FIELDS,
+        }),
+        10000,
+        'SystemusersService.getAll(initial)'
+      );
+      let rows = extractDataverseArray(res);
+      if (res?.success === false || rows.length === 0) {
+        res = await withTimeout(
+          SystemusersService.getAll({
+            orderBy: ['fullname asc'],
+            top: limit,
+            select: SYSTEM_USER_SELECT_FIELDS,
+          }),
+          10000,
+          'SystemusersService.getAll(initialFallback)'
+        );
+        rows = extractDataverseArray(res);
       }
+      const mapped = mapSystemUserRows(rows);
+      if (mapped.length > 0) {
+        _cachedInitialSystemUsers = mapped;
+      }
+      return mapped;
+    } catch (err) {
+      console.warn('[DataverseReportingService] Failed fetching initial systemusers:', err);
+      return [];
+    } finally {
+      _initialSystemUsersPromise = null;
+    }
+  })();
+
+  return _initialSystemUsersPromise;
+}
+
+/**
+ * Searches Dataverse `systemusers` dynamically by full name, email (`internalemailaddress`),
+ * or network ID (`domainname`) with a bounded result set (`top: limit`).
+ */
+export async function searchActiveSystemUsers(query: string, limit = 50): Promise<SystemUserOption[]> {
+  const cleanQuery = (query || '').trim();
+  if (!cleanQuery) {
+    return fetchInitialSystemUsers(limit);
+  }
+
+  const escaped = cleanQuery.replace(/'/g, "''");
+  const searchClause = `(contains(fullname,'${escaped}') or contains(internalemailaddress,'${escaped}') or contains(domainname,'${escaped}'))`;
+
+  try {
+    let res: any = await withTimeout(
+      SystemusersService.getAll({
+        filter: `isdisabled eq false and ${searchClause}`,
+        orderBy: ['fullname asc'],
+        top: limit,
+        select: SYSTEM_USER_SELECT_FIELDS,
+      }),
+      10000,
+      'SystemusersService.getAll(search)'
     );
-    if (!res.success) {
-      res = await fetchAllDataversePages<any>(
-        (opts) => SystemusersService.getAll(opts),
-        {
-          maxPageSize: 5000,
-          select: ['systemuserid', 'fullname', 'internalemailaddress', 'domainname'],
-          opName: 'SystemusersService.getAll(allFallback)',
-        }
+
+    if (res?.success === false) {
+      res = await withTimeout(
+        SystemusersService.getAll({
+          filter: searchClause,
+          orderBy: ['fullname asc'],
+          top: limit,
+          select: SYSTEM_USER_SELECT_FIELDS,
+        }),
+        10000,
+        'SystemusersService.getAll(searchFallback)'
       );
     }
-    const seen = new Set<string>();
-    const options: Array<{ value: string; label: string; email: string }> = [];
-    (res.data || []).forEach((u: any) => {
-      const id = extractCleanGuid(u.systemuserid || u.id);
-      const label = String(u.fullname || u.name || u.internalemailaddress || '').trim();
-      const email = String(u.internalemailaddress || u.domainname || '').trim();
-      if (!id || !label || seen.has(id)) return;
-      seen.add(id);
-      options.push({ value: id, label, email });
-    });
-    return options.sort((a, b) => a.label.localeCompare(b.label));
+
+    if (res?.success !== false) {
+      return mapSystemUserRows(extractDataverseArray(res));
+    }
   } catch (err) {
-    console.warn('[DataverseReportingService] Failed fetching all systemusers:', err);
-    return [];
+    console.warn('[DataverseReportingService] Live systemuser search failed, filtering cached users:', err);
   }
+
+  const qLower = cleanQuery.toLowerCase();
+  const base = _cachedInitialSystemUsers || [];
+  return base.filter(
+    (u) =>
+      u.label.toLowerCase().includes(qLower) ||
+      (u.email || '').toLowerCase().includes(qLower) ||
+      (u.networkId || '').toLowerCase().includes(qLower)
+  );
+}
+
+/**
+ * Backward-compatible initial systemuser loader (returns fast cached initial batch rather than full-tenant scan).
+ */
+export async function fetchAllActiveSystemUsers(): Promise<SystemUserOption[]> {
+  return fetchInitialSystemUsers(50);
 }
 
 const ISSUE_STATUS_TO_DATAVERSE_CODE: Record<string, number> = {
@@ -2345,7 +2491,7 @@ export async function createDataverseIssue(
     description: (input.description || input.originalIssue || input.title).trim(),
     issueNarrative: (input.description || input.originalIssue || input.title).trim(),
     rootCause: (input.rootCause || '').trim(),
-    rootCauseType: input.issueCauseType,
+    rootCauseType: input.rootCauseType || input.issueCauseType,
     impact: (input.impact || '').trim(),
     recommendation: (input.recommendation || '').trim(),
     recommendationTitle: input.recommendationTitle || '',
@@ -2372,7 +2518,7 @@ export async function createDataverseIssue(
     accountableProcessArea: input.accountableProcessArea,
     processArea: input.processArea,
     issueType: input.issueType,
-    issueCauseType: input.issueCauseType,
+    issueCauseType: input.issueCauseType || input.rootCauseType,
     issueSource: input.issueSource,
     keyTheme: input.keyTheme,
     repeatFinding: input.repeatFinding,
@@ -3773,6 +3919,8 @@ export async function toggleIssueFunction(
   tech: 'IT' | 'FinOps';
   status: string;
   currentOwner: string;
+  currentOwnerId?: string;
+  currentOwnerEmail?: string;
   unbundledSiblings?: Issue[];
 }> {
   const { cleanIssueGuid, cleanEngGuid } = await resolveIssueGuidAndEngagementGuid(issueId, engagementId);
@@ -3855,14 +4003,21 @@ export async function toggleIssueFunction(
         iar_lockstatus: false,
         iar_lockeddatetime: null,
         'iar_LockedBy@odata.bind': null,
-        'iar_CurrentOwner@odata.bind': isGuid(targetOwnerGuid) ? `/systemusers(${targetOwnerGuid})` : null,
       };
+      if (isGuid(targetOwnerGuid)) {
+        payload['iar_CurrentOwner@odata.bind'] = `/systemusers(${targetOwnerGuid})`;
+      }
 
       await withTimeout(
         Iar_issuesesService.update(cleanIssueGuid, payload),
         15000,
         'Iar_issuesesService.update(toggleIssueFunction)'
       );
+      if (!isGuid(targetOwnerGuid)) {
+        Iar_issuesesService.update(cleanIssueGuid, {
+          'iar_CurrentOwner@odata.bind': null,
+        } as any).catch(() => {});
+      }
       console.info(`[DataverseReportingService] Successfully updated iar_issueses iar_function=${nextFunctionCode}, iar_issuestatus=${targetStatusCode}, owner=${targetOwnerName}`);
     } catch (err) {
       console.warn('[DataverseReportingService] Notice updating iar_issueses for toggleIssueFunction:', err);
@@ -4038,6 +4193,8 @@ export async function toggleIssueFunction(
     tech: nextFunction,
     status: targetStatusText,
     currentOwner: targetOwnerName,
+    currentOwnerId: targetOwnerGuid || '',
+    currentOwnerEmail: targetOwnerEmail || '',
     unbundledSiblings,
   };
 }
@@ -4876,6 +5033,8 @@ export async function excludeIssue(
     id: issueId,
     status: 'Excluded',
     isExcluded: true,
+    excludedBy: actorName,
+    lastEditedBy: actorName,
     excludedTimestamp: nowIso,
     previousStatus: previousStatus,
     workflowRemarks: reason,
@@ -5008,6 +5167,9 @@ export async function includeIssue(
     id: issueId,
     status: targetInfo.statusText as any,
     isExcluded: false,
+    excludedBy: null,
+    excludedAt: null,
+    excludedTimestamp: null,
     workflowRemarks: reason,
     currentOwner: targetOwner.ownerName || actorName,
     ...(newReportRef ? { reportRef: newReportRef, reportReference: newReportRef } : {}),

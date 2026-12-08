@@ -5,7 +5,6 @@ import { SharedButton } from '../../../components/shared/buttons/SharedButton';
 import { SharedTextArea } from '../../../components/shared/inputs/SharedTextArea';
 import { deriveReevaluationStatusForRole } from '../../../services/dataverseReportingService';
 import { getRoleDetails } from '../utils/reportingWorkflowEngine';
-import { stripHtmlToText } from '../../../utils/richTextUtils';
 
 interface CallbackModalProps {
   isOpen: boolean;
@@ -126,7 +125,7 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
               lineHeight: 1.35,
             }}
           >
-            {stripHtmlToText(issue.title) || 'Untitled Issue'}
+            Call Back
           </h3>
         </div>
 

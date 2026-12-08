@@ -6,6 +6,7 @@ export interface SharedFieldErrorProps {
   helperText?: string;
   id?: string;
   className?: string;
+  style?: React.CSSProperties;
 }
 
 /**
@@ -18,6 +19,7 @@ export const SharedFieldError: React.FC<SharedFieldErrorProps> = ({
   helperText,
   id,
   className = '',
+  style,
 }) => {
   if (error && errorMessage) {
     return (
@@ -26,11 +28,34 @@ export const SharedFieldError: React.FC<SharedFieldErrorProps> = ({
         role="alert"
         aria-live="polite"
         className={`mt-1 text-xs text-red-600 font-medium flex items-center gap-1 ${className}`}
+        style={{
+          marginTop: '5px',
+          fontSize: '12px',
+          lineHeight: 1.4,
+          color: '#dc2626',
+          fontWeight: 500,
+          display: 'flex',
+          alignItems: 'center',
+          gap: '6px',
+          fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
+          ...style,
+        }}
       >
         <svg
+          width={14}
+          height={14}
           className="w-3.5 h-3.5 shrink-0 inline-block text-red-600"
+          style={{
+            width: '14px',
+            height: '14px',
+            minWidth: '14px',
+            flexShrink: 0,
+            display: 'inline-block',
+            color: '#dc2626',
+          }}
           fill="currentColor"
           viewBox="0 0 20 20"
+          aria-hidden="true"
         >
           <path
             fillRule="evenodd"
@@ -45,7 +70,19 @@ export const SharedFieldError: React.FC<SharedFieldErrorProps> = ({
 
   if (helperText) {
     return (
-      <div id={id} className={`mt-1 text-xs text-slate-500 font-normal ${className}`}>
+      <div
+        id={id}
+        className={`mt-1 text-xs text-slate-500 font-normal ${className}`}
+        style={{
+          marginTop: '4px',
+          fontSize: '12px',
+          lineHeight: 1.4,
+          color: '#64748b',
+          fontWeight: 400,
+          fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
+          ...style,
+        }}
+      >
         {helperText}
       </div>
     );

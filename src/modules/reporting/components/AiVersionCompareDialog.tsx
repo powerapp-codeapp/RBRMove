@@ -192,7 +192,7 @@ export const AiVersionCompareDialog: React.FC<AiVersionCompareDialogProps> = ({
           </SharedButton>
 
           <SharedButton
-            variant="success"
+            variant="primary"
             size="small"
             startIcon={<Check size={14} />}
             onClick={handleApplyMerge}

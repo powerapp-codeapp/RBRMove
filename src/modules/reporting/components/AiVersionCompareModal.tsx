@@ -123,7 +123,7 @@ export const AiVersionCompareModal: React.FC<AiVersionCompareModalProps> = ({
 
           <SharedButton
             type="button"
-            variant="success"
+            variant="primary"
             size="small"
             startIcon={<Check size={14} />}
             onClick={onKeepSelected}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import Popper from '@mui/material/Popper';
 import {
   MessageSquare,
   X,
@@ -76,8 +77,17 @@ export const FieldCommentPopover: React.FC<FieldCommentPopoverProps> = ({
   const [selectedTaggedUser, setSelectedTaggedUser] = useState<CommentUser | null>(null);
   const [isTagDropdownOpen, setIsTagDropdownOpen] = useState(false);
   const [isDrawerMode, setIsDrawerMode] = useState(false);
+  const [resolvedAnchorEl, setResolvedAnchorEl] = useState<HTMLElement | null>(null);
   const tagDropdownRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const anchorMarkerRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const parent = anchorMarkerRef.current?.parentElement || null;
+    if (parent && parent !== resolvedAnchorEl) {
+      setResolvedAnchorEl(parent);
+    }
+  }, [isOpen, resolvedAnchorEl]);
 
   // Close tag dropdown on click outside
   useEffect(() => {
@@ -90,7 +100,9 @@ export const FieldCommentPopover: React.FC<FieldCommentPopoverProps> = ({
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
-  if (!isOpen) return null;
+  if (!isOpen) {
+    return <span ref={anchorMarkerRef} style={{ display: 'none' }} aria-hidden="true" />;
+  }
 
   const handlePost = () => {
     if (!commentText.trim()) return;
@@ -606,62 +618,87 @@ export const FieldCommentPopover: React.FC<FieldCommentPopoverProps> = ({
   // When in Drawer Mode, render directly to document.body via Portal starting at top: 0
   // so it sits entirely on top of the global header and page title bar!
   if (isDrawerMode) {
-    return createPortal(
-      <div
-        ref={popoverRef}
-        className="slim-light-scrollbar"
-        data-field-comment-drawer="true"
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          position: 'fixed',
-          top: 0,
-          bottom: 0,
-          right: 0,
-          width: '390px',
-          maxWidth: '92vw',
-          backgroundColor: '#ffffff',
-          borderLeft: '1px solid #CBD5E1',
-          boxShadow: '-8px 0 32px rgba(0,0,0,0.18)',
-          zIndex: 99999,
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          textAlign: 'left',
-          animation: 'slideInRight 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
-        }}
-      >
-        {renderInnerContent()}
-      </div>,
-      document.body
+    return (
+      <>
+        <span ref={anchorMarkerRef} style={{ display: 'none' }} aria-hidden="true" />
+        {createPortal(
+          <div
+            ref={popoverRef}
+            className="slim-light-scrollbar"
+            data-field-comment-drawer="true"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              top: 0,
+              bottom: 0,
+              right: 0,
+              width: '390px',
+              maxWidth: '92vw',
+              backgroundColor: '#ffffff',
+              borderLeft: '1px solid #CBD5E1',
+              boxShadow: '-8px 0 32px rgba(0,0,0,0.18)',
+              zIndex: 99999,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              textAlign: 'left',
+              animation: 'slideInRight 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
+            }}
+          >
+            {renderInnerContent()}
+          </div>,
+          document.body
+        )}
+      </>
     );
   }
 
-  // Normal in-situ popover mode
+  const activeAnchor = resolvedAnchorEl || anchorMarkerRef.current?.parentElement || null;
+
+  // Normal in-situ popover mode rendered via MUI Popper in document.body so parent
+  // scroll containers, sticky headers, and narrow column edges never crop the popover.
   return (
-    <div
-      ref={popoverRef}
-      className="slim-light-scrollbar"
-      onClick={(e) => e.stopPropagation()}
-      style={{
-        position: 'absolute',
-        top: placement === 'up' ? 'auto' : 'calc(100% + 6px)',
-        bottom: placement === 'up' ? 'calc(100% + 6px)' : 'auto',
-        right: 0,
-        width: '360px',
-        maxWidth: '92vw',
-        backgroundColor: '#ffffff',
-        borderRadius: '8px',
-        border: '1px solid #CBD5E1',
-        boxShadow: '0 16px 36px rgba(0,0,0,0.18), 0 2px 8px rgba(0,0,0,0.06)',
-        zIndex: 500,
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'visible',
-        textAlign: 'left',
-        animation: 'fadeIn 0.15s ease',
-      }}
-    >
-      {renderInnerContent()}
-    </div>
+    <>
+      <span ref={anchorMarkerRef} style={{ display: 'none' }} aria-hidden="true" />
+      <Popper
+        open={isOpen && Boolean(activeAnchor)}
+        anchorEl={activeAnchor}
+        placement={placement === 'up' ? 'top-end' : 'bottom-end'}
+        style={{ zIndex: 99999 }}
+        modifiers={[
+          { name: 'offset', options: { offset: [0, 6] } },
+          {
+            name: 'preventOverflow',
+            options: { boundary: 'viewport', padding: 12, altAxis: true },
+          },
+          {
+            name: 'flip',
+            options: { fallbackPlacements: ['top-end', 'bottom-start', 'top-start'] },
+          },
+        ]}
+      >
+        <div
+          ref={popoverRef}
+          className="field-comment-container slim-light-scrollbar"
+          data-field-comment-container="true"
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            width: '360px',
+            maxWidth: '92vw',
+            backgroundColor: '#ffffff',
+            borderRadius: '8px',
+            border: '1px solid #CBD5E1',
+            boxShadow: '0 16px 36px rgba(0,0,0,0.18), 0 2px 8px rgba(0,0,0,0.06)',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'visible',
+            textAlign: 'left',
+            animation: 'fadeIn 0.15s ease',
+          }}
+        >
+          {renderInnerContent()}
+        </div>
+      </Popper>
+    </>
   );
 };

@@ -1,7 +1,6 @@
 import { jsPDF } from 'jspdf';
 import type { Issue } from '../../../types/dataverse.types';
 import { isIssueExcluded, sortAndSequenceIssues } from './issueOrdering';
-import { isITIssue } from './reportingWorkflowEngine';
 import { parseDescriptionWithViolations } from './violationParser';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
 
@@ -343,17 +342,16 @@ export function downloadAuditReportPdf({
     const critLabel = sanitizePdfText((item.criticality || '').trim()) || 'Not Rated';
     const critRgb = getCriticalityRgb(item.criticality);
 
-    const resolvedFunction = sanitizePdfText(
-      item.accountableFunction ||
-        item.function ||
-        (isITIssue(item) ? 'IT' : 'FinOps')
-    );
+    const resolvedFunction = sanitizePdfText(item.accountableFunction || '') || '-';
     const resolvedProcessArea = sanitizePdfText(item.processArea || item.accountableProcessArea || '') || '-';
     const resolvedRepeatFinding = sanitizePdfText(item.repeatFinding || '') || '-';
     const resolvedCauseType = sanitizePdfText(item.rootCauseType || item.issueCauseType || '') || '-';
     const resolvedSox = sanitizePdfText(item.soxReportable || '') || '-';
 
-    const rawNarrative = item.issueNarrative || item.description || item.originalIssue || item.issue || '';
+    const rawNarrative =
+      item.issueNarrative !== undefined || item.description !== undefined
+        ? item.issueNarrative || item.description || item.issue || ''
+        : item.originalIssue || item.issue || '';
     const parsedViolations = parseDescriptionWithViolations(rawNarrative);
     let issueBodyText = '';
     if (parsedViolations && parsedViolations.hasViolations) {
@@ -468,7 +466,7 @@ export function downloadAuditReportPdf({
           label: 'Management Response:',
           bodyText: htmlToPdfReadableText(
             item.businessManagementResponse || item.managementResponse || item.managementActionPlan,
-            'Pending formal business response'
+            '-'
           ),
         },
       ],
