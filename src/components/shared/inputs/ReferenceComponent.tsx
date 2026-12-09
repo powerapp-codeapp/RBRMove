@@ -348,7 +348,7 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
             reason: formReason.trim(),
             references: {
               ...(it.references || {}),
-              filename: formFramework.trim(),
+              filename: it.references?.filename?.trim() || formFramework.trim(),
             },
           };
         }
