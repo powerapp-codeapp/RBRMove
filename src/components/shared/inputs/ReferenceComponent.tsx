@@ -76,6 +76,7 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
   const [activeItem, setActiveItem] = useState<FrameworkReferenceItem | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [docUrl, setDocUrl] = useState<string>('');
+  const [docBytes, setDocBytes] = useState<Uint8Array | null>(null);
   const [docExt, setDocExt] = useState<string>('');
   const [docHtmlPreview, setDocHtmlPreview] = useState<string>('');
   const [isDocLoading, setIsDocLoading] = useState<boolean>(false);
@@ -164,6 +165,7 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
       const seq = ++docFetchSeqRef.current;
       revokeCurrentDocUrl();
       setDocExt('');
+      setDocBytes(null);
       setDocHtmlPreview('');
       setDocError(null);
       setIsDocLoading(true);
@@ -177,6 +179,12 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
         setDocUrl(objectUrl);
         setDocExt(result.extension);
         setDocHtmlPreview(result.htmlPreview || '');
+        if (result.extension === 'pdf' || result.mimeType === 'application/pdf') {
+          const buf = await result.blob.arrayBuffer();
+          if (seq === docFetchSeqRef.current) {
+            setDocBytes(new Uint8Array(buf));
+          }
+        }
       } catch (err: any) {
         if (seq !== docFetchSeqRef.current) return;
         setDocError(err?.message || 'Failed to load policy document.');
@@ -201,6 +209,7 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
     setActiveItem(null);
     setIsDocLoading(false);
     setDocError(null);
+    setDocBytes(null);
     setDocExt('');
     setDocHtmlPreview('');
     revokeCurrentDocUrl();
@@ -728,6 +737,7 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
         fileExtension={docExt}
         pageNumber={activeItem?.references?.page_number}
         pdfUrl={docUrl}
+        pdfBytes={docBytes}
         docxHtml={docHtmlPreview}
         externalLinkUrl={externalLinkUrl}
         reason={activeItem?.reason}

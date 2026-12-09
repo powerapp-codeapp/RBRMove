@@ -1,6 +1,7 @@
 import React from 'react';
 import Drawer from '@mui/material/Drawer';
 import { BookOpen, ExternalLink, X, Download, FileText, AlertCircle, RotateCcw } from 'lucide-react';
+import { PdfCanvasViewer } from './PdfCanvasViewer';
 
 export interface PdfPreviewDrawerProps {
   open: boolean;
@@ -11,6 +12,7 @@ export interface PdfPreviewDrawerProps {
   fileExtension?: string;
   pageNumber?: number | string;
   pdfUrl: string;
+  pdfBytes?: Uint8Array | null;
   docxHtml?: string;
   externalLinkUrl?: string;
   reason?: string;
@@ -31,6 +33,7 @@ export const PdfPreviewDrawer: React.FC<PdfPreviewDrawerProps> = ({
   fileExtension,
   pageNumber,
   pdfUrl,
+  pdfBytes,
   docxHtml,
   externalLinkUrl,
   isLoading = false,
@@ -56,11 +59,8 @@ export const PdfPreviewDrawer: React.FC<PdfPreviewDrawerProps> = ({
   const isPdf = normalizedExt === 'pdf' || normalizedExt === '';
   const externalHref = externalLinkUrl || (isInlineFrame || isImage ? pdfUrl : undefined);
 
-  const iframeSrc = pdfUrl
-    ? isPdf
-      ? `${pdfUrl}#${parsedPage ? `page=${parsedPage}&` : ''}toolbar=0&navpanes=0&scrollbar=1&view=FitH`
-      : pdfUrl
-    : '';
+  const iframeSrc = pdfUrl ? pdfUrl : '';
+  const initialPageNum = parsedPage ? parseInt(parsedPage, 10) : undefined;
 
   return (
     <Drawer
@@ -399,6 +399,14 @@ export const PdfPreviewDrawer: React.FC<PdfPreviewDrawerProps> = ({
               dangerouslySetInnerHTML={{ __html: docxHtml || '' }}
             />
           </div>
+        ) : isPdf && (pdfBytes || pdfUrl) ? (
+          <PdfCanvasViewer
+            pdfBytes={pdfBytes}
+            pdfUrl={pdfUrl}
+            initialPage={initialPageNum}
+            filename={filename}
+            downloadUrl={pdfUrl}
+          />
         ) : isImage ? (
           <div
             style={{
