@@ -26,7 +26,10 @@ interface WorkpaperTaxonomiesTabProps {
   impactedMrcOptions: { value: string; label: string }[];
   systemUsers: { value: string; label: string; email?: string }[];
   isUsersLoading?: boolean;
+  isLoadingMoreUsers?: boolean;
+  hasMoreUsers?: boolean;
   onSearchUsers?: (query: string, reason?: string) => void;
+  onLoadMoreUsers?: () => void;
   onFieldChange: (field: keyof Issue, value: any) => void;
   onFieldsPatch?: (patch: Partial<Issue>) => void;
   renderCommentTrigger: (fieldKey: string, fieldLabel: string) => React.ReactNode;
@@ -54,7 +57,10 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
   impactedMrcOptions,
   systemUsers,
   isUsersLoading = false,
+  isLoadingMoreUsers = false,
+  hasMoreUsers = false,
   onSearchUsers,
+  onLoadMoreUsers,
   onFieldChange,
   onFieldsPatch,
   renderCommentTrigger,
@@ -142,6 +148,9 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
         onInputChange={(val, reason) => onSearchUsers?.(val, reason)}
         loading={isUsersLoading}
         loadingText="Searching contacts..."
+        hasMore={hasMoreUsers}
+        isLoadingMore={isLoadingMoreUsers}
+        onLoadMore={onLoadMoreUsers}
         options={systemUsers}
         getOptionLabel={(option) => option.label || ''}
         isOptionEqualToValue={(option, val) => option.value === val.value}
@@ -157,6 +166,9 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
         onInputChange={(val, reason) => onSearchUsers?.(val, reason)}
         loading={isUsersLoading}
         loadingText="Searching contacts..."
+        hasMore={hasMoreUsers}
+        isLoadingMore={isLoadingMoreUsers}
+        onLoadMore={onLoadMoreUsers}
         options={systemUsers}
         disabled={isFieldDisabled}
         placeholder="Search Supporting Contact(s) by name or email..."

@@ -25,6 +25,7 @@ import {
   reformatFieldTextWithAi,
   evaluateIssueWithAi,
   fetchAiFormattingContexts,
+  parseAiIssueGenerationOutput,
   DEFAULT_AI_FORMATTING_OPTIONS,
 } from '../../../services/dataverseReportingService';
 import type { QualityGuidelinesPayload } from '../data/mockGuidelinesData';
@@ -551,7 +552,14 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     issue.findingOwners,
   ]);
 
-  const { systemUsers, isUsersLoading, handleSearchUsers } = useSystemUserSearch({
+  const {
+    systemUsers,
+    isUsersLoading,
+    isLoadingMoreUsers,
+    hasMoreUsers,
+    handleSearchUsers,
+    handleLoadMoreUsers,
+  } = useSystemUserSearch({
     enabled: true,
     seedUsers: contactSeedUsers,
     selectedIds: selectedContactIds,
@@ -977,22 +985,10 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       });
 
       if (flowRes?.data?.generateoutput) {
-        const rawOutput = flowRes.data.generateoutput;
-        const parsed = typeof rawOutput === 'string' ? JSON.parse(rawOutput) : rawOutput;
-        const resp = parsed?.response || parsed;
-        if (resp && (resp.issue_header || resp.rectified_issue)) {
-          candidate = {
-            updatedIssueHeader: resp.issue_header || '',
-            description: resp.rectified_issue || '',
-            rootCause: resp.root_cause || '',
-            impact: resp.impact || '',
-            recommendation: resp.recommendations || '',
-            nonComplianceReferences:
-              typeof resp.non_compliance_references === 'string'
-                ? resp.non_compliance_references
-                : JSON.stringify(resp.non_compliance_references || issue.nonComplianceReferences || ''),
-          };
-        }
+        candidate = parseAiIssueGenerationOutput(
+          flowRes.data.generateoutput,
+          issue.nonComplianceReferences || ''
+        );
       }
     } catch {
       // Fallback to local synthesizer when flow is unavailable
@@ -1554,7 +1550,10 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
             impactedMrcOptions={impactedMrcOptions}
             systemUsers={systemUsers}
             isUsersLoading={isUsersLoading}
+            isLoadingMoreUsers={isLoadingMoreUsers}
+            hasMoreUsers={hasMoreUsers}
             onSearchUsers={handleSearchUsers}
+            onLoadMoreUsers={handleLoadMoreUsers}
             onFieldChange={handleFieldChange}
             onFieldsPatch={handleFieldsPatch}
             renderCommentTrigger={renderCommentTrigger}

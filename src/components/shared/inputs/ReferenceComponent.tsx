@@ -37,11 +37,11 @@ export interface ReferenceComponentProps {
 function resolveReferenceDocumentName(item: FrameworkReferenceItem): string {
   const stripExt = (name: string) => name.replace(/\.(docx?|pdf|xlsx?|pptx?|txt)$/i, '').trim();
 
-  const rawFramework = item.framework_name?.trim();
-  if (rawFramework) return stripExt(rawFramework);
-
   const rawFilename = item.references?.filename?.trim();
   if (rawFilename) return stripExt(rawFilename);
+
+  const rawFramework = item.framework_name?.trim();
+  if (rawFramework) return stripExt(rawFramework);
 
   const rawLink = item.references?.file_link?.trim();
   if (rawLink) {
@@ -55,6 +55,87 @@ function resolveReferenceDocumentName(item: FrameworkReferenceItem): string {
   }
 
   return item.references?.file_id?.trim() || '';
+}
+
+function normalizeRawReferenceEntries(rawList: any[]): FrameworkReferenceItem[] {
+  const normalized: FrameworkReferenceItem[] = [];
+  let seq = 1;
+
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== 'object') continue;
+
+    // Nested AI schema: { framework, framework_acronym, classification, violations: [...] }
+    if (Array.isArray(entry.violations) || (entry.framework && !entry.framework_name)) {
+      const frameworkTitle = String(
+        entry.framework || entry.framework_name || entry.framework_acronym || ''
+      ).trim();
+      const violations = Array.isArray(entry.violations) ? entry.violations : [];
+
+      if (violations.length > 0) {
+        for (const v of violations) {
+          if (!v || typeof v !== 'object') continue;
+          const firstLoc = Array.isArray(v.source_locations) ? v.source_locations[0] : undefined;
+          const sourceFile = String(
+            v.source_file || firstLoc?.source_file || entry.source_file || ''
+          ).trim();
+          const locator = String(
+            v.locator ||
+              firstLoc?.locator ||
+              (firstLoc?.page_start ? `Page ${firstLoc.page_start}` : '') ||
+              ''
+          ).trim();
+          const blockId =
+            (Array.isArray(firstLoc?.source_block_ids) ? firstLoc.source_block_ids[0] : undefined) ||
+            v.file_id;
+
+          normalized.push({
+            no: seq++,
+            framework_name: frameworkTitle || sourceFile || 'Reference Document',
+            violated_section_clause: String(
+              v.violated_section || v.violated_section_clause || entry.classification || ''
+            ).trim(),
+            reason: String(v.reason || entry.reason || entry.classification || '').trim(),
+            references: {
+              filename: sourceFile || frameworkTitle || undefined,
+              page_number: locator || undefined,
+              file_link: v.file_link || entry.file_link || undefined,
+              file_id: blockId ? String(blockId) : undefined,
+            },
+          });
+        }
+      } else if (frameworkTitle) {
+        normalized.push({
+          no: seq++,
+          framework_name: frameworkTitle,
+          violated_section_clause: String(
+            entry.violated_section_clause || entry.violated_section || entry.classification || ''
+          ).trim(),
+          reason: String(entry.reason || '').trim(),
+          references: {
+            filename: String(entry.source_file || frameworkTitle).trim(),
+            file_link: entry.file_link || undefined,
+          },
+        });
+      }
+      continue;
+    }
+
+    // Legacy / flat FrameworkReferenceItem shape
+    normalized.push({
+      no: entry.no ?? seq,
+      framework_name: String(entry.framework_name || entry.framework || '').trim(),
+      violated_section_clause: entry.violated_section_clause
+        ? String(entry.violated_section_clause).trim()
+        : entry.violated_section
+          ? String(entry.violated_section).trim()
+          : undefined,
+      reason: entry.reason ? String(entry.reason).trim() : undefined,
+      references: entry.references || (entry.source_file ? { filename: String(entry.source_file).trim() } : undefined),
+    });
+    seq++;
+  }
+
+  return normalized;
 }
 
 /**
@@ -109,19 +190,19 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
   const [formReason, setFormReason] = useState('');
   const [formError, setFormError] = useState('');
 
-  // Safely parse raw JSON or plain text into structured items
+  // Safely parse raw JSON (flat or nested violations schema) or plain text into structured items
   const items: FrameworkReferenceItem[] = useMemo(() => {
     if (!value) return [];
-    if (Array.isArray(value)) return value;
-    if (typeof value === 'object') return [value];
+    if (Array.isArray(value)) return normalizeRawReferenceEntries(value);
+    if (typeof value === 'object') return normalizeRawReferenceEntries([value]);
 
     const strVal = String(value).trim();
     if (!strVal) return [];
 
     try {
       const parsed = JSON.parse(strVal);
-      if (Array.isArray(parsed)) return parsed;
-      if (parsed && typeof parsed === 'object') return [parsed];
+      if (Array.isArray(parsed)) return normalizeRawReferenceEntries(parsed);
+      if (parsed && typeof parsed === 'object') return normalizeRawReferenceEntries([parsed]);
     } catch {
       // Fallback parser for semicolon/newline delimited text
       const lines = strVal.split(/\n|;/).map((s) => s.trim()).filter(Boolean);

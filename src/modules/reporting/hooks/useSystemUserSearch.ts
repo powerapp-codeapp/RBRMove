@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
-  fetchInitialSystemUsers,
-  searchActiveSystemUsers,
+  fetchSystemUsersPage,
   type SystemUserOption,
 } from '../../../services/dataverseReportingService';
 
@@ -12,10 +11,17 @@ export interface UseSystemUserSearchOptions {
   debounceMs?: number;
 }
 
+function appendUniqueUsers(prev: SystemUserOption[], incoming: SystemUserOption[]): SystemUserOption[] {
+  if (incoming.length === 0) return prev;
+  const seen = new Set(prev.map((u) => u.value.toLowerCase()));
+  const additions = incoming.filter((u) => !seen.has(u.value.toLowerCase()));
+  return additions.length > 0 ? [...prev, ...additions] : prev;
+}
+
 /**
- * Provides fast initial systemusers loading (cached single page) plus debounced
- * server-side search by name, email (`internalemailaddress`), or network ID (`domainname`).
- * Preserves selected contact options across searches so chips/values never vanish.
+ * Provides fast initial systemusers loading (50-row cursor page) with scroll-to-load-more
+ * pagination and debounced server-side search by name, email (`internalemailaddress`), or
+ * network ID (`domainname`). Preserves selected contact options across searches.
  */
 export function useSystemUserSearch({
   enabled = true,
@@ -24,13 +30,22 @@ export function useSystemUserSearch({
   debounceMs = 250,
 }: UseSystemUserSearchOptions = {}) {
   const [initialUsers, setInitialUsers] = useState<SystemUserOption[]>([]);
+  const [initialSkipToken, setInitialSkipToken] = useState<string | null>(null);
+  const [initialHasMore, setInitialHasMore] = useState(false);
+
   const [activeResults, setActiveResults] = useState<SystemUserOption[] | null>(null);
+  const [searchSkipToken, setSearchSkipToken] = useState<string | null>(null);
+  const [searchHasMore, setSearchHasMore] = useState(false);
+
   const [isInitialLoading, setIsInitialLoading] = useState(false);
   const [isSearchingUsers, setIsSearchingUsers] = useState(false);
+  const [isLoadingMoreUsers, setIsLoadingMoreUsers] = useState(false);
 
   const knownUsersRef = useRef<Map<string, SystemUserOption>>(new Map());
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchGenRef = useRef(0);
+  const activeQueryRef = useRef('');
+  const isLoadingMoreRef = useRef(false);
 
   const rememberUsers = useCallback(
     (list: Array<{ value: string; label: string; email?: string; networkId?: string }>) => {
@@ -58,20 +73,26 @@ export function useSystemUserSearch({
     }
   }, [seedUsers, rememberUsers]);
 
-  // Load bounded initial batch immediately when enabled
+  // Load bounded initial page immediately when enabled
   useEffect(() => {
     if (!enabled) return;
     let isSubscribed = true;
     setIsInitialLoading(true);
 
-    fetchInitialSystemUsers(50)
-      .then((opts) => {
+    fetchSystemUsersPage({ pageSize: 50 })
+      .then((page) => {
         if (!isSubscribed) return;
-        rememberUsers(opts);
-        setInitialUsers(opts);
+        rememberUsers(page.options);
+        setInitialUsers((prev) => (prev.length > page.options.length ? prev : page.options));
+        setInitialSkipToken(page.nextSkipToken);
+        setInitialHasMore(page.hasMore);
       })
       .catch(() => {
-        if (isSubscribed) setInitialUsers([]);
+        if (isSubscribed) {
+          setInitialUsers([]);
+          setInitialSkipToken(null);
+          setInitialHasMore(false);
+        }
       })
       .finally(() => {
         if (isSubscribed) setIsInitialLoading(false);
@@ -96,10 +117,13 @@ export function useSystemUserSearch({
         debounceTimerRef.current = null;
       }
 
-      // When an option is selected ('reset'), restore initial options cleanly without extra network call
+      // When an option is selected ('reset'), restore browse list without extra network call
       if (reason === 'reset') {
         searchGenRef.current += 1;
+        activeQueryRef.current = '';
         setActiveResults(null);
+        setSearchSkipToken(null);
+        setSearchHasMore(false);
         setIsSearchingUsers(false);
         return;
       }
@@ -107,23 +131,31 @@ export function useSystemUserSearch({
       const trimmed = (query || '').trim();
       if (!trimmed) {
         searchGenRef.current += 1;
+        activeQueryRef.current = '';
         setActiveResults(null);
+        setSearchSkipToken(null);
+        setSearchHasMore(false);
         setIsSearchingUsers(false);
         return;
       }
 
       const reqGen = ++searchGenRef.current;
+      activeQueryRef.current = trimmed;
       setIsSearchingUsers(true);
 
       debounceTimerRef.current = setTimeout(async () => {
         try {
-          const found = await searchActiveSystemUsers(trimmed, 50);
+          const page = await fetchSystemUsersPage({ query: trimmed, pageSize: 50 });
           if (reqGen !== searchGenRef.current) return;
-          rememberUsers(found);
-          setActiveResults(found);
+          rememberUsers(page.options);
+          setActiveResults(page.options);
+          setSearchSkipToken(page.nextSkipToken);
+          setSearchHasMore(page.hasMore);
         } catch {
           if (reqGen === searchGenRef.current) {
             setActiveResults([]);
+            setSearchSkipToken(null);
+            setSearchHasMore(false);
           }
         } finally {
           if (reqGen === searchGenRef.current) {
@@ -134,6 +166,56 @@ export function useSystemUserSearch({
     },
     [debounceMs, rememberUsers]
   );
+
+  const isSearchMode = activeResults !== null;
+  const hasMoreUsers = isSearchMode ? searchHasMore : initialHasMore;
+
+  const handleLoadMoreUsers = useCallback(async () => {
+    if (isLoadingMoreRef.current || isInitialLoading || isSearchingUsers) return;
+    const token = isSearchMode ? searchSkipToken : initialSkipToken;
+    const querySnapshot = isSearchMode ? activeQueryRef.current : '';
+    const genSnapshot = searchGenRef.current;
+    if (!token) return;
+
+    isLoadingMoreRef.current = true;
+    setIsLoadingMoreUsers(true);
+
+    try {
+      const page = await fetchSystemUsersPage({
+        query: querySnapshot || undefined,
+        pageSize: 50,
+        skipToken: token,
+      });
+
+      if (genSnapshot !== searchGenRef.current) return;
+
+      rememberUsers(page.options);
+      if (isSearchMode) {
+        setActiveResults((prev) => appendUniqueUsers(prev || [], page.options));
+        setSearchSkipToken(page.nextSkipToken);
+        setSearchHasMore(page.hasMore);
+      } else {
+        setInitialUsers((prev) => appendUniqueUsers(prev, page.options));
+        setInitialSkipToken(page.nextSkipToken);
+        setInitialHasMore(page.hasMore);
+      }
+    } catch {
+      if (genSnapshot === searchGenRef.current) {
+        if (isSearchMode) setSearchHasMore(false);
+        else setInitialHasMore(false);
+      }
+    } finally {
+      isLoadingMoreRef.current = false;
+      setIsLoadingMoreUsers(false);
+    }
+  }, [
+    isInitialLoading,
+    isSearchingUsers,
+    isSearchMode,
+    searchSkipToken,
+    initialSkipToken,
+    rememberUsers,
+  ]);
 
   // Merge selected/seed records + active list (or initial list) without duplicates
   const systemUsers = useMemo<SystemUserOption[]>(() => {
@@ -150,7 +232,6 @@ export function useSystemUserSearch({
 
     const mergedMap = new Map<string, SystemUserOption>();
 
-    // Ensure currently selected contacts & seed contacts stay resolvable
     for (const sid of selectedIds) {
       const cleanSid = String(sid || '').trim();
       if (!cleanSid) continue;
@@ -185,6 +266,9 @@ export function useSystemUserSearch({
   return {
     systemUsers,
     isUsersLoading: isInitialLoading || isSearchingUsers,
+    isLoadingMoreUsers,
+    hasMoreUsers,
     handleSearchUsers,
+    handleLoadMoreUsers,
   };
 }

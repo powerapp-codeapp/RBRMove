@@ -1724,9 +1724,15 @@ export interface SystemUserOption {
   networkId?: string;
 }
 
+export interface SystemUserPageResult {
+  options: SystemUserOption[];
+  nextSkipToken: string | null;
+  hasMore: boolean;
+}
+
 const SYSTEM_USER_SELECT_FIELDS = ['systemuserid', 'fullname', 'internalemailaddress', 'domainname'];
-let _cachedInitialSystemUsers: SystemUserOption[] | null = null;
-let _initialSystemUsersPromise: Promise<SystemUserOption[]> | null = null;
+let _cachedInitialSystemUsersPage: SystemUserPageResult | null = null;
+let _initialSystemUsersPromise: Promise<SystemUserPageResult> | null = null;
 
 function mapSystemUserRows(rows: any[]): SystemUserOption[] {
   const seen = new Set<string>();
@@ -1743,112 +1749,138 @@ function mapSystemUserRows(rows: any[]): SystemUserOption[] {
   return options.sort((a, b) => a.label.localeCompare(b.label));
 }
 
+function extractNextSkipToken(res: any): string | null {
+  const token =
+    typeof res?.skipToken === 'string' && res.skipToken.trim()
+      ? res.skipToken.trim()
+      : null;
+  return token;
+}
+
+/**
+ * Fetches a single page of Dataverse `systemusers` using `maxPageSize` + `skipToken` cursor
+ * so contact dropdowns load fast initially and append more rows as the user scrolls down.
+ */
+export async function fetchSystemUsersPage(options: {
+  query?: string;
+  pageSize?: number;
+  skipToken?: string | null;
+} = {}): Promise<SystemUserPageResult> {
+  const pageSize = options.pageSize ?? 50;
+  const cleanQuery = (options.query || '').trim();
+  const skipToken = options.skipToken?.trim() || undefined;
+
+  if (!cleanQuery && !skipToken && _cachedInitialSystemUsersPage && _cachedInitialSystemUsersPage.options.length > 0) {
+    return _cachedInitialSystemUsersPage;
+  }
+  if (!cleanQuery && !skipToken && _initialSystemUsersPromise) {
+    return _initialSystemUsersPromise;
+  }
+
+  const runPageQuery = async (): Promise<SystemUserPageResult> => {
+    try {
+      let filterClause = 'isdisabled eq false';
+      let fallbackFilter: string | undefined = undefined;
+      if (cleanQuery) {
+        const escaped = cleanQuery.replace(/'/g, "''");
+        const searchClause = `(contains(fullname,'${escaped}') or contains(internalemailaddress,'${escaped}') or contains(domainname,'${escaped}'))`;
+        filterClause = `isdisabled eq false and ${searchClause}`;
+        fallbackFilter = searchClause;
+      }
+
+      const queryOpts: DataversePageQueryOptions = {
+        filter: filterClause,
+        orderBy: ['fullname asc'],
+        maxPageSize: pageSize,
+        select: SYSTEM_USER_SELECT_FIELDS,
+      };
+      if (skipToken) queryOpts.skipToken = skipToken;
+
+      let res: any = await withTimeout(
+        SystemusersService.getAll(queryOpts),
+        10000,
+        cleanQuery ? 'SystemusersService.getAll(searchPage)' : 'SystemusersService.getAll(page)'
+      );
+      let rows = extractDataverseArray(res);
+
+      if (res?.success === false || (!skipToken && rows.length === 0 && !cleanQuery)) {
+        const fallbackOpts: DataversePageQueryOptions = {
+          orderBy: ['fullname asc'],
+          maxPageSize: pageSize,
+          select: SYSTEM_USER_SELECT_FIELDS,
+        };
+        if (fallbackFilter) fallbackOpts.filter = fallbackFilter;
+        if (skipToken) fallbackOpts.skipToken = skipToken;
+
+        res = await withTimeout(
+          SystemusersService.getAll(fallbackOpts),
+          10000,
+          'SystemusersService.getAll(pageFallback)'
+        );
+        rows = extractDataverseArray(res);
+      }
+
+      if (res?.success !== false) {
+        const mapped = mapSystemUserRows(rows);
+        const nextToken = extractNextSkipToken(res);
+        const result: SystemUserPageResult = {
+          options: mapped,
+          nextSkipToken: nextToken && nextToken !== skipToken ? nextToken : null,
+          hasMore: Boolean(nextToken && nextToken !== skipToken && mapped.length > 0),
+        };
+        if (!cleanQuery && !skipToken && mapped.length > 0) {
+          _cachedInitialSystemUsersPage = result;
+        }
+        return result;
+      }
+    } catch (err) {
+      console.warn('[DataverseReportingService] Failed fetching systemusers page:', err);
+    }
+
+    // Offline / cached fallback for search
+    if (cleanQuery && _cachedInitialSystemUsersPage?.options) {
+      const qLower = cleanQuery.toLowerCase();
+      return {
+        options: _cachedInitialSystemUsersPage.options.filter(
+          (u) =>
+            u.label.toLowerCase().includes(qLower) ||
+            (u.email || '').toLowerCase().includes(qLower) ||
+            (u.networkId || '').toLowerCase().includes(qLower)
+        ),
+        nextSkipToken: null,
+        hasMore: false,
+      };
+    }
+
+    return { options: [], nextSkipToken: null, hasMore: false };
+  };
+
+  if (!cleanQuery && !skipToken) {
+    _initialSystemUsersPromise = runPageQuery().finally(() => {
+      _initialSystemUsersPromise = null;
+    });
+    return _initialSystemUsersPromise;
+  }
+
+  return runPageQuery();
+}
+
 /**
  * Loads a fast initial batch of active systemusers (single request capped at `limit`,
  * session-cached) so Contact dropdowns render immediately without full-tenant pagination.
  */
 export async function fetchInitialSystemUsers(limit = 50): Promise<SystemUserOption[]> {
-  if (_cachedInitialSystemUsers && _cachedInitialSystemUsers.length > 0) {
-    return _cachedInitialSystemUsers;
-  }
-  if (_initialSystemUsersPromise) {
-    return _initialSystemUsersPromise;
-  }
-
-  _initialSystemUsersPromise = (async () => {
-    try {
-      let res: any = await withTimeout(
-        SystemusersService.getAll({
-          filter: 'isdisabled eq false',
-          orderBy: ['fullname asc'],
-          top: limit,
-          select: SYSTEM_USER_SELECT_FIELDS,
-        }),
-        10000,
-        'SystemusersService.getAll(initial)'
-      );
-      let rows = extractDataverseArray(res);
-      if (res?.success === false || rows.length === 0) {
-        res = await withTimeout(
-          SystemusersService.getAll({
-            orderBy: ['fullname asc'],
-            top: limit,
-            select: SYSTEM_USER_SELECT_FIELDS,
-          }),
-          10000,
-          'SystemusersService.getAll(initialFallback)'
-        );
-        rows = extractDataverseArray(res);
-      }
-      const mapped = mapSystemUserRows(rows);
-      if (mapped.length > 0) {
-        _cachedInitialSystemUsers = mapped;
-      }
-      return mapped;
-    } catch (err) {
-      console.warn('[DataverseReportingService] Failed fetching initial systemusers:', err);
-      return [];
-    } finally {
-      _initialSystemUsersPromise = null;
-    }
-  })();
-
-  return _initialSystemUsersPromise;
+  const page = await fetchSystemUsersPage({ pageSize: limit });
+  return page.options;
 }
 
 /**
  * Searches Dataverse `systemusers` dynamically by full name, email (`internalemailaddress`),
- * or network ID (`domainname`) with a bounded result set (`top: limit`).
+ * or network ID (`domainname`) with a bounded result set (`maxPageSize: limit`).
  */
 export async function searchActiveSystemUsers(query: string, limit = 50): Promise<SystemUserOption[]> {
-  const cleanQuery = (query || '').trim();
-  if (!cleanQuery) {
-    return fetchInitialSystemUsers(limit);
-  }
-
-  const escaped = cleanQuery.replace(/'/g, "''");
-  const searchClause = `(contains(fullname,'${escaped}') or contains(internalemailaddress,'${escaped}') or contains(domainname,'${escaped}'))`;
-
-  try {
-    let res: any = await withTimeout(
-      SystemusersService.getAll({
-        filter: `isdisabled eq false and ${searchClause}`,
-        orderBy: ['fullname asc'],
-        top: limit,
-        select: SYSTEM_USER_SELECT_FIELDS,
-      }),
-      10000,
-      'SystemusersService.getAll(search)'
-    );
-
-    if (res?.success === false) {
-      res = await withTimeout(
-        SystemusersService.getAll({
-          filter: searchClause,
-          orderBy: ['fullname asc'],
-          top: limit,
-          select: SYSTEM_USER_SELECT_FIELDS,
-        }),
-        10000,
-        'SystemusersService.getAll(searchFallback)'
-      );
-    }
-
-    if (res?.success !== false) {
-      return mapSystemUserRows(extractDataverseArray(res));
-    }
-  } catch (err) {
-    console.warn('[DataverseReportingService] Live systemuser search failed, filtering cached users:', err);
-  }
-
-  const qLower = cleanQuery.toLowerCase();
-  const base = _cachedInitialSystemUsers || [];
-  return base.filter(
-    (u) =>
-      u.label.toLowerCase().includes(qLower) ||
-      (u.email || '').toLowerCase().includes(qLower) ||
-      (u.networkId || '').toLowerCase().includes(qLower)
-  );
+  const page = await fetchSystemUsersPage({ query, pageSize: limit });
+  return page.options;
 }
 
 /**
@@ -6491,6 +6523,56 @@ export async function fetchPolicyDocumentFromFlow(documentName: string): Promise
   }
 
   return { blob, extension: ext, mimeType, htmlPreview };
+}
+
+export interface ParsedAiGeneratedIssueFields {
+  updatedIssueHeader: string;
+  description: string;
+  rootCause: string;
+  impact: string;
+  recommendation: string;
+  nonComplianceReferences: string;
+}
+
+/**
+ * Parses `AIIssueGeneration` flow `generateoutput` payload across both legacy (`rectified_issue`)
+ * and updated (`issue` + nested `framework` / `violations` references) response schemas.
+ */
+export function parseAiIssueGenerationOutput(
+  rawOutput: any,
+  fallbackReferences: string = ''
+): ParsedAiGeneratedIssueFields | null {
+  if (!rawOutput) return null;
+  let parsed: any = rawOutput;
+  if (typeof rawOutput === 'string') {
+    const trimmed = rawOutput.trim();
+    if (!trimmed) return null;
+    parsed = JSON.parse(trimmed);
+  }
+  const resp = parsed?.response || parsed;
+  if (
+    !resp ||
+    !(resp.issue_header || resp.rectified_issue || resp.issue || resp.root_cause || resp.impact)
+  ) {
+    return null;
+  }
+
+  const refsVal = resp.non_compliance_references;
+  const serializedRefs =
+    typeof refsVal === 'string'
+      ? refsVal
+      : refsVal !== undefined && refsVal !== null
+        ? JSON.stringify(refsVal)
+        : fallbackReferences;
+
+  return {
+    updatedIssueHeader: String(resp.issue_header || ''),
+    description: String(resp.rectified_issue || resp.issue || ''),
+    rootCause: String(resp.root_cause || ''),
+    impact: String(resp.impact || ''),
+    recommendation: String(resp.recommendations || resp.recommendation || ''),
+    nonComplianceReferences: serializedRefs,
+  };
 }
 
 

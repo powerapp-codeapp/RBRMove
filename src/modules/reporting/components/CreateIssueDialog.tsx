@@ -30,6 +30,7 @@ import {
   fetchAiFormattingContexts,
   reformatFieldTextWithAi,
   evaluateIssueWithAi,
+  parseAiIssueGenerationOutput,
   DEFAULT_AI_FORMATTING_OPTIONS,
 } from '../../../services/dataverseReportingService';
 import type { QualityGuidelinesPayload } from '../data/mockGuidelinesData';
@@ -198,7 +199,14 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     return ids;
   }, [primaryBusinessOwner, secondaryBusinessOwners]);
 
-  const { systemUsers, isUsersLoading, handleSearchUsers } = useSystemUserSearch({
+  const {
+    systemUsers,
+    isUsersLoading,
+    isLoadingMoreUsers,
+    hasMoreUsers,
+    handleSearchUsers,
+    handleLoadMoreUsers,
+  } = useSystemUserSearch({
     enabled: open,
     selectedIds: selectedContactIds,
   });
@@ -823,23 +831,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       });
 
       if (flowRes?.data?.generateoutput) {
-        const rawOutput = flowRes.data.generateoutput;
-        const parsed = typeof rawOutput === 'string' ? JSON.parse(rawOutput) : rawOutput;
-        const resp = parsed?.response || parsed;
-
-        if (resp && (resp.issue_header || resp.rectified_issue || resp.root_cause)) {
-          synthesizedResult = {
-            updatedIssueHeader: resp.issue_header || '',
-            description: resp.rectified_issue || '',
-            rootCause: resp.root_cause || '',
-            impact: resp.impact || '',
-            recommendation: resp.recommendations || '',
-            nonComplianceReferences:
-              typeof resp.non_compliance_references === 'string'
-                ? resp.non_compliance_references
-                : JSON.stringify(resp.non_compliance_references || ''),
-          };
-        }
+        synthesizedResult = parseAiIssueGenerationOutput(flowRes.data.generateoutput);
       }
     } catch (flowErr) {
       console.warn('[CreateIssueDialog] AIIssueGeneration flow offline/timed out; applying enterprise synthesis engine:', flowErr);
@@ -933,22 +925,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       });
 
       if (flowRes?.data?.generateoutput) {
-        const rawOutput = flowRes.data.generateoutput;
-        const parsed = typeof rawOutput === 'string' ? JSON.parse(rawOutput) : rawOutput;
-        const resp = parsed?.response || parsed;
-        if (resp && (resp.issue_header || resp.rectified_issue)) {
-          regenerated = {
-            updatedIssueHeader: resp.issue_header || '',
-            description: resp.rectified_issue || '',
-            rootCause: resp.root_cause || '',
-            impact: resp.impact || '',
-            recommendation: resp.recommendations || '',
-            nonComplianceReferences:
-              typeof resp.non_compliance_references === 'string'
-                ? resp.non_compliance_references
-                : JSON.stringify(resp.non_compliance_references || ''),
-          };
-        }
+        regenerated = parseAiIssueGenerationOutput(flowRes.data.generateoutput);
       }
     } catch {
       // Graceful fallback to client engine
@@ -1603,7 +1580,10 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
 
     systemUsers,
     isUsersLoading,
+    isLoadingMoreUsers,
+    hasMoreUsers,
     onSearchUsers: handleSearchUsers,
+    onLoadMoreUsers: handleLoadMoreUsers,
   };
 
   // ===========================================================================

@@ -112,7 +112,10 @@ export interface IssueAdditionalFieldsState {
   // Options & Lookups
   systemUsers: Array<{ value: string; label: string; email?: string }>;
   isUsersLoading?: boolean;
+  isLoadingMoreUsers?: boolean;
+  hasMoreUsers?: boolean;
   onSearchUsers?: (query: string, reason?: string) => void;
+  onLoadMoreUsers?: () => void;
 }
 
 export interface IssueAdditionalFieldsSectionProps {
@@ -158,6 +161,9 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
         onInputChange={(val, reason) => state.onSearchUsers?.(val, reason)}
         loading={state.isUsersLoading}
         loadingText="Searching contacts..."
+        hasMore={state.hasMoreUsers}
+        isLoadingMore={state.isLoadingMoreUsers}
+        onLoadMore={state.onLoadMoreUsers}
         options={state.systemUsers}
         getOptionLabel={(option) => option.label || ''}
         isOptionEqualToValue={(option, val) => option.value === val.value}
@@ -172,6 +178,9 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
         onInputChange={(val, reason) => state.onSearchUsers?.(val, reason)}
         loading={state.isUsersLoading}
         loadingText="Searching contacts..."
+        hasMore={state.hasMoreUsers}
+        isLoadingMore={state.isLoadingMoreUsers}
+        onLoadMore={state.onLoadMoreUsers}
         options={state.systemUsers}
         placeholder="Search Supporting Contact(s) by name or email..."
       />

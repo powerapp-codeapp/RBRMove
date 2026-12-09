@@ -9,6 +9,7 @@ import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import CloseIcon from '@mui/icons-material/Close';
 import { SharedFieldLabel } from '../common/SharedFieldLabel';
 import { SharedFieldError } from '../common/SharedFieldError';
+import { PaginatedListbox, PaginatedListboxContext } from './PaginatedListbox';
 
 export interface SharedAutocompleteProps<T> {
   label?: string;
@@ -38,6 +39,9 @@ export interface SharedAutocompleteProps<T> {
   accentArrow?: boolean;
   noOptionsText?: React.ReactNode;
   loadingText?: React.ReactNode;
+  hasMore?: boolean;
+  isLoadingMore?: boolean;
+  onLoadMore?: () => void;
   slotProps?: {
     autocomplete?: Partial<AutocompleteProps<T, false, boolean, false>>;
   };
@@ -75,6 +79,9 @@ export function SharedAutocomplete<T>({
   accentArrow = true, // Red arrow indicator matching reference screenshot
   noOptionsText = 'No options found',
   loadingText = 'Loading options...',
+  hasMore = false,
+  isLoadingMore = false,
+  onLoadMore,
   slotProps,
 }: SharedAutocompleteProps<T>) {
   const generatedId = useId();
@@ -111,6 +118,7 @@ export function SharedAutocomplete<T>({
           borderColor: error ? '#ef4444' : '#CBD5E1',
         }}
       >
+        <PaginatedListboxContext.Provider value={{ hasMore, isLoadingMore }}>
         <Autocomplete<T, false, boolean, false>
           id={inputId}
           options={options}
@@ -244,13 +252,32 @@ export function SharedAutocomplete<T>({
               background: 'transparent !important',
             },
           }}
+          slots={{
+            listbox: PaginatedListbox,
+            ...(slotProps?.autocomplete as any)?.slots,
+          }}
           slotProps={{
             paper: {
               className: 'mt-1 rounded-md border border-slate-200 shadow-lg overflow-hidden py-1 max-h-60',
             },
+            listbox: {
+              onScroll: (event: React.UIEvent<HTMLUListElement>) => {
+                const el = event.currentTarget;
+                if (
+                  hasMore &&
+                  !isLoadingMore &&
+                  !loading &&
+                  onLoadMore &&
+                  el.scrollTop + el.clientHeight >= el.scrollHeight - 40
+                ) {
+                  onLoadMore();
+                }
+              },
+            },
           }}
           {...slotProps?.autocomplete}
         />
+        </PaginatedListboxContext.Provider>
       </div>
 
       <SharedFieldError

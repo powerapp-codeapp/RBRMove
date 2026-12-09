@@ -8,6 +8,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import { SharedFieldLabel } from '../common/SharedFieldLabel';
 import { SharedFieldError } from '../common/SharedFieldError';
 import type { SelectOption } from './SharedSelect';
+import { PaginatedListbox, PaginatedListboxContext } from './PaginatedListbox';
 
 export interface SharedMultiSelectProps<T = string> {
   label?: string;
@@ -34,6 +35,9 @@ export interface SharedMultiSelectProps<T = string> {
   loadingText?: React.ReactNode;
   inputValue?: string;
   onInputChange?: (inputValue: string, reason?: string) => void;
+  hasMore?: boolean;
+  isLoadingMore?: boolean;
+  onLoadMore?: () => void;
   filterOptions?: AutocompleteProps<SelectOption<T>, true, false, false>['filterOptions'];
   slotProps?: {
     autocomplete?: Partial<
@@ -72,6 +76,9 @@ export function SharedMultiSelect<T extends string | number>({
   loadingText = 'Searching...',
   inputValue,
   onInputChange,
+  hasMore = false,
+  isLoadingMore = false,
+  onLoadMore,
   filterOptions,
   slotProps,
   extraHeaderActions,
@@ -121,6 +128,7 @@ export function SharedMultiSelect<T extends string | number>({
           width: '100%',
         }}
       >
+        <PaginatedListboxContext.Provider value={{ hasMore, isLoadingMore }}>
         <Autocomplete<SelectOption<T>, true, false, false>
           multiple
           id={selectId}
@@ -171,6 +179,20 @@ export function SharedMultiSelect<T extends string | number>({
             },
             paper: {
               className: 'mt-1 rounded-md border border-slate-200 shadow-lg overflow-hidden py-1 max-h-60',
+            },
+            listbox: {
+              onScroll: (event: React.UIEvent<HTMLUListElement>) => {
+                const el = event.currentTarget;
+                if (
+                  hasMore &&
+                  !isLoadingMore &&
+                  !loading &&
+                  onLoadMore &&
+                  el.scrollTop + el.clientHeight >= el.scrollHeight - 40
+                ) {
+                  onLoadMore();
+                }
+              },
             },
           }}
           renderOption={(props, option, { selected }) => {
@@ -313,8 +335,13 @@ export function SharedMultiSelect<T extends string | number>({
               background: 'transparent !important',
             },
           }}
+          slots={{
+            listbox: PaginatedListbox,
+            ...(slotProps?.autocomplete as any)?.slots,
+          }}
           {...slotProps?.autocomplete}
         />
+        </PaginatedListboxContext.Provider>
       </div>
 
       <SharedFieldError
