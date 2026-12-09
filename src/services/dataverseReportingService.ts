@@ -18,6 +18,10 @@ import { Iar_taxonomiesesService } from '../generated/services/Iar_taxonomiesesS
 import { Iar_issuelogsesService } from '../generated/services/Iar_issuelogsesService';
 import { Iar_issuecommentsesService } from '../generated/services/Iar_issuecommentsesService';
 import { AITextFormattingService } from '../generated/services/AITextFormattingService';
+import { AIIssueEvaluationService } from '../generated/services/AIIssueEvaluationService';
+import { GettingPolicyDocumentService } from '../generated/services/GettingPolicyDocumentService';
+import { convertDocxBlobToHtml, convertDocBlobToHtml, sniffExtensionFromBytes } from '../utils/docxPreviewUtils';
+import type { QualityGuidelinesPayload } from '../modules/reporting/data/mockGuidelinesData';
 import { Iar_aiformattedlogsesService } from '../generated/services/Iar_aiformattedlogsesService';
 import { Iar_aiformattingcontextsesService } from '../generated/services/Iar_aiformattingcontextsesService';
 import { NotificationService } from './notificationService';
@@ -463,7 +467,8 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
       usersRes,
       issuesRes,
       taxonomiesRes,
-      issueOwnersRes
+      issueOwnersRes,
+      issueBizOwnersRes
     ] = await Promise.allSettled([
       fetchAllDataversePages((opts) => Iar_assessmentsService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_assessmentsService.getAll' }),
       fetchAllDataversePages((opts) => Iar_engagementsesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_engagementsesService.getAll' }),
@@ -476,7 +481,8 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
       }),
       fetchAllDataversePages((opts) => Iar_issuesesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_issuesesService.getAll' }),
       fetchAllDataversePages((opts) => Iar_taxonomiesesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_taxonomiesesService.getAll' }),
-      fetchAllDataversePages((opts) => Iar_issueownersesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_issueownersesService.getAll' })
+      fetchAllDataversePages((opts) => Iar_issueownersesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_issueownersesService.getAll' }),
+      fetchAllDataversePages((opts) => Iar_issuebusinessownersesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_issuebusinessownersesService.getAll' })
     ]);
 
     // Build structured diagnostics safely
@@ -522,6 +528,7 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
     const liveIssues = extractDataverseArray(issuesRes);
     const liveTaxonomies = extractDataverseArray(taxonomiesRes);
     const liveIssueOwners = extractDataverseArray(issueOwnersRes);
+    const liveIssueBizOwners = extractDataverseArray(issueBizOwnersRes);
 
     // We are connected to live Dataverse if the host resolved any entity successfully
     const isLiveConnected = [
@@ -1016,6 +1023,19 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
       else ownersByIssueGuid.set(ioIssueId, [io]);
     }
 
+    const secOwnersByIssueGuid = new Map<string, string[]>();
+    for (const ibo of liveIssueBizOwners) {
+      const iboIssueId = normalizeId(ibo._iar_issueid_value || ibo.iar_issueid);
+      const secOwnerGuid = normalizeId(ibo._iar_secondaryowner_value || ibo.iar_secondaryowner);
+      if (!iboIssueId || !secOwnerGuid) continue;
+      const bucket = secOwnersByIssueGuid.get(iboIssueId);
+      if (bucket) {
+        if (!bucket.includes(secOwnerGuid)) bucket.push(secOwnerGuid);
+      } else {
+        secOwnersByIssueGuid.set(iboIssueId, [secOwnerGuid]);
+      }
+    }
+
     // Map each Dataverse engagement row into the unified Code App job model
     const transformedJobs: any[] = [];
     const distribution: Record<string, number> = {};
@@ -1331,6 +1351,7 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
             } : null;
 
             const normIssGuid = normalizeId(iss.iar_issuesid);
+            const matchingSecOwners = normIssGuid ? (secOwnersByIssueGuid.get(normIssGuid) || []) : [];
             const matchingOwners = (normIssGuid ? (ownersByIssueGuid.get(normIssGuid) || []) : [])
               .map((io: any) => {
                 const ownerUserId = io._iar_ownername_value || io.iar_ownername;
@@ -1419,7 +1440,12 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
               ibtUsd: iss.iar_ibtusd,
               netIncomeUsd: iss.iar_netincomeusd,
               totalAssetsUsd: iss.iar_totalassetsusd,
-              soxReportable: resolveTaxonomyValue(iss._iar_soxreportable_value || iss.iar_soxreportable, iss.iar_soxreportablename),
+              soxReportable:
+                iss.iar_soxreportable === true
+                  ? 'Yes'
+                  : iss.iar_soxreportable === false
+                    ? 'No'
+                    : resolveTaxonomyValue(iss._iar_soxreportable_value || iss.iar_soxreportable, iss.iar_soxreportablename),
               primaryBusinessOwnerId: pboId,
               primaryBusinessOwnerName: pboName,
               primaryBusinessOwnerEmail: pboUser?.internalemailaddress || '',
@@ -1452,6 +1478,7 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
               createdAt: iss.createdon || '',
               updatedAt: iss.modifiedon || '',
               findingOwners: matchingOwners,
+              secondaryBusinessOwnerIds: matchingSecOwners,
               activeAiVersionNumber: 1
             };
           })
@@ -2244,7 +2271,14 @@ export async function createDataverseIssue(
   bindTaxonomy('iar_ImpactedMRC@odata.bind', input.impactedMrc, 'IMPACTED_MRC');
   bindTaxonomy('iar_QuarterImpacted@odata.bind', input.quarterImpacted, 'QUARTER_IMPACTED');
   bindTaxonomy('iar_RepeatFinding@odata.bind', input.repeatFinding, 'REPEAT_FINDING');
-  bindTaxonomy('iar_SOXReportable@odata.bind', input.soxReportable, 'SOX_REPORTABLE');
+  {
+    const soxLower = String(input.soxReportable || '').trim().toLowerCase();
+    if (soxLower === 'yes' || soxLower === 'true') {
+      newIssueRecord.iar_soxreportable = true;
+    } else if (soxLower === 'no' || soxLower === 'false') {
+      newIssueRecord.iar_soxreportable = false;
+    }
+  }
 
   // Narrative Details
   if (input.summaryFinding) newIssueRecord.iar_summaryfinding = input.summaryFinding.trim();
@@ -2475,6 +2509,12 @@ export async function createDataverseIssue(
     id: createdId || `iss-${Date.now()}`,
     jobId: cleanEngId,
     engagementId: cleanEngId,
+    engagementName: (input as any).engagementName || undefined,
+    auditableEntity:
+      (input as any).auditableEntity ||
+      (input as any).plant ||
+      (input as any).engagementName ||
+      undefined,
     title: input.title.trim(),
     header: input.title.trim(),
     criticality: (input.criticality || '') as any,
@@ -2734,6 +2774,7 @@ export async function updateDataverseIssueFields(
     includeStatus?: boolean;
     previousIssue?: Partial<Issue>;
     isAiEdit?: boolean;
+    throwOnError?: boolean;
     actorUser?: { userId?: string; name?: string; email?: string; role?: string };
   }
 ): Promise<void> {
@@ -2748,26 +2789,39 @@ export async function updateDataverseIssueFields(
     if (options?.includeStatus && issue.workflowRemarks !== undefined) {
       payload.iar_workflowremarks = issue.workflowRemarks;
     }
-    if (issue.title) payload.iar_issuetitle = issue.title;
-    if (issue.description || issue.issueNarrative) {
-      payload.iar_description = issue.description || issue.issueNarrative;
+    if (issue.title !== undefined) payload.iar_issuetitle = issue.title;
+    const resolvedDescription =
+      issue.issueNarrative !== undefined ? issue.issueNarrative : issue.description;
+    if (resolvedDescription !== undefined) {
+      payload.iar_description = resolvedDescription;
     }
-    if (issue.originalIssue) payload.iar_originalissue = issue.originalIssue;
+    if (issue.originalIssue !== undefined) payload.iar_originalissue = issue.originalIssue;
     if (issue.rootCause !== undefined) payload.iar_rootcause = issue.rootCause;
     if (issue.impact !== undefined) payload.iar_impact = issue.impact;
     if (issue.recommendation !== undefined) payload.iar_recommendation = issue.recommendation;
     if (issue.nonComplianceReferences !== undefined) payload.iar_noncompliancereferences = issue.nonComplianceReferences;
-    if (issue.details !== undefined) payload.iar_details = issue.details;
-    if (issue.recommendationTitle !== undefined) payload.iar_recommendationtitle = issue.recommendationTitle;
-    if (issue.recommendationDetails !== undefined) payload.iar_recommendationdetails = issue.recommendationDetails;
-    if (issue.workflow !== undefined) payload.iar_workflow = issue.workflow;
-    if (issue.properties !== undefined) payload.iar_properties = issue.properties;
-    if (issue.assignments !== undefined) payload.iar_assignments = issue.assignments;
+    if (issue.function) {
+      payload.iar_function = (issue.function === 'FinOps' ? 822500001 : 822500000) as any;
+    }
     if (issue.summaryFinding !== undefined) payload.iar_summaryfinding = issue.summaryFinding;
+    if (issue.mitigatingControl !== undefined) payload.iar_mitigatingcontrol = issue.mitigatingControl;
+    if (issue.auditorResponse !== undefined) payload.iar_auditorresponse = issue.auditorResponse;
     if (issue.exceptionRemedComments !== undefined) payload.iar_exceptionremedcomments = issue.exceptionRemedComments;
     if (issue.exceptionRemedDate !== undefined) payload.iar_exceptionremeddate = issue.exceptionRemedDate || null;
     if (issue.agreedRemediationDate !== undefined || issue.remediationTargetDate !== undefined || (issue as any).initialAgreedRemediationDate !== undefined) {
       payload.iar_agreedremediationdate = issue.agreedRemediationDate || issue.remediationTargetDate || (issue as any).initialAgreedRemediationDate || null;
+    }
+    if (issue.salesUsd !== undefined && issue.salesUsd !== null && issue.salesUsd !== ('' as any) && !isNaN(Number(issue.salesUsd))) {
+      payload.iar_salesusd = Number(issue.salesUsd);
+    }
+    if (issue.ibtUsd !== undefined && issue.ibtUsd !== null && issue.ibtUsd !== ('' as any) && !isNaN(Number(issue.ibtUsd))) {
+      payload.iar_ibtusd = Number(issue.ibtUsd);
+    }
+    if (issue.netIncomeUsd !== undefined && issue.netIncomeUsd !== null && issue.netIncomeUsd !== ('' as any) && !isNaN(Number(issue.netIncomeUsd))) {
+      payload.iar_netincomeusd = Number(issue.netIncomeUsd);
+    }
+    if (issue.totalAssetsUsd !== undefined && issue.totalAssetsUsd !== null && issue.totalAssetsUsd !== ('' as any) && !isNaN(Number(issue.totalAssetsUsd))) {
+      payload.iar_totalassetsusd = Number(issue.totalAssetsUsd);
     }
     if (issue.businessManagementReason !== undefined || (issue as any).onBehalfReason !== undefined) {
       payload.iar_businessmanagementreason = issue.businessManagementReason || (issue as any).onBehalfReason || '';
@@ -2809,9 +2863,9 @@ export async function updateDataverseIssueFields(
       payload['iar_PrimaryBusinessOwner@odata.bind'] = `/systemusers(${pboGuid})`;
     }
 
-    // Bind Test Procedure lookup if testProcedureId is available (or resolved by code from cached job)
-    let resolvedProcGuid = extractCleanGuid((issue as any).testProcedureId);
-    if (!isGuid(resolvedProcGuid) && issue.testProcedureCode && _cachedReportingPayload?.jobs) {
+    // Resolve Test Procedure GUID from selected testProcedureCode first (avoid binding stale initial testProcedureId)
+    let resolvedProcGuid = '';
+    if (issue.testProcedureCode && _cachedReportingPayload?.jobs) {
       const normEng = extractCleanGuid(engagementId || issue.engagementId || '').toLowerCase();
       const job = _cachedReportingPayload.jobs.find(
         (j: any) => extractCleanGuid(j.id).toLowerCase() === normEng
@@ -2819,9 +2873,13 @@ export async function updateDataverseIssueFields(
       const matchedProc = job?.testProcedures?.find(
         (tp: any) =>
           (tp.code && tp.code === issue.testProcedureCode) ||
-          (tp.iar_procedurecode && tp.iar_procedurecode === issue.testProcedureCode)
+          (tp.iar_procedurecode && tp.iar_procedurecode === issue.testProcedureCode) ||
+          (tp.name && tp.name === issue.testProcedureCode)
       );
       if (matchedProc?.id) resolvedProcGuid = extractCleanGuid(matchedProc.id);
+    }
+    if (!isGuid(resolvedProcGuid)) {
+      resolvedProcGuid = extractCleanGuid((issue as any).testProcedureId);
     }
     if (isGuid(resolvedProcGuid)) {
       payload['iar_TestProcedure@odata.bind'] = `/iar_procedureses(${resolvedProcGuid})`;
@@ -2842,9 +2900,11 @@ export async function updateDataverseIssueFields(
     };
 
     if (issue.criticality) bindTaxonomyToPayload('iar_Criticality@odata.bind', issue.criticality, 'CRITICALITY');
+    if (issue.issueType) bindTaxonomyToPayload('iar_IssueType@odata.bind', issue.issueType, 'ISSUE_TYPE');
     if (issue.rootCauseType || (issue as any).issueCauseType) {
       bindTaxonomyToPayload('iar_IssueCauseType@odata.bind', issue.rootCauseType || (issue as any).issueCauseType, 'ISSUE_CAUSE_TYPE');
     }
+    if (issue.issueSource) bindTaxonomyToPayload('iar_IssueSource@odata.bind', issue.issueSource, 'ISSUE_SOURCE');
     if (issue.keyTheme) bindTaxonomyToPayload('iar_KeyTheme@odata.bind', issue.keyTheme, 'KEY_THEME');
     if (issue.processArea || (issue as any).accountableProcessArea) {
       bindTaxonomyToPayload('iar_ProcessArea@odata.bind', issue.processArea || (issue as any).accountableProcessArea, 'PROCESS_AREA');
@@ -2854,12 +2914,49 @@ export async function updateDataverseIssueFields(
     if (issue.impactedRegion) bindTaxonomyToPayload('iar_ImpactedRegion@odata.bind', issue.impactedRegion, 'IMPACTED_REGION');
     if (issue.impactedSector) bindTaxonomyToPayload('iar_ImpactedSector@odata.bind', issue.impactedSector, 'IMPACTED_SECTOR');
     if (issue.impactedMrc) bindTaxonomyToPayload('iar_ImpactedMRC@odata.bind', issue.impactedMrc, 'IMPACTED_MRC');
+    if (issue.quarterImpacted) bindTaxonomyToPayload('iar_QuarterImpacted@odata.bind', issue.quarterImpacted, 'QUARTER_IMPACTED');
     if (issue.repeatFinding) bindTaxonomyToPayload('iar_RepeatFinding@odata.bind', issue.repeatFinding, 'REPEAT_FINDING');
-    if (issue.soxReportable) bindTaxonomyToPayload('iar_SOXReportable@odata.bind', issue.soxReportable, 'SOX_REPORTABLE');
+    if (issue.soxReportable !== undefined) {
+      const soxLower = String(issue.soxReportable || '').trim().toLowerCase();
+      if (soxLower === 'yes' || soxLower === 'true') {
+        payload.iar_soxreportable = true;
+      } else if (soxLower === 'no' || soxLower === 'false') {
+        payload.iar_soxreportable = false;
+      }
+    }
 
     if (Object.keys(payload).length > 0) {
-      await Iar_issuesesService.update(cleanIssueGuid, payload);
+      const updateRes: any = await Iar_issuesesService.update(cleanIssueGuid, payload);
+      if (updateRes && updateRes.success === false) {
+        const errMsg =
+          updateRes?.error?.message ||
+          (typeof updateRes?.error === 'string' ? updateRes.error : 'Failed to update finding in Dataverse');
+        throw new Error(errMsg);
+      }
       invalidateReportingFetchCache();
+    }
+
+    // Sync Finding Owners (iar_issueownerses) when provided & changed (or on explicit Save)
+    if (Array.isArray(issue.findingOwners)) {
+      const prevOwnerIds = Array.isArray(options?.previousIssue?.findingOwners)
+        ? options.previousIssue.findingOwners.map((o: any) => extractCleanGuid(o.ownerId || o.id).toLowerCase()).sort().join(',')
+        : null;
+      const nextOwnerIdsArr = issue.findingOwners.map((o: any) => extractCleanGuid(o.ownerId || o.id)).filter(Boolean);
+      const nextOwnerIds = nextOwnerIdsArr.map((id) => id.toLowerCase()).sort().join(',');
+      if (options?.includeStatus || (prevOwnerIds !== null && prevOwnerIds !== nextOwnerIds)) {
+        await syncIssueOwners(cleanIssueGuid, nextOwnerIdsArr);
+      }
+    }
+
+    // Sync Secondary Business Owners / Supporting Contacts (iar_issuebusinessownerses)
+    if (Array.isArray(issue.secondaryBusinessOwnerIds)) {
+      const prevSecIds = Array.isArray((options?.previousIssue as any)?.secondaryBusinessOwnerIds)
+        ? (options?.previousIssue as any).secondaryBusinessOwnerIds.map((id: string) => extractCleanGuid(id).toLowerCase()).sort().join(',')
+        : null;
+      const nextSecIds = issue.secondaryBusinessOwnerIds.map((id) => extractCleanGuid(id).toLowerCase()).filter(Boolean).sort().join(',');
+      if (options?.includeStatus || (prevSecIds !== null && prevSecIds !== nextSecIds)) {
+        await syncIssueBusinessOwners(cleanIssueGuid, issue.secondaryBusinessOwnerIds);
+      }
     }
 
     // Record granular field-level from -> to diffs in iar_issuelogses across all edition scenarios (Save, Auto-Save, Switch, AI Merge)
@@ -2926,6 +3023,61 @@ export async function updateDataverseIssueFields(
     }
   } catch (err) {
     console.warn('[DataverseReportingService] Notice updating issue fields on iar_issueses:', err);
+    if (options?.throwOnError) {
+      throw err;
+    }
+  }
+}
+
+/**
+ * Synchronizes secondary business owners (Supporting Contacts) in iar_issuebusinessownerses
+ */
+export async function syncIssueBusinessOwners(issueId: string, secondaryOwnerIds: string[]): Promise<void> {
+  const cleanIssueGuid = extractCleanGuid(issueId);
+  if (!isGuid(cleanIssueGuid)) return;
+
+  try {
+    const existingRes = await Iar_issuebusinessownersesService.getAll();
+    const existingList = extractDataverseArray(existingRes as any);
+    const currentBizOwners = existingList.filter((ibo: any) => {
+      const iboIssue = ibo._iar_issueid_value || ibo.iar_issueid;
+      return iboIssue && extractCleanGuid(iboIssue).toLowerCase() === cleanIssueGuid.toLowerCase();
+    });
+
+    const targetIds = secondaryOwnerIds
+      .map((id) => extractCleanGuid(id).toLowerCase())
+      .filter((id) => isGuid(id));
+
+    for (const cur of currentBizOwners) {
+      const curSecId = extractCleanGuid(cur._iar_secondaryowner_value || cur.iar_secondaryowner).toLowerCase();
+      if (!targetIds.includes(curSecId)) {
+        const idToDelete = cur.iar_issuebusinessownersid || cur.id;
+        if (idToDelete) {
+          await Iar_issuebusinessownersesService.delete(idToDelete).catch((e) =>
+            console.warn('Delete secondary owner notice:', e)
+          );
+        }
+      }
+    }
+
+    const existingSecIds = currentBizOwners.map((cur: any) =>
+      extractCleanGuid(cur._iar_secondaryowner_value || cur.iar_secondaryowner).toLowerCase()
+    );
+    for (let i = 0; i < targetIds.length; i++) {
+      const uid = targetIds[i];
+      if (!existingSecIds.includes(uid)) {
+        await Iar_issuebusinessownersesService.create({
+          iar_iboid: `IBO-${Date.now().toString().slice(-6)}-${i + 1}`,
+          'iar_IssueID@odata.bind': `/iar_issueses(${cleanIssueGuid})`,
+          'iar_SecondaryOwner@odata.bind': `/systemusers(${uid})`,
+          iar_isdelegated: false,
+          statecode: 0 as any,
+          statuscode: 1 as any,
+        }).catch((e) => console.warn('Create secondary owner notice:', e));
+      }
+    }
+  } catch (err) {
+    console.warn('[DataverseReportingService] Notice synchronizing secondary business owners:', err);
   }
 }
 
@@ -6062,6 +6214,283 @@ export async function reformatFieldTextWithAi(params: ReformatFieldTextParams): 
   });
 
   return generated;
+}
+
+export interface EvaluateIssueWithAiParams {
+  auditableEntity?: string;
+  engagementId?: string;
+  jobId?: string;
+  issueId: string;
+  issueHeader?: string;
+  issue?: string;
+  rootCause?: string;
+  impact?: string;
+  recommendations?: string;
+  contextFields?: Record<string, any> | string;
+  supportingContext?: string;
+  acronymDefinitions?: Record<string, any> | string;
+}
+
+export function normalizeEvaluationFieldKey(rawField?: string | null): string {
+  const clean = String(rawField || '').trim();
+  if (!clean) return '';
+  const upper = clean.toUpperCase().replace(/[\s-]+/g, '_');
+  if (upper === 'ISSUE_HEADER' || upper === 'ISSUE_TITLE' || upper === 'TITLE') return 'ISSUE_HEADER';
+  if (upper === 'ISSUE' || upper === 'ISSUE_STATEMENT' || upper === 'DESCRIPTION' || upper === 'RECTIFIED_ISSUE') {
+    return 'ISSUE_STATEMENT';
+  }
+  if (upper === 'ROOT_CAUSE') return 'ROOT_CAUSE';
+  if (upper === 'IMPACT') return 'IMPACT';
+  if (upper === 'RECOMMENDATIONS' || upper === 'RECOMMENDATION') return 'RECOMMENDATIONS';
+  return upper;
+}
+
+function extractEvaluationPayload(response: any): QualityGuidelinesPayload {
+  if (!response) {
+    throw new Error('AIIssueEvaluation flow returned an empty response.');
+  }
+  if (response.success === false) {
+    const errMsg =
+      response?.error?.message ||
+      response?.error?.description ||
+      (typeof response?.error === 'string' ? response.error : '') ||
+      'Power Automate AIIssueEvaluation flow returned an error.';
+    throw new Error(errMsg);
+  }
+
+  const raw =
+    response?.data?.generateoutput ??
+    response?.data?.GenerateOutput ??
+    response?.data?.output ??
+    response?.data;
+
+  let parsed: any = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      throw new Error('AIIssueEvaluation flow completed without returning evaluation output.');
+    }
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      throw new Error('AIIssueEvaluation flow returned malformed JSON output.');
+    }
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('AIIssueEvaluation flow completed without returning evaluation data.');
+  }
+
+  const evalRoot = parsed.evaluation && typeof parsed.evaluation === 'object' ? parsed.evaluation : parsed;
+  const mapList = <T extends { field_name?: string }>(arr: any): T[] => {
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .filter((item) => item && typeof item === 'object')
+      .map((item) => ({
+        ...item,
+        field_name: normalizeEvaluationFieldKey(item.field_name),
+      }));
+  };
+
+  return {
+    strengths: mapList(evalRoot.strengths),
+    pef_violations: mapList(evalRoot.pef_violations),
+    clarifying_questions: mapList(evalRoot.clarifying_questions),
+    review_comments: mapList(evalRoot.review_comments),
+    undefined_acronyms: mapList(evalRoot.undefined_acronyms),
+    improvement_recommendations: mapList(evalRoot.improvement_recommendations),
+  };
+}
+
+export async function evaluateIssueWithAi(
+  params: EvaluateIssueWithAiParams
+): Promise<QualityGuidelinesPayload> {
+  const issueHeader = stripHtmlToText(params.issueHeader).trim();
+  const issue = stripHtmlToText(params.issue).trim();
+  const rootCause = stripHtmlToText(params.rootCause).trim();
+  const impact = stripHtmlToText(params.impact).trim();
+  const recommendations = stripHtmlToText(params.recommendations).trim();
+
+  if (!issueHeader && !issue && !rootCause && !impact && !recommendations) {
+    throw new Error('Please enter finding details before running AI POV evaluation.');
+  }
+
+  const payload: any = {
+    text: (params.auditableEntity || '').trim(),
+    text_1: (params.engagementId || '').trim(),
+    text_2: (params.jobId || params.engagementId || '').trim(),
+    text_3: (params.issueId || '').trim(),
+    text_4: issueHeader,
+    text_5: issue,
+    text_6: rootCause,
+    text_7: impact,
+    text_8: recommendations,
+  };
+
+  if (params.contextFields) {
+    payload.text_9 =
+      typeof params.contextFields === 'string'
+        ? params.contextFields.trim()
+        : JSON.stringify(params.contextFields);
+  }
+  if (params.supportingContext) {
+    const cleanSupporting = stripHtmlToText(params.supportingContext).trim();
+    if (cleanSupporting) payload.text_10 = cleanSupporting;
+  }
+  if (params.acronymDefinitions) {
+    payload.text_11 =
+      typeof params.acronymDefinitions === 'string'
+        ? params.acronymDefinitions.trim()
+        : JSON.stringify(params.acronymDefinitions);
+  }
+
+  const response: any = await withTimeout(
+    AIIssueEvaluationService.Run(payload),
+    60000,
+    'AIIssueEvaluationService.Run'
+  );
+
+  return extractEvaluationPayload(response);
+}
+
+const MIME_BY_EXTENSION: Record<string, string> = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  txt: 'text/plain;charset=utf-8',
+  csv: 'text/csv;charset=utf-8',
+  log: 'text/plain;charset=utf-8',
+  html: 'text/html;charset=utf-8',
+  htm: 'text/html;charset=utf-8',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
+
+function decodeBase64ToUint8Array(base64Str: string): Uint8Array {
+  const sanitized = base64Str.replace(/\s+/g, '');
+  const binary = atob(sanitized);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export interface PolicyDocumentResult {
+  blob: Blob;
+  extension: string;
+  mimeType: string;
+  htmlPreview?: string;
+}
+
+/**
+ * Retrieves a reference/policy document from SharePoint via the GettingPolicyDocument Power Automate flow
+ * and converts the returned base64/content payload into a browser Blob.
+ */
+export async function fetchPolicyDocumentFromFlow(documentName: string): Promise<PolicyDocumentResult> {
+  const cleanName = String(documentName || '').trim();
+  if (!cleanName) {
+    throw new Error('No document name or identifier found on this reference.');
+  }
+
+  const res: any = await withTimeout(
+    GettingPolicyDocumentService.Run({ text: cleanName }),
+    45000,
+    'GettingPolicyDocumentService.Run'
+  );
+
+  if (res && res.success === false) {
+    const errMsg =
+      res?.error?.message ||
+      (typeof res?.error === 'string' ? res.error : 'Failed to fetch policy document from flow.');
+    throw new Error(errMsg);
+  }
+
+  const payload = res?.data || res?.value || res || {};
+  let rawContent: any = payload.filecontent ?? payload.FileContent ?? '';
+  let ext = String(payload.fileextension ?? payload.FileExtension ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\./, '');
+  let contentTypeFromWrapper = '';
+
+  if (typeof rawContent === 'string') {
+    const trimmed = rawContent.trim();
+    if (trimmed.startsWith('{') && trimmed.includes('$content')) {
+      try {
+        rawContent = JSON.parse(trimmed);
+      } catch {
+        // Keep as string if not valid JSON
+      }
+    }
+  }
+
+  if (rawContent && typeof rawContent === 'object') {
+    contentTypeFromWrapper = String(rawContent['$content-type'] || rawContent.contentType || '').trim();
+    rawContent = rawContent['$content'] ?? rawContent.content ?? '';
+  }
+
+  let contentStr = String(rawContent || '').trim();
+  if (!contentStr) {
+    throw new Error('Policy document flow returned empty file content.');
+  }
+
+  // Extract MIME if returned as data URI (e.g. data:application/pdf;base64,...)
+  let dataUriMime = '';
+  const dataUriMatch = contentStr.match(/^data:([^;]+);base64,([\s\S]+)$/i);
+  if (dataUriMatch) {
+    dataUriMime = dataUriMatch[1].trim();
+    contentStr = dataUriMatch[2].trim();
+  }
+
+  if (!ext && cleanName.includes('.')) {
+    ext = cleanName.split('.').pop()?.toLowerCase() || '';
+  }
+
+  const bytes = decodeBase64ToUint8Array(contentStr);
+  if (!ext) {
+    const sniffed = sniffExtensionFromBytes(bytes);
+    if (sniffed) ext = sniffed;
+  }
+
+  const mimeType =
+    dataUriMime ||
+    (contentTypeFromWrapper && contentTypeFromWrapper !== 'application/octet-stream' ? contentTypeFromWrapper : '') ||
+    MIME_BY_EXTENSION[ext] ||
+    'application/pdf';
+
+  if (!ext) {
+    const matchedEntry = Object.entries(MIME_BY_EXTENSION).find(([, mime]) => mime.startsWith(mimeType));
+    ext = matchedEntry ? matchedEntry[0] : 'pdf';
+  }
+
+  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: mimeType });
+
+  let htmlPreview: string | undefined;
+  if (ext === 'docx' || mimeType.includes('wordprocessingml')) {
+    try {
+      htmlPreview = await convertDocxBlobToHtml(blob);
+    } catch (docxErr) {
+      console.warn('[DataverseReportingService] Failed to parse DOCX for inline preview:', docxErr);
+    }
+  } else if (ext === 'doc' || mimeType === 'application/msword') {
+    try {
+      htmlPreview = await convertDocBlobToHtml(blob);
+    } catch (docErr) {
+      console.warn('[DataverseReportingService] Failed to parse DOC for inline preview:', docErr);
+    }
+  }
+
+  return { blob, extension: ext, mimeType, htmlPreview };
 }
 
 

@@ -4,9 +4,11 @@
  */
 
 // Models
+export * as AIIssueEvaluationModel from './models/AIIssueEvaluationModel';
 export * as AIIssueGenerationModel from './models/AIIssueGenerationModel';
 export * as AITextFormattingModel from './models/AITextFormattingModel';
 export * as CommonModels from './models/CommonModels';
+export * as GettingPolicyDocumentModel from './models/GettingPolicyDocumentModel';
 export * as Iar_administratorsesModel from './models/Iar_administratorsesModel';
 export * as Iar_aiformattedlogsesModel from './models/Iar_aiformattedlogsesModel';
 export * as Iar_aiformattingcontextsesModel from './models/Iar_aiformattingcontextsesModel';
@@ -29,8 +31,10 @@ export * as Iar_usernotificationsesModel from './models/Iar_usernotificationsesM
 export * as SystemusersModel from './models/SystemusersModel';
 
 // Services
+export * from './services/AIIssueEvaluationService';
 export * from './services/AIIssueGenerationService';
 export * from './services/AITextFormattingService';
+export * from './services/GettingPolicyDocumentService';
 export * from './services/Iar_administratorsesService';
 export * from './services/Iar_aiformattedlogsesService';
 export * from './services/Iar_aiformattingcontextsesService';

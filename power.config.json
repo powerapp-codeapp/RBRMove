@@ -34,6 +34,30 @@
         "workflowDisplayName": "AITextFormatting",
         "workflowName": "846f04ab-66c1-f111-b377-7c1e520e2b9b"
       }
+    },
+    "ee0342f9-8834-426d-b088-579848e2ebe2": {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
+      "displayName": "Logic flows",
+      "dataSources": [
+        "aiissueevaluation"
+      ],
+      "workflowDetails": {
+        "workflowEntityId": "a0b87eb2-99f3-f111-bcd0-7c1e520e2b9b",
+        "workflowDisplayName": "AIIssueEvaluation",
+        "workflowName": "a0b87eb2-99f3-f111-bcd0-7c1e520e2b9b"
+      }
+    },
+    "429c9b97-6464-4eef-8bc4-72593ce95156": {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
+      "displayName": "Logic flows",
+      "dataSources": [
+        "gettingpolicydocument"
+      ],
+      "workflowDetails": {
+        "workflowEntityId": "9d6d0627-bbf3-f111-bcd0-7c1e520e2b9b",
+        "workflowDisplayName": "Getting Policy Document",
+        "workflowName": "9d6d0627-bbf3-f111-bcd0-7c1e520e2b9b"
+      }
     }
   },
   "databaseReferences": {

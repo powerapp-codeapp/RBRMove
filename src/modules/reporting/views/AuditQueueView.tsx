@@ -320,7 +320,7 @@ export const AuditQueueView: React.FC = () => {
     },
     {
       id: 'all-associated',
-      label: 'All Associated',
+      label: 'All Associated Audits',
       count: allAssociatedAuditsCount
     }
   ], [myActionAuditsCount, allAssociatedAuditsCount]);
@@ -428,7 +428,7 @@ export const AuditQueueView: React.FC = () => {
         duration={4500}
       />
 
-      {/* Standardized PageHeader Action Toolbar with Primary Tab Selector & Assignment Notice */}
+      {/* Standardized PageHeader Action Toolbar with Primary Tab Selector */}
       <PageHeader
         tabs={
           <SharedTabs<'my-actions' | 'all-associated'>
@@ -439,18 +439,6 @@ export const AuditQueueView: React.FC = () => {
             hasBottomBorder={false}
             marginBottom={0}
           />
-        }
-        actions={
-          <span
-            style={{
-              fontSize: '12px',
-              color: '#64748B',
-              fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
-              lineHeight: 1.3,
-            }}
-          >
-            This list displays only the engagements assigned to you, please check the audit assignment for any missing audit
-          </span>
         }
       />
 
@@ -637,6 +625,27 @@ export const AuditQueueView: React.FC = () => {
               })
             )}
           </div>
+        </div>
+
+        {/* Assignment Notice (Bottom-Right Corner) */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'flex-end',
+            marginTop: '14px',
+          }}
+        >
+          <span
+            style={{
+              fontSize: '12px',
+              color: '#64748B',
+              fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
+              lineHeight: 1.35,
+              textAlign: 'right',
+            }}
+          >
+            This list displays only the engagements assigned to you, please check the audit assignment for any missing audit
+          </span>
         </div>
 
         {/* Create Issue Dialog */}

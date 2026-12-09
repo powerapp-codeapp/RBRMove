@@ -23,9 +23,11 @@ import { useTaxonomies } from '../../../services/taxonomyService';
 import { useSystemUserSearch } from '../hooks/useSystemUserSearch';
 import {
   reformatFieldTextWithAi,
+  evaluateIssueWithAi,
   fetchAiFormattingContexts,
   DEFAULT_AI_FORMATTING_OPTIONS,
 } from '../../../services/dataverseReportingService';
+import type { QualityGuidelinesPayload } from '../data/mockGuidelinesData';
 
 import {
   WorkpaperHeaderToolbar,
@@ -385,13 +387,6 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     return false;
   }, [isExcluded, canEdit, isLocked, isLockedByCurrentUser, issue.status, issueTier, userTier]);
 
-  const canSendTo =
-    canEdit &&
-    !isCrossFunction &&
-    !isExcluded &&
-    isStageEditable &&
-    (!isLocked || isLockedByCurrentUser);
-
   const isCurrentIssueOwner = useMemo(() => {
     const issOwnerId = ((issue as any).currentOwnerId || '').replace(/[{}]/g, '').trim().toLowerCase();
     const issOwnerEmail = ((issue as any).currentOwnerEmail || '').trim().toLowerCase();
@@ -416,6 +411,14 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     isStageEditable,
     isCrossFunction,
   ]);
+
+  const canSendTo =
+    canEdit &&
+    !isCrossFunction &&
+    !isExcluded &&
+    isStageEditable &&
+    isCurrentIssueOwner &&
+    (!isLocked || isLockedByCurrentUser);
 
   const canMarkNotMyFunction =
     canEdit &&
@@ -662,6 +665,10 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   const [isAiLoadingLocal, setIsAiLoadingLocal] = useState(false);
   const [isCompareOpen, setIsCompareOpen] = useState(false);
   const [isGuidelinesDrawerOpen, setIsGuidelinesDrawerOpen] = useState(false);
+  const [aiEvaluationData, setAiEvaluationData] = useState<QualityGuidelinesPayload | null>(null);
+  const [isEvaluatingAi, setIsEvaluatingAi] = useState(false);
+  const [aiEvaluationError, setAiEvaluationError] = useState<string | null>(null);
+  const lastEvalSigRef = React.useRef<string>('');
   const [isBizCommentsDrawerOpen, setIsBizCommentsDrawerOpen] = useState(false);
   const [bizCommentsByIssue, setBizCommentsByIssue] = useState<Record<string, BusinessOwnerCommentItem[]>>({});
 
@@ -887,6 +894,9 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   };
 
   useEffect(() => {
+    setAiEvaluationData(null);
+    setAiEvaluationError(null);
+    lastEvalSigRef.current = '';
     setIsBannerDismissed(false);
     setIsCompareOpen(false);
     setIsEditingBizOnBehalf(false);
@@ -1124,8 +1134,21 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       setIsBannerDismissed(false);
     }
     setHasUnsavedEdits(true);
+    const extraPatch: Partial<Issue> = {};
+    if (field === 'issueNarrative') {
+      extraPatch.description = value;
+    } else if (field === 'description') {
+      extraPatch.issueNarrative = value;
+    } else if (field === 'testProcedureCode') {
+      const matchedOpt = testProcedureOptions.find((o) => o.value === value);
+      (extraPatch as any).testProcedureId = undefined;
+      if (matchedOpt?.label) {
+        extraPatch.testProcedureTitle = matchedOpt.label;
+      }
+    }
     onUpdateIssue({
       ...issue,
+      ...extraPatch,
       [field]: value,
     });
   };
@@ -1144,6 +1167,58 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       ...issue,
       ...patch,
     });
+  };
+
+  const runAiEvaluation = async (force = false) => {
+    const titleText = issue.title || '';
+    const descText = issue.issueNarrative || issue.description || issue.issue || '';
+    const rootCauseText = issue.rootCause || '';
+    const impactText = issue.impact || '';
+    const recText = issue.recommendation || '';
+    const sig = JSON.stringify([issue.id, titleText, descText, rootCauseText, impactText, recText]);
+
+    setIsGuidelinesDrawerOpen(true);
+    if (!force && aiEvaluationData && lastEvalSigRef.current === sig && !aiEvaluationError) {
+      return;
+    }
+
+    setIsEvaluatingAi(true);
+    setAiEvaluationError(null);
+    try {
+      const result = await evaluateIssueWithAi({
+        auditableEntity:
+          (issue as any).auditableEntity ||
+          (issue as any).plant ||
+          (issue as any).engagementName ||
+          '',
+        engagementId: issue.engagementId || issue.jobId,
+        jobId: issue.jobId || issue.engagementId,
+        issueId: issue.id,
+        issueHeader: titleText,
+        issue: descText,
+        rootCause: rootCauseText,
+        impact: impactText,
+        recommendations: recText,
+        contextFields: {
+          testProcedureCode: issue.testProcedureCode || undefined,
+          criticality: issue.criticality || undefined,
+          function: isIT ? 'IT' : 'FinOps',
+          accountableFunction: issue.accountableFunction || undefined,
+          processArea: issue.processArea || issue.accountableProcessArea || undefined,
+          soxReportable: issue.soxReportable || undefined,
+          repeatFinding: issue.repeatFinding || undefined,
+        },
+        supportingContext: issue.originalIssue || undefined,
+      });
+      setAiEvaluationData(result);
+      lastEvalSigRef.current = sig;
+    } catch (err: any) {
+      setAiEvaluationError(
+        err?.message || 'Unable to run AI POV evaluation right now. Please try again.'
+      );
+    } finally {
+      setIsEvaluatingAi(false);
+    }
   };
 
   // Field-level AI text formatting calling the Power Automate flow
@@ -1316,7 +1391,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     );
   }
 
-  const handleSaveDraft = () => {
+  const handleSaveDraft = async () => {
     if (!canSaveDraft) return;
 
     let nextDraftStatus = 'In progress Staff';
@@ -1340,7 +1415,11 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     };
 
     if (onSaveWorkpaper) {
-      void onSaveWorkpaper(updatedIssue);
+      try {
+        await onSaveWorkpaper(updatedIssue);
+      } catch {
+        setHasUnsavedEdits(true);
+      }
     } else {
       onUpdateIssue(updatedIssue);
     }
@@ -1448,7 +1527,9 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
             onFieldRemarkChange={handleFieldRemarkChange}
             onRegenerateAi={handleRegenerateAi}
             onDismissRegenerateBanner={() => setIsBannerDismissed(true)}
-            onOpenGuidelinesDrawer={() => setIsGuidelinesDrawerOpen(true)}
+            onOpenGuidelinesDrawer={() => {
+              void runAiEvaluation(false);
+            }}
             aiFormattingOptions={aiFormattingOptions}
             onAiRewriteField={handleAiRewriteField}
             renderCommentTrigger={renderCommentTrigger}
@@ -1556,6 +1637,12 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       <GuidelinesDrawer
         open={isGuidelinesDrawerOpen}
         onClose={() => setIsGuidelinesDrawerOpen(false)}
+        guidelines={aiEvaluationData}
+        isLoading={isEvaluatingAi}
+        errorMessage={aiEvaluationError}
+        onReEvaluate={() => {
+          void runAiEvaluation(true);
+        }}
       />
 
       {/* Business Owner Comments Drawer */}

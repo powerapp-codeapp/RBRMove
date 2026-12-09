@@ -204,6 +204,10 @@ export const AuditReportStudioView: React.FC = () => {
   const issuesMutationEpochRef = useRef<number>(0);
   const lastRefreshAtRef = useRef<number>(0);
   const recentCreatedIssuesRef = useRef<Map<string, { issue: Issue; engId: string; createdAtMs: number }>>(new Map());
+  const fieldSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingIssueUpdateRef = useRef<{ issue: Issue; engId?: string } | null>(null);
+  const inFlightSavePromiseRef = useRef<Promise<void> | null>(null);
+  const flushPendingIssueSaveRef = useRef<() => Promise<void>>(async () => {});
 
   const persistedIssuesBaselineRef = useRef<Map<string, Issue>>(new Map());
   const pendingAiEditIssueIdsRef = useRef<Set<string>>(new Set());
@@ -268,6 +272,7 @@ export const AuditReportStudioView: React.FC = () => {
         if (reqSeq !== refreshSeqRef.current) return;
         if (activeEngIdRef.current && activeEngIdRef.current !== engId) return;
         if (issuesMutationEpochRef.current !== startEpoch) return;
+        if (pendingIssueUpdateRef.current || inFlightSavePromiseRef.current) return;
 
         const latestEngAny = (engAny || activeEngagementRef.current) as any;
         const targetContextIssueId = contextSelectedIssueIdRef.current;
@@ -304,6 +309,7 @@ export const AuditReportStudioView: React.FC = () => {
             if (reqSeq !== refreshSeqRef.current) return;
             if (activeEngIdRef.current && activeEngIdRef.current !== engId) return;
             if (issuesMutationEpochRef.current !== startEpoch) return;
+            if (pendingIssueUpdateRef.current || inFlightSavePromiseRef.current) return;
 
             if (fallbackData && fallbackData.length > 0) {
               const sequenced = sortAndSequenceIssues(fallbackData);
@@ -397,14 +403,40 @@ export const AuditReportStudioView: React.FC = () => {
       })
       .catch(() => { });
 
-    // 3. Re-fetch when user switches back to this browser tab (e.g., after editing Dataverse table directly)
-    const handleFocus = () => {
+    // 3. Flush pending edits when navigating away from the browser tab; only re-fetch on return if no unsaved/in-flight edits exist
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && pendingIssueUpdateRef.current) {
+        void flushPendingIssueSaveRef.current();
+      }
+    };
+    const handleWindowBlur = () => {
+      if (pendingIssueUpdateRef.current) {
+        void flushPendingIssueSaveRef.current();
+      }
+    };
+    const handleFocus = async () => {
+      if (pendingIssueUpdateRef.current) {
+        await flushPendingIssueSaveRef.current();
+        return;
+      }
+      if (inFlightSavePromiseRef.current) {
+        try {
+          await inFlightSavePromiseRef.current;
+        } catch {
+          // Ignore errors from background save tracking
+        }
+        return;
+      }
       if (Date.now() - lastRefreshAtRef.current < 5000) return;
       refreshIssuesFromDataverse(engId, activeEngagementRef.current);
     };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', handleWindowBlur);
     window.addEventListener('focus', handleFocus);
     return () => {
       isProcCancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', handleWindowBlur);
       window.removeEventListener('focus', handleFocus);
     };
   }, [selectedEngagementId, activeEngagement?.id, currentUser?.userId, currentRole, refreshIssuesFromDataverse, sortAndSequenceIssues, setContextSelectedIssueId]);
@@ -521,10 +553,42 @@ export const AuditReportStudioView: React.FC = () => {
     dataverseService.syncIssueReportReferences(sequenced, engId).catch(() => { });
   };
 
-  const AUTO_SAVE_DELAY_MS = 2 * 60 * 1000; // 2 minutes
-  const fieldSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingIssueUpdateRef = useRef<{ issue: Issue; engId?: string } | null>(null);
+  const AUTO_SAVE_DELAY_MS = 10 * 1000; // 10 seconds
   const [persistedSaveTick, setPersistedSaveTick] = useState(0);
+
+  const persistPendingTarget = useCallback(
+    async (
+      target: { issue: Issue; engId?: string },
+      options: { includeStatus?: boolean; throwOnError?: boolean } = {}
+    ) => {
+      const normKey = getNormIssueKey(target.issue.id);
+      const previousIssue = normKey ? persistedIssuesBaselineRef.current.get(normKey) : undefined;
+      const isAiEdit = Boolean(normKey && pendingAiEditIssueIdsRef.current.has(normKey));
+      if (normKey) pendingAiEditIssueIdsRef.current.delete(normKey);
+
+      const savePromise = updateDataverseIssueFields(target.issue, target.engId, {
+        includeStatus: options.includeStatus,
+        previousIssue,
+        isAiEdit,
+        throwOnError: options.throwOnError,
+        actorUser: engagementActorUser,
+      }).then(() => {
+        if (normKey) {
+          persistedIssuesBaselineRef.current.set(normKey, { ...target.issue });
+        }
+        setPersistedSaveTick((t) => t + 1);
+      });
+
+      const tracked = savePromise.finally(() => {
+        if (inFlightSavePromiseRef.current === tracked) {
+          inFlightSavePromiseRef.current = null;
+        }
+      });
+      inFlightSavePromiseRef.current = tracked;
+      await savePromise;
+    },
+    [engagementActorUser, getNormIssueKey]
+  );
 
   const flushPendingIssueSave = useCallback(async (overrideIssue?: Issue, includeStatus = false) => {
     if (fieldSaveTimeoutRef.current) {
@@ -536,23 +600,14 @@ export const AuditReportStudioView: React.FC = () => {
       : pendingIssueUpdateRef.current;
     pendingIssueUpdateRef.current = null;
     if (target?.issue) {
-      const normKey = getNormIssueKey(target.issue.id);
-      const previousIssue = normKey ? persistedIssuesBaselineRef.current.get(normKey) : undefined;
-      const isAiEdit = Boolean(normKey && pendingAiEditIssueIdsRef.current.has(normKey));
-      if (normKey) pendingAiEditIssueIdsRef.current.delete(normKey);
-
-      await updateDataverseIssueFields(target.issue, target.engId, {
+      await persistPendingTarget(target, {
         includeStatus,
-        previousIssue,
-        isAiEdit,
-        actorUser: engagementActorUser,
-      }).catch(() => { });
-      if (normKey) {
-        persistedIssuesBaselineRef.current.set(normKey, { ...target.issue });
-      }
-      setPersistedSaveTick((t) => t + 1);
+        throwOnError: includeStatus,
+      });
     }
-  }, [selectedEngagementId, activeEngagement, engagementActorUser, getNormIssueKey]);
+  }, [selectedEngagementId, activeEngagement, persistPendingTarget]);
+
+  flushPendingIssueSaveRef.current = () => flushPendingIssueSave();
 
   // Flush any buffered edits on unmount or engagement change
   useEffect(() => {
@@ -564,21 +619,10 @@ export const AuditReportStudioView: React.FC = () => {
       const pending = pendingIssueUpdateRef.current;
       pendingIssueUpdateRef.current = null;
       if (pending?.issue) {
-        const normKey = getNormIssueKey(pending.issue.id);
-        const previousIssue = normKey ? persistedIssuesBaselineRef.current.get(normKey) : undefined;
-        const isAiEdit = Boolean(normKey && pendingAiEditIssueIdsRef.current.has(normKey));
-        if (normKey) pendingAiEditIssueIdsRef.current.delete(normKey);
-        updateDataverseIssueFields(pending.issue, pending.engId, {
-          previousIssue,
-          isAiEdit,
-          actorUser: engagementActorUser,
-        }).catch(() => { });
-        if (normKey) {
-          persistedIssuesBaselineRef.current.set(normKey, { ...pending.issue });
-        }
+        void persistPendingTarget(pending).catch(() => { });
       }
     };
-  }, [selectedEngagementId, engagementActorUser, getNormIssueKey]);
+  }, [selectedEngagementId, persistPendingTarget]);
 
   const handleUpdateIssue = (updated: Issue) => {
     markIssuesMutated();
@@ -598,6 +642,9 @@ export const AuditReportStudioView: React.FC = () => {
         const excludedPart = issues.filter((i) => isIssueExcluded(i));
         const sequenced = sequenceActiveAndExcludedIssues([...nextActiveIssues, ...excludedPart]);
         setIssues(sequenced);
+        if (activeEngagementRef.current) {
+          (activeEngagementRef.current as any).issuesList = sequenced;
+        }
         if (activeEngagement) {
           (activeEngagement as any).issuesList = sequenced;
         }
@@ -614,37 +661,49 @@ export const AuditReportStudioView: React.FC = () => {
       pendingIssueUpdateRef.current = null;
       fieldSaveTimeoutRef.current = null;
       if (pending?.issue) {
-        const normKey = getNormIssueKey(pending.issue.id);
-        const previousIssue = normKey ? persistedIssuesBaselineRef.current.get(normKey) : undefined;
-        const isAiEdit = Boolean(normKey && pendingAiEditIssueIdsRef.current.has(normKey));
-        if (normKey) pendingAiEditIssueIdsRef.current.delete(normKey);
-        updateDataverseIssueFields(pending.issue, pending.engId, {
-          previousIssue,
-          isAiEdit,
-          actorUser: engagementActorUser,
-        })
-          .then(() => {
-            if (normKey) {
-              persistedIssuesBaselineRef.current.set(normKey, { ...pending.issue });
-            }
-            setPersistedSaveTick((t) => t + 1);
-          })
-          .catch(() => { });
+        void persistPendingTarget(pending).catch(() => { });
       }
     }, AUTO_SAVE_DELAY_MS);
     if (!criticalityChanged || isIssueExcluded(updated)) {
-      setIssues((prev) => prev.map((i) => (i.id === nextUpdated.id ? nextUpdated : i)));
+      setIssues((prev) => {
+        const next = prev.map((i) => (i.id === nextUpdated.id ? nextUpdated : i));
+        if (activeEngagementRef.current) {
+          (activeEngagementRef.current as any).issuesList = next;
+        }
+        if (activeEngagement) {
+          (activeEngagement as any).issuesList = next;
+        }
+        return next;
+      });
     }
   };
 
   const handleSaveWorkpaperDraft = async (updated: Issue) => {
     markIssuesMutated();
-    setIssues((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
-    await flushPendingIssueSave(updated, true);
-    setToastMessage({
-      message: `Finding saved (${updated.status}).`,
-      severity: 'success',
+    setIssues((prev) => {
+      const next = prev.map((i) => (i.id === updated.id ? updated : i));
+      if (activeEngagementRef.current) {
+        (activeEngagementRef.current as any).issuesList = next;
+      }
+      if (activeEngagement) {
+        (activeEngagement as any).issuesList = next;
+      }
+      return next;
     });
+    try {
+      await flushPendingIssueSave(updated, true);
+      setToastMessage({
+        message: `Finding saved (${updated.status}).`,
+        severity: 'success',
+      });
+    } catch (err: any) {
+      setToastMessage({
+        title: 'Save Failed',
+        message: err?.message || 'Unable to persist changes to Dataverse. Please try again.',
+        severity: 'error',
+      });
+      throw err;
+    }
   };
 
   const handleSelectIssueWithFlush = useCallback(
@@ -2084,6 +2143,7 @@ export const AuditReportStudioView: React.FC = () => {
             actionType: 'sign-off',
           })
         }
+        hasSelectedIssue={Boolean(selectedIssue)}
         onDownloadReport={() => {
           const engTitle =
             (activeEngagement as any)?.engagementName ||

@@ -1,18 +1,33 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import Drawer from '@mui/material/Drawer';
 import {
   X,
   ChevronDown,
   ChevronsUpDown,
-  BookOpen
+  BookOpen,
+  RotateCcw,
+  AlertCircle
 } from 'lucide-react';
+import CircularProgress from '@mui/material/CircularProgress';
 import type { QualityGuidelinesPayload } from '../data/mockGuidelinesData';
-import { MOCK_QUALITY_GUIDELINES } from '../data/mockGuidelinesData';
+import { normalizeEvaluationFieldKey } from '../../../services/dataverseReportingService';
+
+const EMPTY_GUIDELINES: QualityGuidelinesPayload = {
+  strengths: [],
+  pef_violations: [],
+  clarifying_questions: [],
+  review_comments: [],
+  undefined_acronyms: [],
+  improvement_recommendations: [],
+};
 
 export interface GuidelinesDrawerProps {
   open: boolean;
   onClose: () => void;
-  guidelines?: QualityGuidelinesPayload;
+  guidelines?: QualityGuidelinesPayload | null;
+  isLoading?: boolean;
+  errorMessage?: string | null;
+  onReEvaluate?: () => void;
 }
 
 const FIELD_DISPLAY_NAMES: Record<string, string> = {
@@ -34,8 +49,30 @@ const ORDERED_FIELDS = [
 export const GuidelinesDrawer: React.FC<GuidelinesDrawerProps> = ({
   open,
   onClose,
-  guidelines = MOCK_QUALITY_GUIDELINES
+  guidelines,
+  isLoading = false,
+  errorMessage = null,
+  onReEvaluate,
 }) => {
+  const normalizedGuidelines = useMemo<QualityGuidelinesPayload>(() => {
+    const source = guidelines ?? EMPTY_GUIDELINES;
+    const normList = <T extends { field_name?: string }>(items?: T[]): T[] =>
+      Array.isArray(items)
+        ? items.map((item) => ({
+            ...item,
+            field_name: normalizeEvaluationFieldKey(item.field_name),
+          }))
+        : [];
+    return {
+      strengths: normList(source.strengths),
+      pef_violations: normList(source.pef_violations),
+      clarifying_questions: normList(source.clarifying_questions),
+      review_comments: normList(source.review_comments),
+      undefined_acronyms: normList(source.undefined_acronyms),
+      improvement_recommendations: normList(source.improvement_recommendations),
+    };
+  }, [guidelines]);
+
   // Aggregate only fields that actually have items in the payload
   const activeFields = useMemo(() => {
     const fieldCounts: Record<string, number> = {};
@@ -45,12 +82,12 @@ export const GuidelinesDrawer: React.FC<GuidelinesDrawerProps> = ({
       fieldCounts[fieldName] = (fieldCounts[fieldName] || 0) + 1;
     };
 
-    guidelines.strengths?.forEach((s) => registerItem(s.field_name));
-    guidelines.pef_violations?.forEach((v) => registerItem(v.field_name));
-    guidelines.clarifying_questions?.forEach((q) => registerItem(q.field_name));
-    guidelines.review_comments?.forEach((c) => registerItem(c.field_name));
-    guidelines.undefined_acronyms?.forEach((a) => registerItem(a.field_name));
-    guidelines.improvement_recommendations?.forEach((r) => registerItem(r.field_name));
+    normalizedGuidelines.strengths?.forEach((s) => registerItem(s.field_name));
+    normalizedGuidelines.pef_violations?.forEach((v) => registerItem(v.field_name));
+    normalizedGuidelines.clarifying_questions?.forEach((q) => registerItem(q.field_name));
+    normalizedGuidelines.review_comments?.forEach((c) => registerItem(c.field_name));
+    normalizedGuidelines.undefined_acronyms?.forEach((a) => registerItem(a.field_name));
+    normalizedGuidelines.improvement_recommendations?.forEach((r) => registerItem(r.field_name));
 
     // Keep only fields with count > 0
     const fieldsWithData = Object.keys(fieldCounts).filter((f) => fieldCounts[f] > 0);
@@ -64,7 +101,7 @@ export const GuidelinesDrawer: React.FC<GuidelinesDrawerProps> = ({
       if (idxB !== -1) return 1;
       return a.localeCompare(b);
     });
-  }, [guidelines]);
+  }, [normalizedGuidelines]);
 
   // Accordion state: expand all fields with data by default
   const [expandedFields, setExpandedFields] = useState<Record<string, boolean>>(() => {
@@ -74,6 +111,18 @@ export const GuidelinesDrawer: React.FC<GuidelinesDrawerProps> = ({
     });
     return initial;
   });
+
+  useEffect(() => {
+    if (activeFields.length > 0) {
+      setExpandedFields((prev) => {
+        const next = { ...prev };
+        activeFields.forEach((f) => {
+          if (next[f] === undefined) next[f] = true;
+        });
+        return next;
+      });
+    }
+  }, [activeFields]);
 
   const toggleField = (fieldKey: string) => {
     setExpandedFields((prev) => ({
@@ -102,12 +151,12 @@ export const GuidelinesDrawer: React.FC<GuidelinesDrawerProps> = ({
 
   // Total count of items across all categories
   const totalItems =
-    (guidelines.strengths?.length || 0) +
-    (guidelines.pef_violations?.length || 0) +
-    (guidelines.clarifying_questions?.length || 0) +
-    (guidelines.review_comments?.length || 0) +
-    (guidelines.undefined_acronyms?.length || 0) +
-    (guidelines.improvement_recommendations?.length || 0);
+    (normalizedGuidelines.strengths?.length || 0) +
+    (normalizedGuidelines.pef_violations?.length || 0) +
+    (normalizedGuidelines.clarifying_questions?.length || 0) +
+    (normalizedGuidelines.review_comments?.length || 0) +
+    (normalizedGuidelines.undefined_acronyms?.length || 0) +
+    (normalizedGuidelines.improvement_recommendations?.length || 0);
 
   return (
     <Drawer
@@ -234,35 +283,66 @@ export const GuidelinesDrawer: React.FC<GuidelinesDrawerProps> = ({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={allExpanded ? handleCollapseAll : handleExpandAll}
-          style={{
-            background: '#FFFFFF',
-            border: '1px solid #CBD5E1',
-            borderRadius: '4px',
-            padding: '4px 10px',
-            fontSize: '11.5px',
-            fontWeight: 600,
-            color: '#334155',
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '5px',
-            transition: 'all 0.15s ease'
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.backgroundColor = '#F8FAFC';
-            e.currentTarget.style.borderColor = '#94A3B8';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.backgroundColor = '#FFFFFF';
-            e.currentTarget.style.borderColor = '#CBD5E1';
-          }}
-        >
-          <ChevronsUpDown size={12} />
-          <span>{allExpanded ? 'Collapse All' : 'Expand All'}</span>
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          {onReEvaluate && (
+            <button
+              type="button"
+              onClick={onReEvaluate}
+              disabled={isLoading}
+              style={{
+                background: '#FFFFFF',
+                border: '1px solid #CBD5E1',
+                borderRadius: '4px',
+                padding: '4px 10px',
+                fontSize: '11.5px',
+                fontWeight: 600,
+                color: isLoading ? '#94A3B8' : '#000099',
+                cursor: isLoading ? 'not-allowed' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                transition: 'all 0.15s ease'
+              }}
+              title="Re-run AI POV evaluation"
+            >
+              <RotateCcw size={12} />
+              <span>{isLoading ? 'Evaluating...' : 'Re-evaluate'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={allExpanded ? handleCollapseAll : handleExpandAll}
+            disabled={isLoading || activeFields.length === 0}
+            style={{
+              background: '#FFFFFF',
+              border: '1px solid #CBD5E1',
+              borderRadius: '4px',
+              padding: '4px 10px',
+              fontSize: '11.5px',
+              fontWeight: 600,
+              color: '#334155',
+              cursor: isLoading || activeFields.length === 0 ? 'not-allowed' : 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              transition: 'all 0.15s ease',
+              opacity: isLoading || activeFields.length === 0 ? 0.6 : 1
+            }}
+            onMouseEnter={(e) => {
+              if (!isLoading && activeFields.length > 0) {
+                e.currentTarget.style.backgroundColor = '#F8FAFC';
+                e.currentTarget.style.borderColor = '#94A3B8';
+              }
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = '#FFFFFF';
+              e.currentTarget.style.borderColor = '#CBD5E1';
+            }}
+          >
+            <ChevronsUpDown size={12} />
+            <span>{allExpanded ? 'Collapse All' : 'Expand All'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Drawer Body: Field-Wise Accordions (Slim Scrollbar) */}
@@ -280,7 +360,68 @@ export const GuidelinesDrawer: React.FC<GuidelinesDrawerProps> = ({
           scrollbarColor: '#CBD5E1 transparent'
         }}
       >
-        {activeFields.length === 0 ? (
+        {isLoading ? (
+          <div
+            style={{
+              padding: '48px 24px',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '12px',
+              color: '#475569',
+              fontSize: '13px',
+            }}
+          >
+            <CircularProgress size={28} style={{ color: '#000099' }} />
+            <div style={{ fontWeight: 700, color: '#0F172A' }}>
+              Evaluating finding with AI POV...
+            </div>
+            <div style={{ fontSize: '12px', color: '#64748B', textAlign: 'center' }}>
+              Checking PEF compliance, clarity, root cause alignment, and acronyms.
+            </div>
+          </div>
+        ) : errorMessage ? (
+          <div
+            style={{
+              padding: '14px 16px',
+              borderRadius: '6px',
+              backgroundColor: '#FEF2F2',
+              border: '1px solid #FECACA',
+              color: '#991B1B',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+              fontSize: '12.5px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700 }}>
+              <AlertCircle size={16} />
+              <span>AI POV Evaluation Failed</span>
+            </div>
+            <div style={{ lineHeight: 1.45 }}>{errorMessage}</div>
+            {onReEvaluate && (
+              <div>
+                <button
+                  type="button"
+                  onClick={onReEvaluate}
+                  style={{
+                    backgroundColor: '#FFFFFF',
+                    border: '1px solid #DC2626',
+                    color: '#DC2626',
+                    borderRadius: '4px',
+                    padding: '4px 12px',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Retry AI POV
+                </button>
+              </div>
+            )}
+          </div>
+        ) : activeFields.length === 0 ? (
           <div style={{ padding: '30px', textAlign: 'center', color: '#64748B', fontSize: '13px' }}>
             No guidelines applicable for this issue.
           </div>
@@ -290,12 +431,12 @@ export const GuidelinesDrawer: React.FC<GuidelinesDrawerProps> = ({
             const displayName = FIELD_DISPLAY_NAMES[fieldKey] || fieldKey.replace(/_/g, ' ');
 
             // Extract category items for this specific field
-            const strengths = guidelines.strengths?.filter((s) => s.field_name === fieldKey) || [];
-            const violations = guidelines.pef_violations?.filter((v) => v.field_name === fieldKey) || [];
-            const questions = guidelines.clarifying_questions?.filter((q) => q.field_name === fieldKey) || [];
-            const comments = guidelines.review_comments?.filter((c) => c.field_name === fieldKey) || [];
-            const acronyms = guidelines.undefined_acronyms?.filter((a) => a.field_name === fieldKey) || [];
-            const improvements = guidelines.improvement_recommendations?.filter((r) => r.field_name === fieldKey) || [];
+            const strengths = normalizedGuidelines.strengths?.filter((s) => s.field_name === fieldKey) || [];
+            const violations = normalizedGuidelines.pef_violations?.filter((v) => v.field_name === fieldKey) || [];
+            const questions = normalizedGuidelines.clarifying_questions?.filter((q) => q.field_name === fieldKey) || [];
+            const comments = normalizedGuidelines.review_comments?.filter((c) => c.field_name === fieldKey) || [];
+            const acronyms = normalizedGuidelines.undefined_acronyms?.filter((a) => a.field_name === fieldKey) || [];
+            const improvements = normalizedGuidelines.improvement_recommendations?.filter((r) => r.field_name === fieldKey) || [];
 
             const fieldTotal =
               strengths.length +

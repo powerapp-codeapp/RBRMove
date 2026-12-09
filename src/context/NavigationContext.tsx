@@ -7,7 +7,6 @@ export const AUDIT_PHASES: PhaseItem[] = [
   { id: 'fieldwork', label: 'Fieldwork', isImplemented: false },
   { id: 'reporting', label: 'Reporting', isImplemented: true },
   { id: 'wrap-up', label: 'Wrap-up', isImplemented: false },
-  { id: 'dashboards', label: 'Dashboards', isImplemented: false },
 ];
 
 const NAV_PHASE_STORAGE_KEY = 'iar_nav_phase';

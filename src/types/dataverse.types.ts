@@ -96,6 +96,7 @@ export interface Issue {
   id: string;
   jobId?: string;
   engagementId: string;
+  engagementName?: string;
   testProcedureCode: string;
   testProcedureId?: string;
   testProcedureTitle?: string;

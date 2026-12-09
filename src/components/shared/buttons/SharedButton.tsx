@@ -175,6 +175,10 @@ export const SharedButton: React.FC<SharedButtonProps> = ({
       title={title}
       style={primaryStyle}
       className={[
+        // Shared button base + variant hook for minimal hover highlight
+        'iar-shared-btn',
+        `iar-shared-btn--${variant}`,
+        isDisabled ? 'is-disabled' : '',
         // Layout
         widthClass,
         'inline-flex items-center justify-center',

@@ -29,8 +29,10 @@ import {
   fetchProceduresForEngagement,
   fetchAiFormattingContexts,
   reformatFieldTextWithAi,
+  evaluateIssueWithAi,
   DEFAULT_AI_FORMATTING_OPTIONS,
 } from '../../../services/dataverseReportingService';
+import type { QualityGuidelinesPayload } from '../data/mockGuidelinesData';
 import { useSystemUserSearch } from '../hooks/useSystemUserSearch';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
 
@@ -521,8 +523,12 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   // Unsaved changes confirmation dialog state
   const [isConfirmDialogOpen, setIsConfirmDialogOpen] = useState<boolean>(false);
 
-  // Guidelines left drawer state
+  // Guidelines left drawer state + AI POV evaluation
   const [isGuidelinesDrawerOpen, setIsGuidelinesDrawerOpen] = useState<boolean>(false);
+  const [aiEvaluationData, setAiEvaluationData] = useState<QualityGuidelinesPayload | null>(null);
+  const [isEvaluatingAi, setIsEvaluatingAi] = useState<boolean>(false);
+  const [aiEvaluationError, setAiEvaluationError] = useState<string | null>(null);
+  const lastEvalSigRef = useRef<string>('');
 
   // Validation toast state
   const [validationToast, setValidationToast] = useState<{
@@ -648,6 +654,9 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       setIsConfirmDialogOpen(false);
       setPreviousAiData(null);
       setCandidateAiData(null);
+      setAiEvaluationData(null);
+      setAiEvaluationError(null);
+      lastEvalSigRef.current = '';
       setAiData({
         updatedIssueHeader: '',
         description: '',
@@ -728,25 +737,23 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       nonComplianceReferences: JSON.stringify([
         {
           no: 1,
-          framework_name: 'ISO 27001',
+          framework_name: 'ISO_IEC_27001_2022_INFOSEC_MANAGEMENT_SYSTEMS',
           violated_section_clause: 'A.9.2.3',
           reason: 'Privileged access rights are not monitored properly.',
           references: {
             page_number: 'Page 12',
-            file_link: 'https://www.adobe.com/support/products/enterprise/knowledgecenter/media/c4611_sample_explain.pdf',
-            filename: 'audit_policy.pdf',
+            filename: 'ISO_IEC_27001_2022_INFOSEC_MANAGEMENT_SYSTEMS',
             file_id: 'FILE-001',
           },
         },
         {
           no: 2,
-          framework_name: 'COBIT',
-          violated_section_clause: 'DSS05.04',
+          framework_name: 'ISO_IEC_27002_2022_Infosec,cybersecurity_and_privacy_protection-Infosec_controls',
+          violated_section_clause: 'Control 5.18',
           reason: 'Accountability for high-impact activities is weak.',
           references: {
             page_number: 'Page 45',
-            file_link: 'https://www.adobe.com/support/products/enterprise/knowledgecenter/media/c4611_sample_explain.pdf',
-            filename: 'cobit_framework.pdf',
+            filename: 'ISO_IEC_27002_2022_Infosec,cybersecurity_and_privacy_protection-Infosec_controls',
             file_id: 'FILE-002',
           },
         },
@@ -1097,6 +1104,54 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   // Mark AI field as formatted via AITextFormatting when user accepts proposal
   const handleAiFormattedField = (key: keyof AiFields) => {
     fieldEditTypeRef.current[key] = 1;
+  };
+
+  const runAiEvaluation = async (force = false) => {
+    const sig = JSON.stringify([
+      aiData.updatedIssueHeader,
+      aiData.description,
+      aiData.rootCause,
+      aiData.impact,
+      aiData.recommendation,
+    ]);
+    setIsGuidelinesDrawerOpen(true);
+    if (!force && aiEvaluationData && lastEvalSigRef.current === sig && !aiEvaluationError) {
+      return;
+    }
+
+    setIsEvaluatingAi(true);
+    setAiEvaluationError(null);
+    try {
+      const result = await evaluateIssueWithAi({
+        auditableEntity: job?.auditableEntity || job?.plant || resolvedEngagementName,
+        engagementId,
+        jobId: job?.jobId || engagementId,
+        issueId: aiSessionLogId || `DRAFT-${engagementId}`,
+        issueHeader: aiData.updatedIssueHeader,
+        issue: aiData.description,
+        rootCause: aiData.rootCause,
+        impact: aiData.impact,
+        recommendations: aiData.recommendation,
+        contextFields: {
+          testProcedureCode: testProcedure || undefined,
+          criticality: criticality || undefined,
+          function: selectedFunction,
+          accountableFunction: accountableFunction || undefined,
+          processArea: processArea || undefined,
+          soxReportable: soxReportable || undefined,
+          repeatFinding: repeatFinding || undefined,
+        },
+        supportingContext: originalIssue || undefined,
+      });
+      setAiEvaluationData(result);
+      lastEvalSigRef.current = sig;
+    } catch (err: any) {
+      setAiEvaluationError(
+        err?.message || 'Unable to run AI POV evaluation right now. Please try again.'
+      );
+    } finally {
+      setIsEvaluatingAi(false);
+    }
   };
 
   // Field-level AI text formatting calling the AITextFormatting Power Automate flow
@@ -1638,7 +1693,9 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         aiFormattingOptions={aiFormattingOptions}
         onAiRewriteField={handleAiRewriteField}
         onAiFormattedField={handleAiFormattedField}
-        onOpenGuidelines={() => setIsGuidelinesDrawerOpen(true)}
+        onOpenGuidelines={() => {
+          void runAiEvaluation(false);
+        }}
         onSaveDraft={() => handleSaveFinding('draft', false)}
         onSubmitFinding={() => handleSaveFinding('submit', false)}
       />
@@ -1680,6 +1737,12 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       <GuidelinesDrawer
         open={isGuidelinesDrawerOpen}
         onClose={() => setIsGuidelinesDrawerOpen(false)}
+        guidelines={aiEvaluationData}
+        isLoading={isEvaluatingAi}
+        errorMessage={aiEvaluationError}
+        onReEvaluate={() => {
+          void runAiEvaluation(true);
+        }}
       />
 
       <WorkpaperRespondOnBehalfDialog

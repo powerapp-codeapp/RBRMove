@@ -35,6 +35,7 @@ export interface AuditReportHeaderToolbarProps {
   onOpenSubmitToVPRemarks: () => void;
   onSignOffAuditReport: () => void;
   onOpenSignOffRemarks: () => void;
+  hasSelectedIssue?: boolean;
   onDownloadReport: () => void;
   onOpenExecutiveReport: () => void;
   onOpenWorkflowModal: () => void;
@@ -66,6 +67,7 @@ export const AuditReportHeaderToolbar: React.FC<AuditReportHeaderToolbarProps> =
   onOpenSubmitToVPRemarks,
   onSignOffAuditReport,
   onOpenSignOffRemarks,
+  hasSelectedIssue = false,
   onDownloadReport,
   onOpenExecutiveReport,
   onOpenWorkflowModal,
@@ -196,7 +198,10 @@ export const AuditReportHeaderToolbar: React.FC<AuditReportHeaderToolbarProps> =
             items={[
               {
                 key: 'download-report',
-                label: 'Download Report',
+                label: hasSelectedIssue ? 'Download Issue' : 'Download Report',
+                title: hasSelectedIssue
+                  ? 'Download PDF for the currently selected issue'
+                  : 'Download PDF containing all active issues in the Audit Report',
                 icon: <Download style={{ width: '14px', height: '14px', color: '#000099' }} />,
                 onClick: onDownloadReport,
               },

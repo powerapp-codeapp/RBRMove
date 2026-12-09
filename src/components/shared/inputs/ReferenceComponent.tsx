@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import {
   Pencil,
   Trash2,
@@ -8,6 +8,7 @@ import {
 import { SharedFieldLabel } from '../common/SharedFieldLabel';
 import { SharedButton } from '../buttons/SharedButton';
 import { PdfPreviewDrawer } from '../feedback/PdfPreviewDrawer';
+import { fetchPolicyDocumentFromFlow } from '../../../services/dataverseReportingService';
 
 export interface FrameworkReferenceItem {
   no?: number;
@@ -33,9 +34,28 @@ export interface ReferenceComponentProps {
   extraHeaderActions?: React.ReactNode;
 }
 
-const LOCAL_PDF_URL = './sample_explain.pdf';
-const EXTERNAL_PDF_URL =
-  'https://www.adobe.com/support/products/enterprise/knowledgecenter/media/c4611_sample_explain.pdf';
+function resolveReferenceDocumentName(item: FrameworkReferenceItem): string {
+  const stripExt = (name: string) => name.replace(/\.(docx?|pdf|xlsx?|pptx?|txt)$/i, '').trim();
+
+  const rawFramework = item.framework_name?.trim();
+  if (rawFramework) return stripExt(rawFramework);
+
+  const rawFilename = item.references?.filename?.trim();
+  if (rawFilename) return stripExt(rawFilename);
+
+  const rawLink = item.references?.file_link?.trim();
+  if (rawLink) {
+    try {
+      const pathPart = rawLink.split('?')[0].split('#')[0];
+      const lastSeg = decodeURIComponent(pathPart.split('/').pop() || '').trim();
+      if (lastSeg) return stripExt(lastSeg);
+    } catch {
+      // Fall through to file_id
+    }
+  }
+
+  return item.references?.file_id?.trim() || '';
+}
 
 /**
  * ReferenceComponent renders structured framework compliance citations and references.
@@ -55,6 +75,30 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
 }) => {
   const [activeItem, setActiveItem] = useState<FrameworkReferenceItem | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [docUrl, setDocUrl] = useState<string>('');
+  const [docExt, setDocExt] = useState<string>('');
+  const [docHtmlPreview, setDocHtmlPreview] = useState<string>('');
+  const [isDocLoading, setIsDocLoading] = useState<boolean>(false);
+  const [docError, setDocError] = useState<string | null>(null);
+  const docUrlRef = useRef<string>('');
+  const docFetchSeqRef = useRef<number>(0);
+
+  const revokeCurrentDocUrl = useCallback(() => {
+    if (docUrlRef.current && docUrlRef.current.startsWith('blob:')) {
+      URL.revokeObjectURL(docUrlRef.current);
+    }
+    docUrlRef.current = '';
+    setDocUrl('');
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      docFetchSeqRef.current += 1;
+      if (docUrlRef.current && docUrlRef.current.startsWith('blob:')) {
+        URL.revokeObjectURL(docUrlRef.current);
+      }
+    };
+  }, []);
 
   // Edit / Add state
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
@@ -89,8 +133,7 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
             violated_section_clause: parts[1].trim(),
             reason: parts.slice(2).join(':').trim(),
             references: {
-              file_link: EXTERNAL_PDF_URL,
-              filename: `${parts[0].trim()}.pdf`,
+              filename: parts[0].trim(),
             },
           };
         }
@@ -100,7 +143,7 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
             framework_name: parts[0].trim(),
             violated_section_clause: parts[1].trim(),
             reason: '',
-            references: { file_link: EXTERNAL_PDF_URL },
+            references: { filename: parts[0].trim() },
           };
         }
         return {
@@ -108,7 +151,7 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
           framework_name: line,
           violated_section_clause: '',
           reason: '',
-          references: { file_link: EXTERNAL_PDF_URL },
+          references: { filename: line },
         };
       });
     }
@@ -116,14 +159,51 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
     return [];
   }, [value]);
 
+  const loadReferenceDocument = useCallback(
+    async (item: FrameworkReferenceItem) => {
+      const seq = ++docFetchSeqRef.current;
+      revokeCurrentDocUrl();
+      setDocExt('');
+      setDocHtmlPreview('');
+      setDocError(null);
+      setIsDocLoading(true);
+
+      const docName = resolveReferenceDocumentName(item);
+      try {
+        const result = await fetchPolicyDocumentFromFlow(docName);
+        if (seq !== docFetchSeqRef.current) return;
+        const objectUrl = URL.createObjectURL(result.blob);
+        docUrlRef.current = objectUrl;
+        setDocUrl(objectUrl);
+        setDocExt(result.extension);
+        setDocHtmlPreview(result.htmlPreview || '');
+      } catch (err: any) {
+        if (seq !== docFetchSeqRef.current) return;
+        setDocError(err?.message || 'Failed to load policy document.');
+      } finally {
+        if (seq === docFetchSeqRef.current) {
+          setIsDocLoading(false);
+        }
+      }
+    },
+    [revokeCurrentDocUrl]
+  );
+
   const handleOpenDrawer = (item: FrameworkReferenceItem) => {
     setActiveItem(item);
     setIsDrawerOpen(true);
+    void loadReferenceDocument(item);
   };
 
   const handleCloseDrawer = () => {
+    docFetchSeqRef.current += 1;
     setIsDrawerOpen(false);
     setActiveItem(null);
+    setIsDocLoading(false);
+    setDocError(null);
+    setDocExt('');
+    setDocHtmlPreview('');
+    revokeCurrentDocUrl();
   };
 
   const handleStartEdit = (idx: number, item: FrameworkReferenceItem) => {
@@ -164,8 +244,7 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
         violated_section_clause: formSection.trim() || 'General Requirements',
         reason: formReason.trim(),
         references: {
-          file_link: EXTERNAL_PDF_URL,
-          filename: `${formFramework.trim()}.pdf`,
+          filename: formFramework.trim(),
         },
       };
       updated = [...items, newItem];
@@ -179,8 +258,7 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
             reason: formReason.trim(),
             references: {
               ...(it.references || {}),
-              file_link: it.references?.file_link || EXTERNAL_PDF_URL,
-              filename: `${formFramework.trim()}.pdf`,
+              filename: formFramework.trim(),
             },
           };
         }
@@ -208,7 +286,7 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
   const externalLinkUrl =
     rawFileLink && !rawFileLink.includes('example.com') && rawFileLink.startsWith('http')
       ? rawFileLink
-      : EXTERNAL_PDF_URL;
+      : undefined;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
@@ -630,7 +708,7 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
         </span>
       )}
 
-      {/* Slide-Over Drawer on Left for PDF Policy Preview */}
+      {/* Slide-Over Drawer on Left for Policy / Reference Document Preview */}
       <PdfPreviewDrawer
         open={isDrawerOpen}
         onClose={handleCloseDrawer}
@@ -642,10 +720,20 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
               }`
             : 'Regulatory Framework Citation'
         }
-        filename={activeItem?.references?.filename || 'sample_explain.pdf'}
-        pdfUrl={LOCAL_PDF_URL}
+        filename={
+          activeItem?.references?.filename
+            ? (activeItem.references.filename.includes('.') ? activeItem.references.filename : `${activeItem.references.filename}.${docExt || 'docx'}`)
+            : `${activeItem?.framework_name || 'document'}.${docExt || 'docx'}`
+        }
+        fileExtension={docExt}
+        pageNumber={activeItem?.references?.page_number}
+        pdfUrl={docUrl}
+        docxHtml={docHtmlPreview}
         externalLinkUrl={externalLinkUrl}
         reason={activeItem?.reason}
+        isLoading={isDocLoading}
+        error={docError}
+        onRetry={activeItem ? () => void loadReferenceDocument(activeItem) : undefined}
       />
     </div>
   );

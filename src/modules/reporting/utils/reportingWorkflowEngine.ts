@@ -1113,7 +1113,7 @@ export const getEngagementAssignees = (job: any): EngagementAssignee[] => {
 export const resolveEngagementQueueAvatars = (
   job: any,
   currentUser: { email?: string; userId?: string; name?: string; avatar?: string; role?: string },
-  _auditTab: 'my-actions' | 'all-associated',
+  auditTab: 'my-actions' | 'all-associated',
   workflowState: any
 ) => {
   const wf = workflowState || getEngagementWorkflowState(job);
@@ -1160,6 +1160,45 @@ export const resolveEngagementQueueAvatars = (
       (a.displayName && currentName && a.displayName.toLowerCase().trim() === currentName)
   );
 
+  if (auditTab === 'my-actions') {
+    const engRole = getUserRoleOnEngagement(
+      job,
+      currentUser?.email,
+      currentUser?.userId,
+      currentUser?.name
+    ) || currentUser?.role || '';
+    const fallbackMyUser: EngagementAssignee | undefined =
+      matchingCurrentOwner ||
+      (currentUser?.name
+        ? {
+            id: currentUser.userId || '',
+            name: currentUser.name,
+            displayName: currentUser.name,
+            email: currentUser.email || '',
+            initials:
+              currentUser.avatar ||
+              currentUser.name
+                .split(' ')
+                .filter(Boolean)
+                .map((n: string) => n[0])
+                .join('')
+                .slice(0, 2)
+                .toUpperCase() ||
+              'U',
+            roleId: engRole,
+            roleName: engRole,
+            roleAbbr: getRoleAbbreviation(engRole),
+          }
+        : undefined);
+
+    if (fallbackMyUser) {
+      return {
+        primaryUser: fallbackMyUser,
+        remainingAssignees: [],
+      };
+    }
+  }
+
   let primary: EngagementAssignee;
   if (matchingCurrentOwner) {
     primary = matchingCurrentOwner;
@@ -1168,6 +1207,13 @@ export const resolveEngagementQueueAvatars = (
       a.displayName.localeCompare(b.displayName)
     );
     primary = sortedAlphabetical[0];
+  }
+
+  if (auditTab === 'my-actions') {
+    return {
+      primaryUser: primary,
+      remainingAssignees: [],
+    };
   }
 
   const primaryKey = getAssigneeKey(primary);
