@@ -6,7 +6,7 @@ import { SharedRichTextInput } from '../../../../components/shared/inputs/Shared
 interface WorkpaperPrimaryInputsTabProps {
   issue: Issue;
   isFieldDisabled: boolean;
-  testProcedureOptions: { value: string; label: string }[];
+  testProcedureOptions: { value: string; label: string; id?: string; code?: string; name?: string }[];
   onFieldChange: (field: keyof Issue, value: any) => void;
   renderCommentTrigger: (fieldKey: string, fieldLabel: string) => React.ReactNode;
 }
@@ -18,17 +18,37 @@ export const WorkpaperPrimaryInputsTab: React.FC<WorkpaperPrimaryInputsTabProps>
   onFieldChange,
   renderCommentTrigger,
 }) => {
-  const currentProcValue = issue.testProcedureCode || (testProcedureOptions[0]?.value || 'TP-101');
-  const resolvedProcOptions = testProcedureOptions.length > 0
-    ? testProcedureOptions
-    : [
-      {
-        value: currentProcValue,
-        label: issue.testProcedureTitle
-          ? `${currentProcValue}: ${issue.testProcedureTitle}`
-          : currentProcValue,
-      },
-    ];
+  const currentProcValue = (issue.testProcedureCode || '').trim();
+  const hasMatchInOptions =
+    Boolean(currentProcValue) &&
+    testProcedureOptions.some((o) => o.value === currentProcValue);
+  const resolvedProcOptions =
+    testProcedureOptions.length > 0
+      ? (currentProcValue && !hasMatchInOptions
+          ? [
+              {
+                value: currentProcValue,
+                label:
+                  issue.testProcedureTitle &&
+                  issue.testProcedureTitle.toLowerCase() !== currentProcValue.toLowerCase()
+                    ? `${currentProcValue}: ${issue.testProcedureTitle}`
+                    : currentProcValue,
+              },
+              ...testProcedureOptions,
+            ]
+          : testProcedureOptions)
+      : currentProcValue
+        ? [
+            {
+              value: currentProcValue,
+              label:
+                issue.testProcedureTitle &&
+                issue.testProcedureTitle.toLowerCase() !== currentProcValue.toLowerCase()
+                  ? `${currentProcValue}: ${issue.testProcedureTitle}`
+                  : currentProcValue,
+            },
+          ]
+        : [];
 
   const currentFunction = (issue.function || (issue.tech === 'FinOps' ? 'FinOps' : 'IT')) === 'FinOps'
     ? 'FinOps (Finance & Operations)'
@@ -58,6 +78,7 @@ export const WorkpaperPrimaryInputsTab: React.FC<WorkpaperPrimaryInputsTabProps>
           value={currentProcValue}
           onChange={(val) => onFieldChange('testProcedureCode', val)}
           options={resolvedProcOptions}
+          placeholder="Select Test Procedure..."
           required
           disabled={isFieldDisabled}
           extraHeaderActions={renderCommentTrigger('testProcedureCode', 'Test Procedure')}

@@ -1,11 +1,11 @@
-import React from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Send, CheckCircle2 } from 'lucide-react';
 import CircularProgress from '@mui/material/CircularProgress';
 import { SharedTooltip } from '../../../components/shared/feedback/SharedTooltip';
 
 export interface WorkflowSubmitButtonProps {
   label: string;
-  onClickDirect: () => void;
+  onClickDirect: () => Promise<boolean | void> | boolean | void;
   onOpenRemarks: () => void;
   directOnly?: boolean;
   variant?: 'primary' | 'success' | 'secondary' | 'outline';
@@ -30,20 +30,79 @@ export const WorkflowSubmitButton: React.FC<WorkflowSubmitButtonProps> = ({
   title,
   style,
 }) => {
-  const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+  const [actionPhase, setActionPhase] = useState<'idle' | 'in_progress' | 'done'>('idle');
+  const doneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (doneTimerRef.current) {
+        clearTimeout(doneTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setActionPhase('idle');
+  }, [label]);
+
+  const isBusy = loading || actionPhase === 'in_progress';
+  const isDone = actionPhase === 'done';
+
+  const handleClick = async (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
-    if (!disabled && !loading) {
-      if (directOnly) {
-        onClickDirect();
-      } else {
-        onOpenRemarks();
+    if (disabled || isBusy || isDone) return;
+
+    if (!directOnly) {
+      onOpenRemarks();
+      return;
+    }
+
+    if (doneTimerRef.current) {
+      clearTimeout(doneTimerRef.current);
+      doneTimerRef.current = null;
+    }
+
+    setActionPhase('in_progress');
+    try {
+      const result = await onClickDirect();
+      if (!isMountedRef.current) return;
+      if (result === false) {
+        setActionPhase('idle');
+        return;
+      }
+      setActionPhase('done');
+      doneTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) {
+          setActionPhase('idle');
+        }
+      }, 800);
+    } catch {
+      if (isMountedRef.current) {
+        setActionPhase('idle');
       }
     }
   };
 
   // Color schemes
-  const isSuccess = variant === 'success';
-  const isSecondary = variant === 'secondary' || variant === 'outline';
+  const isSuccess = variant === 'success' || isDone;
+  const isSecondary = !isDone && (variant === 'secondary' || variant === 'outline');
+
+  const lowerLabel = (label || '').toLowerCase();
+  const inProgressLabel = lowerLabel.includes('sign off')
+    ? 'Signing Off...'
+    : lowerLabel.includes('save')
+      ? 'Saving...'
+      : 'Submitting...';
+  const doneLabel = lowerLabel.includes('sign off')
+    ? 'Signed Off'
+    : lowerLabel.includes('save')
+      ? 'Saved'
+      : 'Submitted';
+
+  const displayLabel = isBusy ? inProgressLabel : isDone ? doneLabel : label;
 
   const bgColor = disabled
     ? '#94A3B8'
@@ -59,7 +118,7 @@ export const WorkflowSubmitButton: React.FC<WorkflowSubmitButtonProps> = ({
       ? '#047857'
       : isSecondary
         ? '#334155'
-        : '#000080';
+        : '#1E2BC4';
 
   const borderColor = disabled
     ? '#94A3B8'
@@ -90,7 +149,7 @@ export const WorkflowSubmitButton: React.FC<WorkflowSubmitButtonProps> = ({
       >
         <button
           type="button"
-          disabled={disabled || loading}
+          disabled={disabled || isBusy}
           onClick={handleClick}
           style={{
             display: 'inline-flex',
@@ -107,27 +166,33 @@ export const WorkflowSubmitButton: React.FC<WorkflowSubmitButtonProps> = ({
             fontSize,
             fontWeight: 600,
             fontFamily: '"jj-circular", Arial, Helvetica, sans-serif',
-            cursor: disabled || loading ? 'not-allowed' : 'pointer',
+            cursor: disabled || isBusy ? 'not-allowed' : 'pointer',
             whiteSpace: 'nowrap',
-            transition: 'background-color 150ms ease-in-out',
+            transition: 'background-color 150ms ease-in-out, border-color 150ms ease-in-out, box-shadow 150ms ease-in-out',
           }}
           onMouseEnter={(e) => {
-            if (!disabled && !loading) {
+            if (!disabled && !isBusy && !isDone) {
               e.currentTarget.style.backgroundColor = hoverBgColor;
+              e.currentTarget.style.borderColor = hoverBgColor;
+              e.currentTarget.style.boxShadow = '0 2px 6px rgba(0, 0, 153, 0.24)';
             }
           }}
           onMouseLeave={(e) => {
-            if (!disabled && !loading) {
+            if (!disabled && !isBusy && !isDone) {
               e.currentTarget.style.backgroundColor = bgColor;
+              e.currentTarget.style.borderColor = borderColor;
+              e.currentTarget.style.boxShadow = 'none';
             }
           }}
         >
-          {loading ? (
+          {isBusy ? (
             <CircularProgress size={12} style={{ color: '#FFFFFF' }} />
+          ) : isDone ? (
+            <CheckCircle2 size={12} />
           ) : (
             effectiveIcon
           )}
-          <span>{label}</span>
+          <span>{displayLabel}</span>
         </button>
       </div>
     </SharedTooltip>

@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Send, ArrowRight } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Send, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { SharedButton } from '../../../components/shared/buttons/SharedButton';
 import { SharedTextArea } from '../../../components/shared/inputs/SharedTextArea';
 
@@ -12,7 +12,7 @@ export interface WorkflowRemarksModalProps {
   currentStatusText?: string;
   targetStatusText?: string;
   initialRemarks?: string;
-  onConfirm: (remarks: string) => Promise<void> | void;
+  onConfirm: (remarks: string) => Promise<boolean | void> | void;
 }
 
 export const WorkflowRemarksModal: React.FC<WorkflowRemarksModalProps> = ({
@@ -27,30 +27,64 @@ export const WorkflowRemarksModal: React.FC<WorkflowRemarksModalProps> = ({
   onConfirm,
 }) => {
   const [remarks, setRemarks] = useState(initialRemarks);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitPhase, setSubmitPhase] = useState<'idle' | 'submitting' | 'submitted'>('idle');
   const [errorMessage, setErrorMessage] = useState('');
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
       setRemarks(initialRemarks);
-      setIsSubmitting(false);
+      setSubmitPhase('idle');
       setErrorMessage('');
     }
   }, [isOpen, initialRemarks]);
 
   if (!isOpen) return null;
 
+  const isBusy = submitPhase === 'submitting' || submitPhase === 'submitted';
+  const lowerAction = (actionLabel || '').toLowerCase();
+  const inProgressLabel = lowerAction.includes('sign off') ? 'Signing Off...' : 'Submitting...';
+  const completedLabel = lowerAction.includes('sign off') ? 'Signed Off' : 'Submitted';
+
   const handleConfirm = async () => {
+    if (isBusy) return;
     try {
-      setIsSubmitting(true);
+      setSubmitPhase('submitting');
       setErrorMessage('');
-      await onConfirm(remarks.trim());
-      onClose();
+      const result = await onConfirm(remarks.trim());
+      if (!isMountedRef.current) return;
+      if (result === false) {
+        setSubmitPhase('idle');
+        onClose();
+        return;
+      }
+      setSubmitPhase('submitted');
+      closeTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) {
+          onClose();
+        }
+      }, 450);
     } catch (err: any) {
       console.error('[WorkflowRemarksModal] Transition failed:', err);
-      setErrorMessage(err?.message || 'Failed to complete workflow transition. Please try again.');
-    } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        setErrorMessage(err?.message || 'Failed to complete workflow transition. Please try again.');
+        setSubmitPhase('idle');
+      }
     }
   };
 
@@ -69,7 +103,7 @@ export const WorkflowRemarksModal: React.FC<WorkflowRemarksModalProps> = ({
         justifyContent: 'center',
         padding: '16px',
       }}
-      onClick={onClose}
+      onClick={isBusy ? undefined : onClose}
     >
       <div
         style={{
@@ -184,7 +218,7 @@ export const WorkflowRemarksModal: React.FC<WorkflowRemarksModalProps> = ({
             rows={4}
             error={Boolean(errorMessage)}
             errorMessage={errorMessage || undefined}
-            disabled={isSubmitting}
+            disabled={isBusy}
           />
         </div>
 
@@ -201,17 +235,29 @@ export const WorkflowRemarksModal: React.FC<WorkflowRemarksModalProps> = ({
             variant="outline"
             size="small"
             onClick={onClose}
-            disabled={isSubmitting}
+            disabled={isBusy}
           >
             Cancel
           </SharedButton>
           <SharedButton
-            variant="primary"
+            variant={submitPhase === 'submitted' ? 'success' : 'primary'}
             size="small"
             onClick={handleConfirm}
-            disabled={isSubmitting}
+            loading={submitPhase === 'submitting'}
+            disabled={submitPhase === 'submitted'}
+            startIcon={
+              submitPhase === 'submitted' ? (
+                <CheckCircle2 size={13} />
+              ) : (
+                <Send size={13} />
+              )
+            }
           >
-            {isSubmitting ? 'Submitting...' : actionLabel || 'Submit'}
+            {submitPhase === 'submitting'
+              ? inProgressLabel
+              : submitPhase === 'submitted'
+                ? completedLabel
+                : actionLabel || 'Submit'}
           </SharedButton>
         </div>
       </div>

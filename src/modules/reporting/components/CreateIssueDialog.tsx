@@ -63,7 +63,7 @@ interface CreateIssueDialogProps {
   defaultFunction?: 'IT' | 'FinOps';
   userRole?: string;
   currentUser?: { name?: string; email?: string; userId?: string };
-  onSave: (newIssue: Partial<Issue>, statusAction?: 'draft' | 'submit') => Promise<void> | void;
+  onSave: (newIssue: Partial<Issue>, statusAction?: 'draft' | 'submit') => Promise<boolean | void> | void;
 }
 
 export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
@@ -278,7 +278,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     setIsBizOnBehalfOpen(true);
   };
 
-  const handleSaveBizOnBehalf = () => {
+  const handleSaveBizOnBehalf = (): boolean => {
     const errs: BizOnBehalfErrors = {};
     if (!bizOnBehalfDraft.reason.trim()) {
       errs.reason = 'Please provide the reason for adding this response on behalf of the Business Manager.';
@@ -288,14 +288,14 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     }
     if (Object.keys(errs).length > 0) {
       setBizOnBehalfErrors(errs);
-      return;
+      return false;
     }
     setReasonToAddManagementResponse(bizOnBehalfDraft.reason.trim());
     setManagementResponse(bizOnBehalfDraft.response.trim());
     setBizAttachment(bizOnBehalfDraft.attachment.trim());
     setBizAttachmentFile(bizOnBehalfDraft.attachmentFile || null);
     setBizOnBehalfErrors({});
-    setIsBizOnBehalfOpen(false);
+    return true;
   };
 
   const handleClearBizOnBehalf = () => {
@@ -415,6 +415,18 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   // AI Generation & Studio Mode State
   // ---------------------------------------------------------------------------
   const [isAiLoading, setIsAiLoading] = useState(false);
+  const [savePhase, setSavePhase] = useState<'idle' | 'saving' | 'saved' | 'submitting' | 'submitted'>('idle');
+  const saveDoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (saveDoneTimerRef.current) {
+        clearTimeout(saveDoneTimerRef.current);
+      }
+    };
+  }, []);
   const [isAiGenerated, setIsAiGenerated] = useState(false);
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [currentVersionNumber, setCurrentVersionNumber] = useState(1);
@@ -664,7 +676,12 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       setLastGeneratedParams(null);
       setIsBannerDismissed(false);
       setIsCompareDialogOpen(false);
-      setIsConfirmDialogOpen(false);
+      if (saveDoneTimerRef.current) {
+      clearTimeout(saveDoneTimerRef.current);
+      saveDoneTimerRef.current = null;
+    }
+    setSavePhase('idle');
+    setIsConfirmDialogOpen(false);
       setPreviousAiData(null);
       setCandidateAiData(null);
       setAiEvaluationData(null);
@@ -1304,6 +1321,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
 
   // Save Finding (either as draft or submit)
   const handleSaveFinding = async (action: 'draft' | 'submit' = 'draft', isManualDraft = false) => {
+    if (savePhase !== 'idle') return;
     const validationErr = validateBeforeSaveOrSubmit(action);
     if (validationErr) {
       setValidationToast({
@@ -1313,6 +1331,9 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       });
       return;
     }
+
+    setSavePhase(action === 'submit' ? 'submitting' : 'saving');
+    try {
 
     const selectedProc = testProcedureOptions.find((p) => p.value === testProcedure);
     const procCodeResolved = selectedProc?.code || selectedProc?.name || '';
@@ -1360,96 +1381,112 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       }
     }
 
-    // Call onSave with all fields populated (no fabricated optional defaults)
-    await onSave(
-      {
-        engagementId,
-        title: finalTitle.trim(),
-        criticality,
-        status: targetStatus as any,
-        testProcedureCode: procCodeResolved,
-        testProcedureTitle: procTitle,
-        testProcedureId: selectedProc?.id,
-        function: selectedFunction,
-        accountableFunction: accountableFunction || '',
-        accountableProcessArea: processArea,
-        processArea,
-        description: finalDescription.trim(),
-        issueNarrative: finalDescription.trim(),
-        originalIssue: originalIssue.trim(),
-        rootCause: aiData.rootCause.trim(),
-        rootCauseType: issueCauseType,
-        impact: aiData.impact.trim(),
-        recommendation: aiData.recommendation.trim(),
-        nonComplianceReferences: aiData.nonComplianceReferences.trim(),
-        activeAiVersionNumber: isAiGenerated ? currentVersionNumber : 1,
-        aiSessionLogIds: sessionLogIdsSnapshot,
+      // Call onSave with all fields populated (no fabricated optional defaults)
+      const saveResult = await onSave(
+        {
+          engagementId,
+          title: finalTitle.trim(),
+          criticality,
+          status: targetStatus as any,
+          testProcedureCode: procCodeResolved,
+          testProcedureTitle: procTitle,
+          testProcedureId: selectedProc?.id,
+          function: selectedFunction,
+          accountableFunction: accountableFunction || '',
+          accountableProcessArea: processArea,
+          processArea,
+          description: finalDescription.trim(),
+          issueNarrative: finalDescription.trim(),
+          originalIssue: originalIssue.trim(),
+          rootCause: aiData.rootCause.trim(),
+          rootCauseType: issueCauseType,
+          impact: aiData.impact.trim(),
+          recommendation: aiData.recommendation.trim(),
+          nonComplianceReferences: aiData.nonComplianceReferences.trim(),
+          activeAiVersionNumber: isAiGenerated ? currentVersionNumber : 1,
+          aiSessionLogIds: sessionLogIdsSnapshot,
 
-        // Extended Governance & Taxonomies
-        primaryBusinessOwnerId: primaryBusinessOwner || undefined,
-        primaryBusinessOwnerName: primaryOwnerObj?.label || undefined,
-        secondaryBusinessOwnerIds: secondaryBusinessOwners.length > 0 ? secondaryBusinessOwners : undefined,
-        secondaryBusinessOwnerNames: secondaryBusinessOwners.length > 0
-          ? secondaryBusinessOwners
-              .map((id) => supportingSearch.systemUsers.find((u) => u.value === id)?.label || id)
-              .filter(Boolean)
-              .join(', ')
-          : undefined,
-        complianceObserverId: complianceObserver || undefined,
-        complianceObserverName: complianceObserver
-          ? (observerSearch.systemUsers.find((u) => u.value === complianceObserver)?.label || undefined)
-          : undefined,
-        businessContactName: primaryOwnerObj?.label || undefined,
-        accountableContact: primaryOwnerObj?.label || undefined,
-        businessManagementReason: reasonToAddManagementResponse || undefined,
-        repeatFinding: repeatFinding || undefined,
-        soxReportable: soxReportable || undefined,
-        issueType,
-        issueSource,
-        keyTheme,
-        itAssetAccountableSector,
-        impactedRegion,
-        impactedSector,
-        impactedMrc,
-        quarterImpacted,
+          // Extended Governance & Taxonomies
+          primaryBusinessOwnerId: primaryBusinessOwner || undefined,
+          primaryBusinessOwnerName: primaryOwnerObj?.label || undefined,
+          secondaryBusinessOwnerIds: secondaryBusinessOwners.length > 0 ? secondaryBusinessOwners : undefined,
+          secondaryBusinessOwnerNames: secondaryBusinessOwners.length > 0
+            ? secondaryBusinessOwners
+                .map((id) => supportingSearch.systemUsers.find((u) => u.value === id)?.label || id)
+                .filter(Boolean)
+                .join(', ')
+            : undefined,
+          complianceObserverId: complianceObserver || undefined,
+          complianceObserverName: complianceObserver
+            ? (observerSearch.systemUsers.find((u) => u.value === complianceObserver)?.label || undefined)
+            : undefined,
+          businessContactName: primaryOwnerObj?.label || undefined,
+          accountableContact: primaryOwnerObj?.label || undefined,
+          businessManagementReason: reasonToAddManagementResponse || undefined,
+          repeatFinding: repeatFinding || undefined,
+          soxReportable: soxReportable || undefined,
+          issueType,
+          issueSource,
+          keyTheme,
+          itAssetAccountableSector,
+          impactedRegion,
+          impactedSector,
+          impactedMrc,
+          quarterImpacted,
 
-        // Teammate fields
-        details: details || undefined,
-        summaryFinding: summaryFinding.trim() || undefined,
-        exceptionRemedComments: exceptionRemedComments.trim() || undefined,
-        properties: properties || undefined,
-        reportRef: reportReference ? Number(reportReference) : nextReportRefNumber,
-        reportReference: reportReference ? Number(reportReference) : nextReportRefNumber,
-        findingOwners: findingOwners.map((id) => {
-          const user = systemUsers.find((u) => u.value === id);
-          return {
-            id,
-            ioid: id,
-            issueId: '',
-            ownerId: id,
-            ownerName: user?.label || id,
-            ownerEmail: (user as any)?.email || '',
-          };
-        }),
-        findingOwnerIds: findingOwners.length > 0 ? findingOwners : undefined,
-        recommendationTitle: recommendationTitle || undefined,
-        recommendationDetails: recommendationDetails || aiData.recommendation.trim() || undefined,
-        managementResponse: managementResponse || undefined,
-        businessManagementResponse: managementResponse || undefined,
-        businessManagementAttachment: bizAttachment || undefined,
-        businessManagementAttachmentFile: bizAttachmentFile || undefined,
-        workflow: workflow || undefined,
-        initialAgreedRemediationDate: initialAgreedRemediationDate || undefined,
-        agreedRemediationDate: initialAgreedRemediationDate || undefined,
-        revisedRemediationDate: revisedRemediationDate || undefined,
-        assignments: assignments || undefined,
-        workflowRemarks: `Initial creation by ${currentUser?.name || userRole}`,
-      } as any,
-      action
-    );
+          // Teammate fields
+          details: details || undefined,
+          summaryFinding: summaryFinding.trim() || undefined,
+          exceptionRemedComments: exceptionRemedComments.trim() || undefined,
+          properties: properties || undefined,
+          reportRef: reportReference ? Number(reportReference) : nextReportRefNumber,
+          reportReference: reportReference ? Number(reportReference) : nextReportRefNumber,
+          findingOwners: findingOwners.map((id) => {
+            const user = systemUsers.find((u) => u.value === id);
+            return {
+              id,
+              ioid: id,
+              issueId: '',
+              ownerId: id,
+              ownerName: user?.label || id,
+              ownerEmail: (user as any)?.email || '',
+            };
+          }),
+          findingOwnerIds: findingOwners.length > 0 ? findingOwners : undefined,
+          recommendationTitle: recommendationTitle || undefined,
+          recommendationDetails: recommendationDetails || aiData.recommendation.trim() || undefined,
+          managementResponse: managementResponse || undefined,
+          businessManagementResponse: managementResponse || undefined,
+          businessManagementAttachment: bizAttachment || undefined,
+          businessManagementAttachmentFile: bizAttachmentFile || undefined,
+          workflow: workflow || undefined,
+          initialAgreedRemediationDate: initialAgreedRemediationDate || undefined,
+          agreedRemediationDate: initialAgreedRemediationDate || undefined,
+          revisedRemediationDate: revisedRemediationDate || undefined,
+          assignments: assignments || undefined,
+          workflowRemarks: `Initial creation by ${currentUser?.name || userRole}`,
+        } as any,
+        action
+      );
 
-    hasSavedIssueRef.current = true;
-    handleClose();
+      if (!isMountedRef.current) return;
+      if (saveResult === false) {
+        setSavePhase('idle');
+        return;
+      }
+
+      setSavePhase(action === 'submit' ? 'submitted' : 'saved');
+      hasSavedIssueRef.current = true;
+      saveDoneTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) {
+          handleClose();
+        }
+      }, 450);
+    } catch {
+      if (isMountedRef.current) {
+        setSavePhase('idle');
+      }
+    }
   };
 
   // Close handler that thoroughly resets studio and full-screen state
@@ -1476,6 +1513,11 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     hasSavedIssueRef.current = false;
     setAiSessionLogId('');
 
+    if (saveDoneTimerRef.current) {
+      clearTimeout(saveDoneTimerRef.current);
+      saveDoneTimerRef.current = null;
+    }
+    setSavePhase('idle');
     setIsConfirmDialogOpen(false);
     setValidationToast(null);
     setIsFullScreen(false);
@@ -1696,6 +1738,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         }}
         onSaveDraft={() => handleSaveFinding('draft', false)}
         onSubmitFinding={() => handleSaveFinding('submit', false)}
+        savePhase={savePhase}
       />
 
       {/* Version Comparison Modal Dialog across all 6 fields */}

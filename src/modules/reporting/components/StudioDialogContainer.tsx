@@ -31,7 +31,7 @@ export interface StudioDialogContainerProps {
   selectedEngagementId?: string | null;
   currentRole: string;
   currentUser: any;
-  onCreateNewIssue: (newFinding: any, statusAction?: 'draft' | 'submit') => Promise<void> | void;
+  onCreateNewIssue: (newFinding: any, statusAction?: 'draft' | 'submit') => Promise<boolean | void> | void;
 
   // Issue / Report Logs Dialog
   isLogsOpen: boolean;
@@ -73,7 +73,7 @@ export interface StudioDialogContainerProps {
     actionType: string;
   } | null;
   onCloseReportRemarks: () => void;
-  onConfirmReportRemarks: (remarks: string) => Promise<void>;
+  onConfirmReportRemarks: (remarks: string) => Promise<boolean | void>;
 }
 
 export const StudioDialogContainer: React.FC<StudioDialogContainerProps> = ({

@@ -1,4 +1,5 @@
 import React from 'react';
+import CircularProgress from '@mui/material/CircularProgress';
 import {
   Lock,
   Eye,
@@ -54,6 +55,7 @@ interface WorkpaperHeaderToolbarProps {
   isStageEditable?: boolean;
   canSaveDraft?: boolean;
   saveTooltip?: string;
+  saveButtonPhase?: 'idle' | 'saving' | 'saved';
   userTier: number;
   userRole?: string;
   canCallBack: boolean;
@@ -67,7 +69,7 @@ interface WorkpaperHeaderToolbarProps {
   onToggleCollapse?: (collapsed: boolean) => void;
   onToggleLock?: (issueId: string) => void;
   onIncludeIssue?: (issueId: string) => void;
-  onAdvanceWorkflow?: (targetStatus: any, remarks?: string) => void;
+  onAdvanceWorkflow?: (targetStatus: any, remarks?: string) => Promise<boolean | void> | boolean | void;
   onSaveDraft?: () => void;
   onOpenRemarksModal: (config: {
     isOpen: boolean;
@@ -95,6 +97,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
   isStageEditable,
   canSaveDraft = false,
   saveTooltip,
+  saveButtonPhase = 'idle',
   userTier,
   userRole,
   canCallBack,
@@ -400,50 +403,69 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
             }}
           >
             {/* Dedicated SAVE button (enabled/disabled strictly per workflow stage & Option A dirty state) */}
-            {!isExcluded && onSaveDraft && (
-              <SharedTooltip
-                title={
-                  saveTooltip ||
-                  (canSaveDraft
-                    ? 'Save current modifications in your review queue'
-                    : 'Save is disabled for the current workflow stage')
-                }
-              >
-                <span style={{ display: 'inline-flex' }}>
-                  <button
-                    type="button"
-                    disabled={!canSaveDraft}
-                    onClick={canSaveDraft ? onSaveDraft : undefined}
-                    aria-disabled={!canSaveDraft}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      minHeight: '28px',
-                      padding: '0 12px',
-                      fontSize: '12px',
-                      fontWeight: 600,
-                      color: canSaveDraft ? '#000099' : '#94A3B8',
-                      backgroundColor: canSaveDraft ? '#ffffff' : '#F8FAFC',
-                      border: `1px solid ${canSaveDraft ? '#000099' : '#CBD5E1'}`,
-                      borderRadius: '4px',
-                      cursor: canSaveDraft ? 'pointer' : 'not-allowed',
-                      boxShadow: canSaveDraft ? '0 1px 2px rgba(0,0,0,0.05)' : 'none',
-                      transition: 'background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease',
-                    }}
-                    onMouseEnter={(e) => {
-                      if (canSaveDraft) e.currentTarget.style.backgroundColor = '#f0f4ff';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.backgroundColor = canSaveDraft ? '#ffffff' : '#F8FAFC';
-                    }}
-                  >
-                    <Save size={13} strokeWidth={2} />
-                    Save
-                  </button>
-                </span>
-              </SharedTooltip>
-            )}
+            {!isExcluded && onSaveDraft && (() => {
+              const isSaving = saveButtonPhase === 'saving';
+              const isSaved = saveButtonPhase === 'saved';
+              const isSaveInteractive = canSaveDraft && !isSaving && !isSaved;
+              const btnColor = isSaved ? '#059669' : isSaveInteractive || isSaving ? '#000099' : '#94A3B8';
+              const btnBg = isSaved ? '#ECFDF5' : isSaveInteractive || isSaving ? '#ffffff' : '#F8FAFC';
+              const btnBorder = isSaved ? '#059669' : isSaveInteractive || isSaving ? '#000099' : '#CBD5E1';
+              return (
+                <SharedTooltip
+                  title={
+                    isSaving
+                      ? 'Saving changes to Dataverse...'
+                      : isSaved
+                        ? 'Changes saved to Dataverse'
+                        : saveTooltip ||
+                          (canSaveDraft
+                            ? 'Save current modifications in your review queue'
+                            : 'Save is disabled for the current workflow stage')
+                  }
+                >
+                  <span style={{ display: 'inline-flex' }}>
+                    <button
+                      type="button"
+                      disabled={!isSaveInteractive}
+                      onClick={isSaveInteractive ? onSaveDraft : undefined}
+                      aria-disabled={!isSaveInteractive}
+                      aria-busy={isSaving || undefined}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        minHeight: '28px',
+                        padding: '0 12px',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        color: btnColor,
+                        backgroundColor: btnBg,
+                        border: `1px solid ${btnBorder}`,
+                        borderRadius: '4px',
+                        cursor: isSaveInteractive ? 'pointer' : 'not-allowed',
+                        boxShadow: isSaveInteractive || isSaved ? '0 1px 2px rgba(0,0,0,0.05)' : 'none',
+                        transition: 'background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        if (isSaveInteractive) e.currentTarget.style.backgroundColor = '#f0f4ff';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.backgroundColor = btnBg;
+                      }}
+                    >
+                      {isSaving ? (
+                        <CircularProgress size={12} style={{ color: '#000099' }} />
+                      ) : isSaved ? (
+                        <CheckCircle2 size={13} strokeWidth={2} />
+                      ) : (
+                        <Save size={13} strokeWidth={2} />
+                      )}
+                      <span>{isSaving ? 'Saving...' : isSaved ? 'Saved' : 'Save'}</span>
+                    </button>
+                  </span>
+                </SharedTooltip>
+              );
+            })()}
 
             {/* Workflow SUBMIT button with Gate Validations & Cross-Function checks */}
             {canEdit && (isStageEditable ?? !isFurtherStage) && (!isLocked || isLockedByCurrentUser) && onAdvanceWorkflow && (() => {
@@ -490,6 +512,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                 );
                 const hasAgreedRemediationDate = Boolean(
                   issue.agreedRemediationDate ||
+                  issue.initialAgreedRemediationDate ||
                   issue.remediationTargetDate
                 );
                 const isCriticalityTbd = isTbdRating(issue.criticality);

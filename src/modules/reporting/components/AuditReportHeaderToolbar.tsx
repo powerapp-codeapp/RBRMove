@@ -27,13 +27,13 @@ export interface AuditReportHeaderToolbarProps {
   hasCriticalFinding: boolean;
   readyIssuesCount: number;
   totalActiveIssuesCount: number;
-  onManagerSubmitToDirector: () => void;
+  onManagerSubmitToDirector: () => Promise<boolean | void> | boolean | void;
   onOpenSubmitToDirectorRemarks: () => void;
-  onDirectorSubmitToBusiness: () => void;
+  onDirectorSubmitToBusiness: () => Promise<boolean | void> | boolean | void;
   onOpenSubmitToBusinessRemarks: () => void;
-  onDirectorSubmitToVP: () => void;
+  onDirectorSubmitToVP: () => Promise<boolean | void> | boolean | void;
   onOpenSubmitToVPRemarks: () => void;
-  onSignOffAuditReport: () => void;
+  onSignOffAuditReport: () => Promise<boolean | void> | boolean | void;
   onOpenSignOffRemarks: () => void;
   hasSelectedIssue?: boolean;
   onDownloadReport: () => void;

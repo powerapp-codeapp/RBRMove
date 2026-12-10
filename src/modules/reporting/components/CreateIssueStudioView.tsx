@@ -7,6 +7,7 @@ import {
   BookOpen,
   Save,
   Send,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   PageHeader,
@@ -68,6 +69,7 @@ export interface CreateIssueStudioViewProps {
   onOpenGuidelines: () => void;
   onSaveDraft: () => void;
   onSubmitFinding: () => void;
+  savePhase?: 'idle' | 'saving' | 'saved' | 'submitting' | 'submitted';
 }
 
 export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
@@ -99,7 +101,9 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
   onOpenGuidelines,
   onSaveDraft,
   onSubmitFinding,
+  savePhase = 'idle',
 }) => {
+  const isSaveBusy = savePhase === 'saving' || savePhase === 'submitting' || savePhase === 'saved' || savePhase === 'submitted';
   return (
     <div
       className="create-issue-studio-root"
@@ -495,7 +499,7 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
           flexShrink: 0,
         }}
       >
-        <SharedButton variant="outline" onClick={onCancel}>
+        <SharedButton variant="outline" onClick={onCancel} disabled={isSaveBusy}>
           Cancel
         </SharedButton>
 
@@ -505,6 +509,7 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
               variant="outline"
               startIcon={<BookOpen size={14} />}
               onClick={onOpenGuidelines}
+              disabled={isSaveBusy}
               style={{
                 borderColor: '#000099',
                 color: '#000099',
@@ -519,12 +524,17 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
         <SharedTooltip title="Save finding as draft in current reviewer tier" placement="top">
           <span>
             <SharedButton
-              variant="outline"
-              startIcon={<Save size={14} />}
+              variant={savePhase === 'saved' ? 'success' : 'outline'}
+              loading={savePhase === 'saving'}
+              startIcon={savePhase === 'saved' ? <CheckCircle2 size={14} /> : <Save size={14} />}
               onClick={onSaveDraft}
-              disabled={isAiLoading}
+              disabled={isAiLoading || isSaveBusy}
             >
-              Save Draft
+              {savePhase === 'saving'
+                ? 'Saving...'
+                : savePhase === 'saved'
+                  ? 'Saved'
+                  : 'Save Draft'}
             </SharedButton>
           </span>
         </SharedTooltip>
@@ -532,12 +542,17 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
         <SharedTooltip title="Advance finding to next review tier" placement="top">
           <span>
             <SharedButton
-              variant="primary"
-              startIcon={<Send size={14} />}
+              variant={savePhase === 'submitted' ? 'success' : 'primary'}
+              loading={savePhase === 'submitting'}
+              startIcon={savePhase === 'submitted' ? <CheckCircle2 size={14} /> : <Send size={14} />}
               onClick={onSubmitFinding}
-              disabled={isAiLoading}
+              disabled={isAiLoading || isSaveBusy}
             >
-              Submit Finding
+              {savePhase === 'submitting'
+                ? 'Submitting...'
+                : savePhase === 'submitted'
+                  ? 'Submitted'
+                  : 'Submit Finding'}
             </SharedButton>
           </span>
         </SharedTooltip>

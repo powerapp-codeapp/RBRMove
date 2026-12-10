@@ -109,7 +109,7 @@ const FIELD_DISPLAY_LABELS: Record<string, string> = {
   iar_mitigatingcontrol: 'Mitigating Control',
   iar_auditorresponse: 'Auditor Response',
   iar_exceptionremedcomments: 'Exception Remediation Comments',
-  iar_exceptionremeddate: 'Exception Remediation Date',
+  iar_exceptionremeddate: 'Revised Remediation Date',
   iar_itassetaccountablesector: 'IT Asset Accountable Sector',
   iar_impactedregion: 'Impacted Region',
   iar_impactedsector: 'Impacted Sector',

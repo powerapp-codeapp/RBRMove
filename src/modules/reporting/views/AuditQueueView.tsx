@@ -194,7 +194,7 @@ export const AuditQueueView: React.FC = () => {
     setIsCreateDrawerOpen(true);
   };
 
-  const handleSaveNewIssue = async (newIssueData: any, statusAction?: 'draft' | 'submit') => {
+  const handleSaveNewIssue = async (newIssueData: any, statusAction?: 'draft' | 'submit'): Promise<boolean> => {
     if (selectedJobForIssue) {
       try {
         const created = await createDataverseIssue(
@@ -295,6 +295,7 @@ export const AuditQueueView: React.FC = () => {
 
         // Background sync to ensure exact state alignment
         loadLiveReportingData(false).catch(() => { });
+        return true;
       } catch (err: any) {
         console.error('[AuditQueueView] Error saving issue to Dataverse:', err);
         setToastMessage({
@@ -302,10 +303,12 @@ export const AuditQueueView: React.FC = () => {
           description: err?.message || 'Could not persist issue to Dataverse.',
           severity: 'error'
         });
+        return false;
       }
     }
     setIsCreateDrawerOpen(false);
     setSelectedJobForIssue(null);
+    return true;
   };
 
   // Dynamic Badges counts for Primary Tabs
@@ -652,7 +655,10 @@ export const AuditQueueView: React.FC = () => {
         {isCreateDrawerOpen && selectedJobForIssue && (
           <CreateIssueDialog
             open={isCreateDrawerOpen}
-            onClose={() => setIsCreateDrawerOpen(false)}
+            onClose={() => {
+              setIsCreateDrawerOpen(false);
+              setSelectedJobForIssue(null);
+            }}
             engagementId={selectedJobForIssue.id}
             job={selectedJobForIssue}
             engagementName={selectedJobForIssue.title || selectedJobForIssue.engagementName || selectedJobForIssue.name}

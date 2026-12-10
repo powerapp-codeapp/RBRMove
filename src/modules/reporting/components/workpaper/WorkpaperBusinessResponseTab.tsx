@@ -52,7 +52,15 @@ export const WorkpaperBusinessResponseTab: React.FC<WorkpaperBusinessResponseTab
     issue.businessResponseBy === 2 ||
     Boolean(issue.businessResponseAddedOnBehalfBy || issue.businessManagementReason);
 
-  const agreedDate = issue.agreedRemediationDate || issue.remediationTargetDate;
+  const rawAgreedDate =
+    issue.agreedRemediationDate ||
+    issue.initialAgreedRemediationDate ||
+    issue.remediationTargetDate ||
+    '';
+  const agreedDate =
+    rawAgreedDate && /^\d{4}-\d{2}-\d{2}/.test(String(rawAgreedDate).trim())
+      ? String(rawAgreedDate).trim().slice(0, 10)
+      : rawAgreedDate;
 
   return (
     <div

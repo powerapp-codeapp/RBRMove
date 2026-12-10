@@ -50,7 +50,7 @@ export interface SharedButtonProps {
 const VARIANT_BASE: Record<SharedButtonVariant, string> = {
   primary:
     'btn-primary bg-[#000099] text-white border border-[#000099] ' +
-    'hover:bg-[#000080] hover:border-[#000080] ' +
+    'hover:bg-[#1E2BC4] hover:border-[#1E2BC4] ' +
     'active:bg-[#000066] active:border-[#000066] ' +
     'focus-visible:ring-2 focus-visible:ring-[#000099] focus-visible:ring-offset-1',
   secondary:

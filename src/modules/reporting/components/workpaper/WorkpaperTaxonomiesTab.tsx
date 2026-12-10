@@ -528,26 +528,61 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
       />
 
       {/* 25. Initial agreed remediation date & 26. Revised Remediation date */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-        <SharedTextInput
-          label="Initial agreed remediation date"
-          type="date"
-          value={issue.initialAgreedRemediationDate || issue.agreedRemediationDate || issue.remediationTargetDate || ''}
-          onChange={(val) => {
-            patchFields({ initialAgreedRemediationDate: val, agreedRemediationDate: val });
-          }}
-          disabled={isFieldDisabled}
-          extraHeaderActions={renderCommentTrigger('agreedRemediationDate', 'Initial agreed remediation date')}
-        />
-        <SharedTextInput
-          label="Revised Remediation date"
-          type="date"
-          value={issue.revisedRemediationDate || ''}
-          onChange={(val) => onFieldChange('revisedRemediationDate', val)}
-          disabled={isFieldDisabled}
-          extraHeaderActions={renderCommentTrigger('revisedRemediationDate', 'Revised Remediation date')}
-        />
-      </div>
+      {(() => {
+        const toDateInput = (raw?: string | null): string => {
+          if (!raw) return '';
+          const s = String(raw).trim();
+          if (!s) return '';
+          if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+          const d = new Date(s);
+          if (Number.isNaN(d.getTime()) || d.getUTCFullYear() < 1753) return '';
+          return d.toISOString().slice(0, 10);
+        };
+        const initialAgreedVal = toDateInput(
+          issue.initialAgreedRemediationDate !== undefined
+            ? issue.initialAgreedRemediationDate
+            : issue.agreedRemediationDate !== undefined
+              ? issue.agreedRemediationDate
+              : issue.remediationTargetDate
+        );
+        const revisedVal = toDateInput(
+          issue.revisedRemediationDate !== undefined
+            ? issue.revisedRemediationDate
+            : issue.exceptionRemedDate
+        );
+        return (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+            <SharedTextInput
+              label="Initial agreed remediation date"
+              type="date"
+              value={initialAgreedVal}
+              onChange={(val) => {
+                patchFields({
+                  initialAgreedRemediationDate: val,
+                  agreedRemediationDate: val,
+                  remediationTargetDate: val,
+                });
+              }}
+              disabled={isFieldDisabled}
+              extraHeaderActions={renderCommentTrigger('agreedRemediationDate', 'Initial agreed remediation date')}
+            />
+            <SharedTextInput
+              label="Revised Remediation date"
+              type="date"
+              value={revisedVal}
+              onChange={(val) => {
+                patchFields({
+                  revisedRemediationDate: val,
+                  exceptionRemedDate: val,
+                  hasExceptionRemedDate: Boolean(val),
+                });
+              }}
+              disabled={isFieldDisabled}
+              extraHeaderActions={renderCommentTrigger('revisedRemediationDate', 'Revised Remediation date')}
+            />
+          </div>
+        );
+      })()}
 
       {/* 27. Assignments */}
       <SharedRichTextInput

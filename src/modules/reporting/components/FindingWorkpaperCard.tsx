@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import type { Issue, IssueStatus, IssueComment } from '../../../types/dataverse.types';
 import { FieldCommentPopover, type CommentUser } from './FieldCommentPopover';
 import {
@@ -13,10 +13,6 @@ import { getRoleDetails, isITIssue } from '../utils/reportingWorkflowEngine';
 import { AiVersionCompareModal, type AiFields } from './AiVersionCompareModal';
 import { AIIssueGenerationService } from '../../../generated/services/AIIssueGenerationService';
 import { GuidelinesDrawer } from './GuidelinesDrawer';
-import {
-  BusinessOwnerCommentsDrawer,
-  type BusinessOwnerCommentItem,
-} from './BusinessOwnerCommentsDrawer';
 import { WorkflowRemarksModal } from './WorkflowRemarksModal';
 import type { AssignedTeamMember } from './SendToModal';
 import { useTaxonomies } from '../../../services/taxonomyService';
@@ -34,7 +30,6 @@ import {
   WorkpaperHeaderToolbar,
   type SectionTab,
 } from './workpaper/WorkpaperHeaderToolbar';
-import { WorkpaperBizFeedbackBanner } from './workpaper/WorkpaperBizFeedbackBanner';
 import { WorkpaperPrimaryInputsTab } from './workpaper/WorkpaperPrimaryInputsTab';
 import {
   WorkpaperAiFieldsTab,
@@ -78,10 +73,10 @@ interface FindingWorkpaperCardProps {
   currentUser?: { name?: string; role?: string; avatar?: string; userId?: string; email?: string; isAdmin?: boolean };
   assignedUsers?: AssignedTeamMember[];
   isAdmin?: boolean;
-  onAdvanceWorkflow?: (targetStatus: IssueStatus, remarks?: string) => void;
+  onAdvanceWorkflow?: (targetStatus: IssueStatus, remarks?: string) => Promise<boolean | void> | void;
   userRole?: string;
   hasCriticalFinding?: boolean;
-  testProcedureOptions?: { value: string; label: string }[];
+  testProcedureOptions?: { value: string; label: string; id?: string; code?: string; name?: string }[];
   onSaveBusinessResponseOnBehalf?: (
     issueId: string,
     payload: { reason: string; response: string; attachment?: string; attachmentFile?: File | null }
@@ -207,10 +202,31 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     targetStatus: IssueStatus;
   } | null>(null);
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
+  const [saveButtonPhase, setSaveButtonPhase] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const savedBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (savedBadgeTimerRef.current) {
+        clearTimeout(savedBadgeTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setHasUnsavedEdits(false);
   }, [issue.id, persistedSaveTick]);
+
+  useEffect(() => {
+    if (savedBadgeTimerRef.current) {
+      clearTimeout(savedBadgeTimerRef.current);
+      savedBadgeTimerRef.current = null;
+    }
+    setSaveButtonPhase('idle');
+  }, [issue.id]);
 
   const getStatusTier = (status?: string): number => {
     const s = (status || '').toLowerCase().trim();
@@ -691,113 +707,6 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   const [isEvaluatingAi, setIsEvaluatingAi] = useState(false);
   const [aiEvaluationError, setAiEvaluationError] = useState<string | null>(null);
   const lastEvalSigRef = React.useRef<string>('');
-  const [isBizCommentsDrawerOpen, setIsBizCommentsDrawerOpen] = useState(false);
-  const [bizCommentsByIssue, setBizCommentsByIssue] = useState<Record<string, BusinessOwnerCommentItem[]>>({});
-
-  const currentBizComments: BusinessOwnerCommentItem[] = useMemo(() => {
-    const issueKey = issue.id || 'default-issue';
-    if (bizCommentsByIssue[issueKey]) {
-      return bizCommentsByIssue[issueKey];
-    }
-    const primaryOwnerName =
-      issue.primaryBusinessOwnerName ||
-      issue.accountableContact ||
-      issue.businessContactName ||
-      'Thomas Wright';
-    const primaryInitials =
-      primaryOwnerName
-        .split(' ')
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((part) => part[0]?.toUpperCase() || '')
-        .join('') || 'TW';
-
-    return [
-      {
-        id: `${issueKey}-biz-1`,
-        authorName: primaryOwnerName,
-        authorInitials: primaryInitials,
-        authorRole: 'Accountable Contact',
-        authorTitle: 'VP, Global Operations & Process Governance',
-        commentText:
-          'We have reviewed the observation and agree with the overall control gap identified. However, please note in the Impact section that compensating manual monthly reconciliations were performed for Q3, so no financial misstatement occurred.',
-        commentedAt: 'Oct 27, 2026 • 11:45 AM',
-        isDone: false,
-      },
-      {
-        id: `${issueKey}-biz-2`,
-        authorName: 'Elena Rostova',
-        authorInitials: 'ER',
-        authorRole: 'Supporting Business Contact',
-        authorTitle: 'Director, Quality Assurance & Compliance',
-        commentText:
-          'For Recommendation #2 regarding automated role recertification, our IT release calendar schedules the ERP patch deployment for Q1 2027. Requesting the target remediation date be aligned to March 31, 2027.',
-        commentedAt: 'Oct 26, 2026 • 04:20 PM',
-        isDone: false,
-      },
-      {
-        id: `${issueKey}-biz-3`,
-        authorName: primaryOwnerName,
-        authorInitials: primaryInitials,
-        authorRole: 'Accountable Contact',
-        authorTitle: 'VP, Global Operations & Process Governance',
-        commentText:
-          'Confirmed that the SOP reference number in the finding description should cite SOP-QA-408 Rev 4 rather than Rev 3.',
-        commentedAt: 'Oct 25, 2026 • 02:15 PM',
-        isDone: true,
-        doneBy: currentUser?.name || 'Audit Manager',
-        doneAt: 'Oct 26, 2026 • 09:30 AM',
-      },
-    ];
-  }, [
-    bizCommentsByIssue,
-    issue.id,
-    issue.primaryBusinessOwnerName,
-    issue.accountableContact,
-    issue.businessContactName,
-    currentUser?.name,
-  ]);
-
-  const openBizCommentsCount = useMemo(
-    () => currentBizComments.filter((c) => !c.isDone).length,
-    [currentBizComments]
-  );
-
-  const handleToggleBizCommentDone = (commentId: string) => {
-    const issueKey = issue.id || 'default-issue';
-    const updated = currentBizComments.map((c) => {
-      if (c.id !== commentId) return c;
-      const nextDone = !c.isDone;
-      return {
-        ...c,
-        isDone: nextDone,
-        doneBy: nextDone ? currentUser?.name || 'Reviewer' : undefined,
-        doneAt: nextDone ? 'Just now' : undefined,
-      };
-    });
-    setBizCommentsByIssue((prev) => ({
-      ...prev,
-      [issueKey]: updated,
-    }));
-  };
-
-  const handleMarkAllBizCommentsDone = () => {
-    const issueKey = issue.id || 'default-issue';
-    const updated = currentBizComments.map((c) =>
-      c.isDone
-        ? c
-        : {
-          ...c,
-          isDone: true,
-          doneBy: currentUser?.name || 'Reviewer',
-          doneAt: 'Just now',
-        }
-    );
-    setBizCommentsByIssue((prev) => ({
-      ...prev,
-      [issueKey]: updated,
-    }));
-  };
 
   const [previousAiData, setPreviousAiData] = useState<AiFields | null>(null);
   const [candidateAiData, setCandidateAiData] = useState<AiFields | null>(null);
@@ -863,8 +772,8 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     }
   };
 
-  const handleSaveBizOnBehalf = async () => {
-    if (!canAddBizOnBehalf) return;
+  const handleSaveBizOnBehalf = async (): Promise<boolean> => {
+    if (!canAddBizOnBehalf) return false;
     const errors: BizOnBehalfErrors = {};
 
     if (!bizOnBehalfDraft.response.trim()) {
@@ -876,16 +785,20 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
 
     if (Object.keys(errors).length > 0) {
       setBizOnBehalfErrors(errors);
-      return;
+      return false;
     }
 
     if (onSaveBusinessResponseOnBehalf) {
-      await onSaveBusinessResponseOnBehalf(issue.id, {
-        reason: bizOnBehalfDraft.reason.trim(),
-        response: bizOnBehalfDraft.response.trim(),
-        attachment: bizOnBehalfDraft.attachment.trim(),
-        attachmentFile: bizOnBehalfDraft.attachmentFile || null,
-      });
+      try {
+        await onSaveBusinessResponseOnBehalf(issue.id, {
+          reason: bizOnBehalfDraft.reason.trim(),
+          response: bizOnBehalfDraft.response.trim(),
+          attachment: bizOnBehalfDraft.attachment.trim(),
+          attachmentFile: bizOnBehalfDraft.attachmentFile || null,
+        });
+      } catch {
+        return false;
+      }
     } else {
       const nowFormatted = new Date().toLocaleString('en-US', {
         month: 'short',
@@ -912,7 +825,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     }
 
     setBizOnBehalfErrors({});
-    setIsEditingBizOnBehalf(false);
+    return true;
   };
 
   useEffect(() => {
@@ -1150,10 +1063,12 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     } else if (field === 'description') {
       extraPatch.issueNarrative = value;
     } else if (field === 'testProcedureCode') {
-      const matchedOpt = testProcedureOptions.find((o) => o.value === value);
-      (extraPatch as any).testProcedureId = undefined;
-      if (matchedOpt?.label) {
-        extraPatch.testProcedureTitle = matchedOpt.label;
+      const matchedOpt = testProcedureOptions.find(
+        (o) => o.value === value || (o.id && o.id === value)
+      );
+      (extraPatch as any).testProcedureId = matchedOpt?.id || undefined;
+      if (matchedOpt?.name || matchedOpt?.label) {
+        extraPatch.testProcedureTitle = matchedOpt.name || matchedOpt.label;
       }
     }
     onUpdateIssue({
@@ -1402,7 +1317,12 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   }
 
   const handleSaveDraft = async () => {
-    if (!canSaveDraft) return;
+    if (!canSaveDraft || saveButtonPhase === 'saving') return;
+
+    if (savedBadgeTimerRef.current) {
+      clearTimeout(savedBadgeTimerRef.current);
+      savedBadgeTimerRef.current = null;
+    }
 
     let nextDraftStatus = 'In progress Staff';
     if (userTier === 2) nextDraftStatus = 'In progress TC';
@@ -1417,7 +1337,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       else nextDraftStatus = 'In progress Staff';
     }
 
-    setHasUnsavedEdits(false);
+    setSaveButtonPhase('saving');
     const updatedIssue: Issue = {
       ...issue,
       status: nextDraftStatus as IssueStatus,
@@ -1427,11 +1347,28 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     if (onSaveWorkpaper) {
       try {
         await onSaveWorkpaper(updatedIssue);
+        if (!isMountedRef.current) return;
+        setHasUnsavedEdits(false);
+        setSaveButtonPhase('saved');
+        savedBadgeTimerRef.current = setTimeout(() => {
+          if (isMountedRef.current) {
+            setSaveButtonPhase('idle');
+          }
+        }, 900);
       } catch {
+        if (!isMountedRef.current) return;
         setHasUnsavedEdits(true);
+        setSaveButtonPhase('idle');
       }
     } else {
+      setHasUnsavedEdits(false);
       onUpdateIssue(updatedIssue);
+      setSaveButtonPhase('saved');
+      savedBadgeTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) {
+          setSaveButtonPhase('idle');
+        }
+      }, 900);
     }
   };
 
@@ -1461,6 +1398,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
         isStageEditable={isStageEditable}
         canSaveDraft={canSaveDraft}
         saveTooltip={saveTooltip}
+        saveButtonPhase={saveButtonPhase}
         userTier={userTier}
         userRole={userRole}
         canCallBack={canCallBack}
@@ -1507,13 +1445,6 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
           scrollbarColor: '#CBD5E1 transparent',
         }}
       >
-        {/* Row 4: Business Owner Feedback Banner (when comments exist) */}
-        <WorkpaperBizFeedbackBanner
-          totalCount={currentBizComments.length}
-          openCount={openBizCommentsCount}
-          onOpenDrawer={() => setIsBizCommentsDrawerOpen(true)}
-        />
-
         {/* 1. PRIMARY INPUTS SECTION */}
         {(activeSectionTab === 'all' || activeSectionTab === 'basic') && (
           <WorkpaperPrimaryInputsTab
@@ -1642,10 +1573,11 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
         currentStatusText={issue.status}
         targetStatusText={remarksModalConfig?.targetStatus}
         onConfirm={async (remarks) => {
-          if (!remarksModalConfig) return;
+          if (!remarksModalConfig) return false;
           if (onAdvanceWorkflow) {
-            onAdvanceWorkflow(remarksModalConfig.targetStatus, remarks);
+            return await onAdvanceWorkflow(remarksModalConfig.targetStatus, remarks);
           }
+          return true;
         }}
       />
 
@@ -1659,16 +1591,6 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
         onReEvaluate={() => {
           void runAiEvaluation(true);
         }}
-      />
-
-      {/* Business Owner Comments Drawer */}
-      <BusinessOwnerCommentsDrawer
-        open={isBizCommentsDrawerOpen}
-        onClose={() => setIsBizCommentsDrawerOpen(false)}
-        issueTitle={issue.title}
-        comments={currentBizComments}
-        onToggleDone={handleToggleBizCommentDone}
-        onMarkAllDone={handleMarkAllBizCommentsDone}
       />
     </div>
   );

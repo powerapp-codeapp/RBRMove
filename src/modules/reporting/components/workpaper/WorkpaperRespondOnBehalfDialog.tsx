@@ -1,5 +1,5 @@
-import React, { useRef } from 'react';
-import { FileText, Trash2, Upload } from 'lucide-react';
+import React, { useRef, useState, useEffect } from 'react';
+import { CheckCircle2, FileText, Send, Trash2, Upload } from 'lucide-react';
 import { SharedButton } from '../../../../components/shared/buttons/SharedButton';
 import { SharedTextArea } from '../../../../components/shared/inputs/SharedTextArea';
 import { SharedFieldLabel } from '../../../../components/shared/common/SharedFieldLabel';
@@ -25,7 +25,7 @@ interface WorkpaperRespondOnBehalfDialogProps {
   errors: BizOnBehalfErrors;
   onChangeDraft: (updater: (prev: BizOnBehalfDraft) => BizOnBehalfDraft) => void;
   onClearError: (field: keyof BizOnBehalfErrors) => void;
-  onSave: () => void;
+  onSave: () => Promise<boolean | void> | boolean | void;
 }
 
 export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDialogProps> = ({
@@ -39,8 +39,56 @@ export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDi
   onSave,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [submitPhase, setSubmitPhase] = useState<'idle' | 'submitting' | 'submitted'>('idle');
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setSubmitPhase('idle');
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const isBusy = submitPhase === 'submitting' || submitPhase === 'submitted';
+
+  const handleSaveClick = async () => {
+    if (isBusy) return;
+    setSubmitPhase('submitting');
+    try {
+      const result = await onSave();
+      if (!isMountedRef.current) return;
+      if (result === false) {
+        setSubmitPhase('idle');
+        return;
+      }
+      setSubmitPhase('submitted');
+      closeTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) {
+          onClose();
+        }
+      }, 450);
+    } catch {
+      if (isMountedRef.current) {
+        setSubmitPhase('idle');
+      }
+    }
+  };
 
   return (
     <div
@@ -57,7 +105,7 @@ export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDi
         justifyContent: 'center',
         padding: '16px',
       }}
-      onClick={onClose}
+      onClick={isBusy ? undefined : onClose}
     >
       <div
         style={{
@@ -120,6 +168,7 @@ export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDi
           rows={3}
           error={Boolean(errors.reason)}
           errorMessage={errors.reason}
+          disabled={isBusy}
         />
 
         {/* 2. Business Management Response */}
@@ -134,6 +183,7 @@ export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDi
           rows={4}
           error={Boolean(errors.response)}
           errorMessage={errors.response}
+          disabled={isBusy}
         />
 
         {/* 3. Attachment (Proof of Offline Conversation) */}
@@ -205,6 +255,7 @@ export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDi
 
               <button
                 type="button"
+                disabled={isBusy}
                 onClick={() =>
                   onChangeDraft((prev) => ({
                     ...prev,
@@ -216,7 +267,8 @@ export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDi
                   border: 'none',
                   background: 'none',
                   color: '#EF4444',
-                  cursor: 'pointer',
+                  cursor: isBusy ? 'not-allowed' : 'pointer',
+                  opacity: isBusy ? 0.5 : 1,
                   padding: '4px',
                   display: 'flex',
                   alignItems: 'center',
@@ -232,7 +284,7 @@ export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDi
           ) : (
             <div
               onClick={() => {
-                fileInputRef.current?.click();
+                if (!isBusy) fileInputRef.current?.click();
               }}
               style={{
                 border: errors.attachment
@@ -242,7 +294,8 @@ export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDi
                 padding: '14px',
                 textAlign: 'center',
                 backgroundColor: '#FFFFFF',
-                cursor: 'pointer',
+                cursor: isBusy ? 'not-allowed' : 'pointer',
+                opacity: isBusy ? 0.65 : 1,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -272,15 +325,23 @@ export const WorkpaperRespondOnBehalfDialog: React.FC<WorkpaperRespondOnBehalfDi
             variant="secondary"
             size="small"
             onClick={onClose}
+            disabled={isBusy}
           >
             Cancel
           </SharedButton>
           <SharedButton
-            variant="primary"
+            variant={submitPhase === 'submitted' ? 'success' : 'primary'}
             size="small"
-            onClick={onSave}
+            onClick={handleSaveClick}
+            loading={submitPhase === 'submitting'}
+            disabled={submitPhase === 'submitted'}
+            startIcon={submitPhase === 'submitted' ? <CheckCircle2 size={13} /> : <Send size={13} />}
           >
-            Submit Response
+            {submitPhase === 'submitting'
+              ? 'Submitting...'
+              : submitPhase === 'submitted'
+                ? 'Submitted'
+                : 'Submit Response'}
           </SharedButton>
         </div>
       </div>

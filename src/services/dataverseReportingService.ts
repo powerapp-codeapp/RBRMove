@@ -335,6 +335,93 @@ export function mapAndFilterEngagementProcedures(
  * using server-side OData `$filter` + full `skipToken` pagination (`maxPageSize: 5000`).
  * Returns `null` if Dataverse host is unavailable/offline so callers can fall back gracefully.
  */
+const _cachedEngagementProceduresMap = new Map<string, EngagementProcedureOption[]>();
+
+function cacheProceduresForEngagement(
+  procs: EngagementProcedureOption[],
+  engagementId?: string
+): void {
+  const cleanGuid = extractCleanGuid(engagementId).toLowerCase();
+  const rawKey = String(engagementId || '').trim().toLowerCase();
+  if (cleanGuid) _cachedEngagementProceduresMap.set(cleanGuid, procs);
+  if (rawKey && rawKey !== cleanGuid) _cachedEngagementProceduresMap.set(rawKey, procs);
+}
+
+function matchProcedureInList(
+  procs: EngagementProcedureOption[] | undefined,
+  issueLike: { testProcedureId?: string; testProcedureCode?: string; testProcedureTitle?: string }
+): EngagementProcedureOption | undefined {
+  if (!Array.isArray(procs) || procs.length === 0) return undefined;
+  const targetGuid = extractCleanGuid(issueLike.testProcedureId).toLowerCase();
+  if (targetGuid && isGuid(targetGuid)) {
+    const byId = procs.find((tp) => extractCleanGuid(tp.id).toLowerCase() === targetGuid);
+    if (byId) return byId;
+  }
+
+  const rawCode = String(issueLike.testProcedureCode || '').trim().toLowerCase();
+  const rawTitle = String(issueLike.testProcedureTitle || '').trim().toLowerCase();
+  if (!rawCode && !rawTitle) return undefined;
+
+  return procs.find((tp) => {
+    const code = String(tp.code || tp.iar_procedurecode || '').trim().toLowerCase();
+    const name = String(tp.name || tp.iar_procedurename || '').trim().toLowerCase();
+    const combined = code && name ? `${code}: ${name}` : '';
+    const tpId = extractCleanGuid(tp.id).toLowerCase();
+    return (
+      (rawCode &&
+        (code === rawCode ||
+          name === rawCode ||
+          combined === rawCode ||
+          tpId === rawCode)) ||
+      (rawTitle &&
+        (name === rawTitle || code === rawTitle || combined === rawTitle))
+    );
+  });
+}
+
+async function resolveProcedureGuidForIssue(
+  issueLike: { testProcedureId?: string; testProcedureCode?: string; testProcedureTitle?: string; engagementId?: string },
+  engagementId?: string
+): Promise<string> {
+  const directGuid = extractCleanGuid(issueLike.testProcedureId);
+  if (isGuid(directGuid)) {
+    return directGuid;
+  }
+
+  const cleanEng = extractCleanGuid(engagementId || issueLike.engagementId || '');
+  const normEng = cleanEng.toLowerCase();
+
+  const cachedProcs =
+    (normEng ? _cachedEngagementProceduresMap.get(normEng) : undefined) ||
+    (_cachedReportingPayload?.jobs?.find(
+      (j: any) => extractCleanGuid(j.id).toLowerCase() === normEng
+    )?.testProcedures as EngagementProcedureOption[] | undefined);
+
+  const matchedCached = matchProcedureInList(cachedProcs, issueLike);
+  if (matchedCached?.id && isGuid(extractCleanGuid(matchedCached.id))) {
+    return extractCleanGuid(matchedCached.id);
+  }
+
+  // Also search all cached engagement procedure lists in case engagementId wasn't passed
+  for (const list of _cachedEngagementProceduresMap.values()) {
+    const found = matchProcedureInList(list, issueLike);
+    if (found?.id && isGuid(extractCleanGuid(found.id))) {
+      return extractCleanGuid(found.id);
+    }
+  }
+
+  // Lazy-fetch procedures from Dataverse if cache was invalidated or empty
+  if ((issueLike.testProcedureCode || issueLike.testProcedureTitle) && isGuid(cleanEng)) {
+    const fetched = await fetchProceduresForEngagement(cleanEng);
+    const matchedFetched = matchProcedureInList(fetched || undefined, issueLike);
+    if (matchedFetched?.id && isGuid(extractCleanGuid(matchedFetched.id))) {
+      return extractCleanGuid(matchedFetched.id);
+    }
+  }
+
+  return '';
+}
+
 export async function fetchProceduresForEngagement(
   engagementId: string,
   engagementCode?: string,
@@ -355,12 +442,14 @@ export async function fetchProceduresForEngagement(
       );
 
       if (serverFiltered.success) {
-        return mapAndFilterEngagementProcedures(
+        const mapped = mapAndFilterEngagementProcedures(
           serverFiltered.data,
           cleanEngGuid,
           engagementCode,
           engagementName
         );
+        cacheProceduresForEngagement(mapped, cleanEngGuid);
+        return mapped;
       }
     }
 
@@ -374,12 +463,14 @@ export async function fetchProceduresForEngagement(
     );
 
     if (activeFallback.success) {
-      return mapAndFilterEngagementProcedures(
+      const mapped = mapAndFilterEngagementProcedures(
         activeFallback.data,
         engagementId,
         engagementCode,
         engagementName
       );
+      cacheProceduresForEngagement(mapped, engagementId);
+      return mapped;
     }
 
     const unfilteredFallback = await fetchAllDataversePages<any>(
@@ -391,12 +482,14 @@ export async function fetchProceduresForEngagement(
     );
 
     if (unfilteredFallback.success) {
-      return mapAndFilterEngagementProcedures(
+      const mapped = mapAndFilterEngagementProcedures(
         unfilteredFallback.data,
         engagementId,
         engagementCode,
         engagementName
       );
+      cacheProceduresForEngagement(mapped, engagementId);
+      return mapped;
     }
 
     return null;
@@ -1328,8 +1421,12 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
               iss.iar_testprocedurename ||
               iss['_iar_testprocedure_value@OData.Community.Display.V1.FormattedValue'] ||
               '';
-            const procCode = formattedProcName;
-            const procTitle = formattedProcName;
+            const cachedMatchedProc = matchProcedureInList(
+              _cachedEngagementProceduresMap.get(normEngId),
+              { testProcedureId: procId, testProcedureCode: formattedProcName }
+            );
+            const procCode = cachedMatchedProc?.code || cachedMatchedProc?.iar_procedurecode || formattedProcName;
+            const procTitle = cachedMatchedProc?.name || cachedMatchedProc?.iar_procedurename || formattedProcName;
 
             // Concurrency Lock & Lease Resolution
             const lockedById = iss._iar_lockedby_value ? normalizeId(iss._iar_lockedby_value) : '';
@@ -1430,17 +1527,21 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
               workflow: iss.iar_workflow || '',
               properties: iss.iar_properties || '',
               assignments: iss.iar_assignments || '',
-              revisedRemediationDate: getProp(iss, 'iar_revisedremeddate', 'revisedremeddate') || '',
+              revisedRemediationDate: toDateInputValue(
+                getProp(iss, 'iar_exceptionremeddate', 'iar_revisedremeddate', 'iar_revisedremediationdate', 'revisedremeddate')
+              ),
               summaryFinding: iss.iar_summaryfinding || '',
               mitigatingControl: iss.iar_mitigatingcontrol || '',
               mitigatingControls: iss.iar_mitigatingcontrol || '',
               auditorResponse: iss.iar_auditorresponse || '',
               exceptionRemedComments: iss.iar_exceptionremedcomments || '',
-              exceptionRemedDate: iss.iar_exceptionremeddate || '',
-              hasExceptionRemedDate: !!iss.iar_exceptionremeddate,
-              agreedRemediationDate: getProp(iss, 'iar_agreedremediationdate', 'agreedremediationdate') || '',
-              remediationTargetDate: getProp(iss, 'iar_agreedremediationdate', 'agreedremediationdate') || '',
-              initialAgreedRemediationDate: getProp(iss, 'iar_agreedremediationdate', 'agreedremediationdate') || '',
+              exceptionRemedDate: toDateInputValue(
+                getProp(iss, 'iar_exceptionremeddate', 'iar_revisedremeddate', 'iar_revisedremediationdate', 'revisedremeddate')
+              ),
+              hasExceptionRemedDate: Boolean(getProp(iss, 'iar_exceptionremeddate', 'iar_revisedremeddate')),
+              agreedRemediationDate: toDateInputValue(getProp(iss, 'iar_agreedremediationdate', 'agreedremediationdate')),
+              remediationTargetDate: toDateInputValue(getProp(iss, 'iar_agreedremediationdate', 'agreedremediationdate')),
+              initialAgreedRemediationDate: toDateInputValue(getProp(iss, 'iar_agreedremediationdate', 'agreedremediationdate')),
               businessManagementReason: getProp(iss, 'iar_businessmanagementreason', 'businessmanagementreason') || '',
               businessManagementResponse: getProp(iss, 'iar_businessmanagementresponse', 'businessmanagementresponse') || '',
               managementResponse: getProp(iss, 'iar_businessmanagementresponse', 'businessmanagementresponse') || '',
@@ -2221,6 +2322,21 @@ function assertDataverseSuccess<T = any>(res: any, opLabel: string): T {
   return res;
 }
 
+function toDateInputValue(raw?: any): string {
+  if (raw === undefined || raw === null) return '';
+  const s = String(raw).trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    const year = Number(s.slice(0, 4));
+    return year >= 1753 ? s.slice(0, 10) : '';
+  }
+  const parsed = new Date(s);
+  if (Number.isNaN(parsed.getTime()) || parsed.getUTCFullYear() < 1753) {
+    return '';
+  }
+  return parsed.toISOString().slice(0, 10);
+}
+
 function sanitizeDataverseDateTime(raw?: any): string | null {
   if (raw === undefined || raw === null) return null;
   const s = String(raw).trim();
@@ -2320,9 +2436,10 @@ export async function createDataverseIssue(
     newIssueRecord['iar_EngagementID@odata.bind'] = `/iar_engagementses(${cleanEngId})`;
   }
 
-  // Bind procedure if valid GUID provided
-  if (input.testProcedureId && input.testProcedureId.includes('-')) {
-    newIssueRecord['iar_TestProcedure@odata.bind'] = `/iar_procedureses(${input.testProcedureId.replace(/[{}]/g, '')})`;
+  // Bind procedure if valid GUID provided (or resolve from cached/live engagement procedures)
+  const resolvedCreateProcGuid = await resolveProcedureGuidForIssue(input, cleanEngId);
+  if (isGuid(resolvedCreateProcGuid)) {
+    newIssueRecord['iar_TestProcedure@odata.bind'] = `/iar_procedureses(${resolvedCreateProcGuid})`;
   }
 
   // Bind primary business owner if provided
@@ -2356,10 +2473,12 @@ export async function createDataverseIssue(
   bindTaxonomy('iar_RepeatFinding@odata.bind', input.repeatFinding, 'REPEAT_FINDING');
   bindTaxonomy('iar_SOXReportable@odata.bind', input.soxReportable, 'SOX_REPORTABLE');
 
-  // Narrative Details
+  // Narrative Details & Revised Remediation Date (stored in iar_exceptionremeddate)
   if (input.summaryFinding) newIssueRecord.iar_summaryfinding = input.summaryFinding.trim();
   if (input.exceptionRemedComments) newIssueRecord.iar_exceptionremedcomments = input.exceptionRemedComments.trim();
-  const validExceptionDate = sanitizeDataverseDateTime(input.exceptionRemedDate);
+  const validExceptionDate = sanitizeDataverseDateTime(
+    input.revisedRemediationDate || input.exceptionRemedDate
+  );
   if (validExceptionDate) newIssueRecord.iar_exceptionremeddate = validExceptionDate;
   if (input.workflowRemarks) newIssueRecord.iar_workflowremarks = input.workflowRemarks;
 
@@ -2649,10 +2768,10 @@ export async function createDataverseIssue(
     workflow: input.workflow || '',
     properties: input.properties || '',
     assignments: input.assignments || '',
-    agreedRemediationDate: input.agreedRemediationDate || input.initialAgreedRemediationDate || '',
-    remediationTargetDate: input.agreedRemediationDate || input.initialAgreedRemediationDate || '',
-    initialAgreedRemediationDate: input.agreedRemediationDate || input.initialAgreedRemediationDate || '',
-    revisedRemediationDate: input.revisedRemediationDate || '',
+    agreedRemediationDate: toDateInputValue(input.agreedRemediationDate || input.initialAgreedRemediationDate),
+    remediationTargetDate: toDateInputValue(input.agreedRemediationDate || input.initialAgreedRemediationDate),
+    initialAgreedRemediationDate: toDateInputValue(input.agreedRemediationDate || input.initialAgreedRemediationDate),
+    revisedRemediationDate: toDateInputValue(input.revisedRemediationDate || input.exceptionRemedDate),
     businessManagementReason: input.businessManagementReason || '',
     businessManagementResponse: input.businessManagementResponse || input.managementResponse || '',
     businessManagementAttachment: input.businessManagementAttachment || input.businessManagementAttachmentFile?.name || '',
@@ -2688,8 +2807,8 @@ export async function createDataverseIssue(
     mitigatingControl: input.mitigatingControl,
     auditorResponse: input.auditorResponse,
     exceptionRemedComments: input.exceptionRemedComments,
-    exceptionRemedDate: input.exceptionRemedDate,
-    hasExceptionRemedDate: input.hasExceptionRemedDate,
+    exceptionRemedDate: toDateInputValue(input.revisedRemediationDate || input.exceptionRemedDate),
+    hasExceptionRemedDate: Boolean(input.revisedRemediationDate || input.exceptionRemedDate || input.hasExceptionRemedDate),
     workflowRemarks: input.workflowRemarks,
     currentOwner: targetOwner.ownerName,
     createdBy: currentUser?.name || 'Auditor',
@@ -2814,9 +2933,9 @@ const TRACKED_ISSUE_LOG_FIELDS: Array<{
     },
   },
   {
-    fieldKey: 'iar_revisedremeddate',
+    fieldKey: 'iar_exceptionremeddate',
     extract: (i) => {
-      const d = String(i?.revisedRemediationDate || '').trim();
+      const d = String(i?.revisedRemediationDate ?? i?.exceptionRemedDate ?? '').trim();
       return /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 10) : d;
     },
   },
@@ -2828,13 +2947,6 @@ const TRACKED_ISSUE_LOG_FIELDS: Array<{
   { fieldKey: 'iar_recommendationdetails', extract: (i) => String(i?.recommendationDetails || ''), isHtml: true },
   { fieldKey: 'iar_workflow', extract: (i) => String(i?.workflow || ''), isHtml: true },
   { fieldKey: 'iar_assignments', extract: (i) => String(i?.assignments || ''), isHtml: true },
-  {
-    fieldKey: 'iar_exceptionremeddate',
-    extract: (i) => {
-      const d = String(i?.exceptionRemedDate || '').trim();
-      return /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 10) : d;
-    },
-  },
   { fieldKey: 'iar_itassetaccountablesector', extract: (i) => String(i?.itAssetAccountableSector || '') },
   { fieldKey: 'iar_impactedregion', extract: (i) => String(i?.impactedRegion || '') },
   { fieldKey: 'iar_impactedsector', extract: (i) => String(i?.impactedSector || '') },
@@ -2918,18 +3030,28 @@ export async function updateDataverseIssueFields(
     if (issue.details !== undefined) payload.iar_details = issue.details;
     if (issue.summaryFinding !== undefined) payload.iar_summaryfinding = issue.summaryFinding;
     if (issue.exceptionRemedComments !== undefined) payload.iar_exceptionremedcomments = issue.exceptionRemedComments;
-    if (issue.exceptionRemedDate !== undefined) {
-      assignSanitizedDateTimePatch(payload, 'iar_exceptionremeddate', issue.exceptionRemedDate);
+    if (issue.revisedRemediationDate !== undefined || issue.exceptionRemedDate !== undefined) {
+      const nextRevisedRaw =
+        issue.revisedRemediationDate !== undefined
+          ? issue.revisedRemediationDate
+          : issue.exceptionRemedDate;
+      assignSanitizedDateTimePatch(payload, 'iar_exceptionremeddate', nextRevisedRaw);
     }
     if (issue.properties !== undefined) payload.iar_properties = issue.properties;
     if (issue.workflow !== undefined) payload.iar_workflow = issue.workflow;
     if (issue.assignments !== undefined) payload.iar_assignments = issue.assignments;
-    if (issue.agreedRemediationDate !== undefined || issue.remediationTargetDate !== undefined || (issue as any).initialAgreedRemediationDate !== undefined) {
-      assignSanitizedDateTimePatch(
-        payload,
-        'iar_agreedremediationdate',
-        issue.agreedRemediationDate || issue.remediationTargetDate || (issue as any).initialAgreedRemediationDate || ''
-      );
+    if (
+      issue.agreedRemediationDate !== undefined ||
+      issue.remediationTargetDate !== undefined ||
+      (issue as any).initialAgreedRemediationDate !== undefined
+    ) {
+      const nextAgreedRaw =
+        issue.agreedRemediationDate !== undefined
+          ? (issue.agreedRemediationDate || (issue as any).initialAgreedRemediationDate || '')
+          : ((issue as any).initialAgreedRemediationDate !== undefined
+              ? (issue as any).initialAgreedRemediationDate
+              : (issue.remediationTargetDate || ''));
+      assignSanitizedDateTimePatch(payload, 'iar_agreedremediationdate', nextAgreedRaw);
     }
     if (issue.businessManagementReason !== undefined || (issue as any).onBehalfReason !== undefined) {
       payload.iar_businessmanagementreason = issue.businessManagementReason || (issue as any).onBehalfReason || '';
@@ -2972,24 +3094,11 @@ export async function updateDataverseIssueFields(
       payload['iar_PrimaryBusinessOwner@odata.bind'] = `/systemusers(${pboGuid})`;
     }
 
-    // Resolve Test Procedure GUID from selected testProcedureCode first (avoid binding stale initial testProcedureId)
-    let resolvedProcGuid = '';
-    if (issue.testProcedureCode && _cachedReportingPayload?.jobs) {
-      const normEng = extractCleanGuid(engagementId || issue.engagementId || '').toLowerCase();
-      const job = _cachedReportingPayload.jobs.find(
-        (j: any) => extractCleanGuid(j.id).toLowerCase() === normEng
-      );
-      const matchedProc = job?.testProcedures?.find(
-        (tp: any) =>
-          (tp.code && tp.code === issue.testProcedureCode) ||
-          (tp.iar_procedurecode && tp.iar_procedurecode === issue.testProcedureCode) ||
-          (tp.name && tp.name === issue.testProcedureCode)
-      );
-      if (matchedProc?.id) resolvedProcGuid = extractCleanGuid(matchedProc.id);
-    }
-    if (!isGuid(resolvedProcGuid)) {
-      resolvedProcGuid = extractCleanGuid((issue as any).testProcedureId);
-    }
+    // Resolve Test Procedure GUID from selected testProcedureId / testProcedureCode (cached + lazy fetch fallback)
+    const resolvedProcGuid = await resolveProcedureGuidForIssue(
+      issue,
+      cleanEngGuid || engagementId || issue.engagementId
+    );
     if (isGuid(resolvedProcGuid)) {
       payload['iar_TestProcedure@odata.bind'] = `/iar_procedureses(${resolvedProcGuid})`;
     }
@@ -3025,13 +3134,10 @@ export async function updateDataverseIssueFields(
     if (issue.soxReportable) bindTaxonomyToPayload('iar_SOXReportable@odata.bind', issue.soxReportable, 'SOX_REPORTABLE');
 
     if (Object.keys(payload).length > 0) {
-      const updateRes: any = await Iar_issuesesService.update(cleanIssueGuid, payload);
-      if (updateRes && updateRes.success === false) {
-        const errMsg =
-          updateRes?.error?.message ||
-          (typeof updateRes?.error === 'string' ? updateRes.error : 'Failed to update finding in Dataverse');
-        throw new Error(errMsg);
-      }
+      assertDataverseSuccess(
+        await Iar_issuesesService.update(cleanIssueGuid, payload),
+        'Iar_issuesesService.update(updateDataverseIssueFields)'
+      );
       invalidateReportingFetchCache();
     }
 
@@ -3369,6 +3475,7 @@ export const FIELD_KEY_TO_OPTION_SET: Record<string, number> = {
   netIncomeUsd: 29, // Net Income(USD)
   totalAssetsUsd: 30, // Total Assets(USD)
   exceptionRemedDate: 31, // Exception - Remed Date
+  revisedRemediationDate: 31, // Exception - Remed Date (Revised Remediation Date)
   primaryBusinessOwnerId: 4,
   secondaryBusinessOwnerIds: 4,
   businessManagementReason: 13,
@@ -3408,7 +3515,7 @@ export const OPTION_SET_TO_FIELD_KEY: Record<number, string> = {
   28: 'ibtUsd',
   29: 'netIncomeUsd',
   30: 'totalAssetsUsd',
-  31: 'exceptionRemedDate',
+  31: 'revisedRemediationDate',
 };
 
 const getCaseInsensitive = (obj: any, ...keys: string[]): any => {
@@ -3503,9 +3610,11 @@ const FIELD_LABEL_TO_KEY: Record<string, string> = {
   'total assets(usd)': 'totalAssetsUsd',
   'total assets usd': 'totalAssetsUsd',
   'totalassetsusd': 'totalAssetsUsd',
-  'exception - remed date': 'exceptionRemedDate',
-  'exception remediation date': 'exceptionRemedDate',
-  'exceptionremeddate': 'exceptionRemedDate',
+  'exception - remed date': 'revisedRemediationDate',
+  'exception remediation date': 'revisedRemediationDate',
+  'exceptionremeddate': 'revisedRemediationDate',
+  'revised remediation date': 'revisedRemediationDate',
+  'revisedremediationdate': 'revisedRemediationDate',
   'primary business owner': 'primaryBusinessOwnerId',
   'primarybusinessowner': 'primaryBusinessOwnerId',
   'primarybusinessownerid': 'primaryBusinessOwnerId',
@@ -5537,11 +5646,28 @@ export async function advanceIssueWorkflow(
         payload.iar_businessmanagementresponse =
           currentIssue.businessManagementResponse || currentIssue.managementResponse;
       }
-      const validAdvAgreedDate = sanitizeDataverseDateTime(
-        currentIssue.agreedRemediationDate || currentIssue.remediationTargetDate
+      const advAgreedRaw =
+        currentIssue.agreedRemediationDate !== undefined
+          ? (currentIssue.agreedRemediationDate || (currentIssue as any).initialAgreedRemediationDate || '')
+          : ((currentIssue as any).initialAgreedRemediationDate !== undefined
+              ? (currentIssue as any).initialAgreedRemediationDate
+              : currentIssue.remediationTargetDate);
+      if (advAgreedRaw !== undefined) {
+        assignSanitizedDateTimePatch(payload, 'iar_agreedremediationdate', advAgreedRaw);
+      }
+      const advRevisedRaw =
+        currentIssue.revisedRemediationDate !== undefined
+          ? currentIssue.revisedRemediationDate
+          : currentIssue.exceptionRemedDate;
+      if (advRevisedRaw !== undefined) {
+        assignSanitizedDateTimePatch(payload, 'iar_exceptionremeddate', advRevisedRaw);
+      }
+      const advProcGuid = await resolveProcedureGuidForIssue(
+        currentIssue as any,
+        cleanEngGuid || engagementId || (currentIssue as any).engagementId
       );
-      if (validAdvAgreedDate) {
-        payload.iar_agreedremediationdate = validAdvAgreedDate;
+      if (isGuid(advProcGuid)) {
+        payload['iar_TestProcedure@odata.bind'] = `/iar_procedureses(${advProcGuid})`;
       }
       const pboGuid = extractCleanGuid(currentIssue.primaryBusinessOwnerId || currentIssue.businessContactId);
       if (isGuid(pboGuid)) {
@@ -5941,22 +6067,25 @@ export async function saveBusinessResponseOnBehalf(
         );
 
         if (nextOwner?.ownerEmail) {
-          const { engagementName: bizEngName, issueTitle: bizIssTitle } = await resolveNotificationDisplayNames(
+          resolveNotificationDisplayNames(
             cleanEngGuid || engagementId,
             cleanIssueGuid || issueId,
             (currentIssue as any)?.engagementName,
             currentIssue?.title
-          );
-          NotificationService.notifyBusinessResponse({
-            engagementId: cleanEngGuid || engagementId,
-            engagementName: bizEngName,
-            issueId: cleanIssueGuid || issueId,
-            issueTitle: bizIssTitle,
-            managerEmail: nextOwner.ownerEmail,
-            businessContactName: `${actorName} (On Behalf)`,
-            managementResponse: responsePayload.businessManagementResponse.trim(),
-            agreedDate: responsePayload.agreedRemediationDate,
-          }).catch((e) => console.warn('[DataverseReportingService] Failed to notify manager on behalf:', e));
+          )
+            .then(({ engagementName: bizEngName, issueTitle: bizIssTitle }) =>
+              NotificationService.notifyBusinessResponse({
+                engagementId: cleanEngGuid || engagementId,
+                engagementName: bizEngName,
+                issueId: cleanIssueGuid || issueId,
+                issueTitle: bizIssTitle,
+                managerEmail: nextOwner.ownerEmail!,
+                businessContactName: `${actorName} (On Behalf)`,
+                managementResponse: responsePayload.businessManagementResponse.trim(),
+                agreedDate: responsePayload.agreedRemediationDate,
+              })
+            )
+            .catch((e) => console.warn('[DataverseReportingService] Failed to notify manager on behalf:', e));
         }
       }
     } catch (err) {
@@ -5985,7 +6114,10 @@ export async function saveBusinessResponseOnBehalf(
     agreedRemediationDate: responsePayload.agreedRemediationDate || currentIssue?.agreedRemediationDate,
     remediationTargetDate: responsePayload.agreedRemediationDate || currentIssue?.remediationTargetDate,
     status: nextStatus as any,
+    currentLevel: nextStatus,
     currentOwner: isCurrentlyPendingBusiness ? (nextOwner?.ownerName || 'Audit Manager') : currentIssue?.currentOwner,
+    currentOwnerId: isCurrentlyPendingBusiness ? (nextOwner?.ownerGuid || (currentIssue as any)?.currentOwnerId) : (currentIssue as any)?.currentOwnerId,
+    currentOwnerEmail: isCurrentlyPendingBusiness ? (nextOwner?.ownerEmail || (currentIssue as any)?.currentOwnerEmail) : (currentIssue as any)?.currentOwnerEmail,
     workflowRemarks: isCurrentlyPendingBusiness
       ? `Returned to Manager for supervisory review following on-behalf response by ${actorName}`
       : currentIssue?.workflowRemarks,

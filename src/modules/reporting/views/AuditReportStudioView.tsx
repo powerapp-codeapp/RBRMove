@@ -86,6 +86,8 @@ export const AuditReportStudioView: React.FC = () => {
 
   // Dynamic test procedures from active engagement (lazy-loaded per engagement)
   const [engagementProcedures, setEngagementProcedures] = useState<EngagementProcedureOption[] | null>(null);
+  const engagementProceduresRef = useRef<EngagementProcedureOption[] | null>(null);
+  engagementProceduresRef.current = engagementProcedures;
 
   const testProcedureOptions = useMemo(() => {
     const procs =
@@ -94,15 +96,19 @@ export const AuditReportStudioView: React.FC = () => {
         : (activeEngagement as any)?.testProcedures;
     if (Array.isArray(procs) && procs.length > 0) {
       return procs.map((tp: any) => {
+        const procId = String(tp.id || tp.iar_proceduresid || '').trim();
         const code = String(tp.iar_procedurecode || tp.code || tp.name || '').trim();
         const name = String(tp.iar_procedurename || tp.title || tp.name || '').trim();
         const label =
           code && name && name.toLowerCase() !== code.toLowerCase() && !name.toLowerCase().startsWith(code.toLowerCase())
             ? `${code}: ${name}`
-            : (name || code || String(tp.id || 'Audit Procedure'));
+            : (name || code || procId || 'Audit Procedure');
         return {
-          value: code || String(tp.id || ''),
+          value: code || procId,
           label,
+          id: procId,
+          code,
+          name,
         };
       });
     }
@@ -260,6 +266,60 @@ export const AuditReportStudioView: React.FC = () => {
     return merged;
   }, []);
 
+  const normalizeIssuesWithProcedures = useCallback(
+    (list: Issue[], procs?: EngagementProcedureOption[] | null): Issue[] => {
+      if (!Array.isArray(procs) || procs.length === 0) return list;
+      const procById = new Map<string, EngagementProcedureOption>();
+      for (const p of procs) {
+        const pNorm = extractCleanGuid(p.id).toLowerCase();
+        if (pNorm) procById.set(pNorm, p);
+      }
+      const matchByCodeOrName = (rawCode?: string, rawTitle?: string): EngagementProcedureOption | undefined => {
+        const cLower = String(rawCode || '').trim().toLowerCase();
+        const tLower = String(rawTitle || '').trim().toLowerCase();
+        if (!cLower && !tLower) return undefined;
+        return procs.find((p) => {
+          const pc = String(p.code || p.iar_procedurecode || '').trim().toLowerCase();
+          const pn = String(p.name || p.iar_procedurename || '').trim().toLowerCase();
+          const combined = pc && pn ? `${pc}: ${pn}` : '';
+          return (
+            (cLower && (pc === cLower || pn === cLower || combined === cLower)) ||
+            (tLower && (pn === tLower || pc === tLower || combined === tLower))
+          );
+        });
+      };
+
+      let anyChanged = false;
+      const next = list.map((iss) => {
+        const issProcGuid = extractCleanGuid((iss as any).testProcedureId).toLowerCase();
+        const matched =
+          (issProcGuid ? procById.get(issProcGuid) : undefined) ||
+          matchByCodeOrName(iss.testProcedureCode, iss.testProcedureTitle);
+        if (!matched) return iss;
+
+        const nextCode = matched.code || matched.iar_procedurecode || matched.name || iss.testProcedureCode || '';
+        const nextTitle = matched.name || matched.iar_procedurename || iss.testProcedureTitle || '';
+        const nextId = matched.id || (iss as any).testProcedureId || '';
+        if (
+          iss.testProcedureCode === nextCode &&
+          iss.testProcedureTitle === nextTitle &&
+          ((iss as any).testProcedureId || '') === nextId
+        ) {
+          return iss;
+        }
+        anyChanged = true;
+        return {
+          ...iss,
+          testProcedureId: nextId || (iss as any).testProcedureId,
+          testProcedureCode: nextCode,
+          testProcedureTitle: nextTitle,
+        };
+      });
+      return anyChanged ? next : list;
+    },
+    []
+  );
+
   // Load issues seamlessly from active engagement or Dataverse (and refresh on window focus / persona switch)
   const refreshIssuesFromDataverse = useCallback(
     (engId: string, engAny?: any) => {
@@ -279,7 +339,11 @@ export const AuditReportStudioView: React.FC = () => {
 
         if (data && data.length > 0) {
           const mergedData = mergeRecentlyCreatedIssues(engId, data);
-          const sequenced = sortAndSequenceIssues(mergedData);
+          const procNormalized = normalizeIssuesWithProcedures(
+            mergedData,
+            engagementProceduresRef.current || latestEngAny?.testProcedures
+          );
+          const sequenced = sortAndSequenceIssues(procNormalized);
           syncPersistedBaseline(sequenced);
           setIssues(sequenced);
           if (latestEngAny) {
@@ -377,27 +441,19 @@ export const AuditReportStudioView: React.FC = () => {
           (activeEngagementRef.current as any).testProcedures = procs;
         }
         if (procs.length > 0) {
-          const procMap = new Map<string, EngagementProcedureOption>();
-          for (const p of procs) {
-            const pNorm = extractCleanGuid(p.id).toLowerCase();
-            if (pNorm) procMap.set(pNorm, p);
-          }
           setIssues((prev) => {
-            let changed = false;
-            const next = prev.map((iss) => {
-              const issProcGuid = extractCleanGuid((iss as any).testProcedureId).toLowerCase();
-              const matched = issProcGuid ? procMap.get(issProcGuid) : undefined;
-              if (matched && (!iss.testProcedureCode || !iss.testProcedureTitle)) {
-                changed = true;
-                return {
-                  ...iss,
-                  testProcedureCode: iss.testProcedureCode || matched.code || matched.name,
-                  testProcedureTitle: iss.testProcedureTitle || matched.name || matched.code,
-                };
+            const next = normalizeIssuesWithProcedures(prev, procs);
+            if (next !== prev) {
+              // Keep persisted baseline aligned when there are no unsaved edits on that issue
+              const pendingId = getNormIssueKey(pendingIssueUpdateRef.current?.issue?.id);
+              for (const iss of next) {
+                const key = getNormIssueKey(iss.id);
+                if (key && key !== pendingId) {
+                  persistedIssuesBaselineRef.current.set(key, { ...iss });
+                }
               }
-              return iss;
-            });
-            return changed ? next : prev;
+            }
+            return next;
           });
         }
       })
@@ -1372,8 +1428,8 @@ export const AuditReportStudioView: React.FC = () => {
     }
   };
 
-  const handleAdvanceWorkflow = async (targetStatus: IssueStatus, remarks?: string) => {
-    if (!selectedIssue) return;
+  const handleAdvanceWorkflow = async (targetStatus: IssueStatus, remarks?: string): Promise<boolean> => {
+    if (!selectedIssue) return false;
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
     const roleDetails = getRoleDetails(currentRole);
     const isMgr = roleDetails.baseRole === 'manager' || effectiveIsAdmin;
@@ -1422,7 +1478,7 @@ export const AuditReportStudioView: React.FC = () => {
               : 'Please select a valid Rating before submitting the issue.',
             severity: 'warning',
           });
-          return;
+          return false;
         }
         const result = await dataverseService.managerSubmitIssueWorkflow(
           selectedIssue.id,
@@ -1465,7 +1521,7 @@ export const AuditReportStudioView: React.FC = () => {
             severity: 'info',
           });
         }
-        return;
+        return true;
       }
 
       // Single issue workflow advancement (Staff -> Pending TC, TC -> Pending Manager, Business -> Pending Manager)
@@ -1500,6 +1556,7 @@ export const AuditReportStudioView: React.FC = () => {
         )
       );
       setToastMessage({ message: `Workflow status advanced to ${targetStatus}`, severity: 'success' });
+      return true;
     } catch (err: any) {
       console.error('[AuditReportStudioView] Error advancing workflow:', err);
       setToastMessage({
@@ -1507,6 +1564,7 @@ export const AuditReportStudioView: React.FC = () => {
         message: err?.message || `Unable to submit finding to ${targetStatus} in Dataverse. Please try again.`,
         severity: 'error',
       });
+      return false;
     }
   };
 
@@ -1532,7 +1590,7 @@ export const AuditReportStudioView: React.FC = () => {
     setToastMessage({ message: `Adopted AI synthesis (v${updated.activeAiVersionNumber})`, severity: 'success' });
   };
 
-  const handleCreateNewIssue = async (newIssueData: Partial<Issue>, statusAction?: 'draft' | 'submit') => {
+  const handleCreateNewIssue = async (newIssueData: Partial<Issue>, statusAction?: 'draft' | 'submit'): Promise<boolean> => {
     try {
       const engId = selectedEngagementId || (activeEngagement as any)?.id || '';
       const assignedUsers = (activeEngagement as any)?.assignedUsers || [];
@@ -1666,6 +1724,7 @@ export const AuditReportStudioView: React.FC = () => {
         message: `Finding #${issueToAdd.id} (${stripHtmlToText(issueToAdd.title)}) recorded in Dataverse report.`,
         severity: 'success',
       });
+      return true;
     } catch (err: any) {
       console.error('[AuditReportStudioView] Error creating finding in Dataverse:', err);
       setToastMessage({
@@ -1673,8 +1732,7 @@ export const AuditReportStudioView: React.FC = () => {
         message: err?.message || 'Could not persist finding to Dataverse.',
         severity: 'error',
       });
-    } finally {
-      setIsCreateOpen(false);
+      return false;
     }
   };
 
@@ -1763,7 +1821,7 @@ export const AuditReportStudioView: React.FC = () => {
     actionType: 'submit-director' | 'submit-business' | 'submit-vp' | 'sign-off';
   } | null>(null);
 
-  const handleManagerSubmitToDirector = async (remarks?: string) => {
+  const handleManagerSubmitToDirector = async (remarks?: string): Promise<boolean> => {
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
     const assignedUsers = (activeEngagement as any)?.assignedUsers || [];
     try {
@@ -1797,15 +1855,17 @@ export const AuditReportStudioView: React.FC = () => {
         message: 'Audit Report successfully submitted to Audit Director for review.',
         severity: 'success',
       });
+      return true;
     } catch (err: any) {
       setToastMessage({
         message: `Failed to submit to Director: ${err?.message || 'Dataverse error'}`,
         severity: 'error',
       });
+      return false;
     }
   };
 
-  const handleDirectorSubmitToBusiness = async (remarks?: string) => {
+  const handleDirectorSubmitToBusiness = async (remarks?: string): Promise<boolean> => {
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
     const assignedUsers = (activeEngagement as any)?.assignedUsers || [];
     try {
@@ -1845,11 +1905,13 @@ export const AuditReportStudioView: React.FC = () => {
         message: 'Findings submitted to Business Management for formal response.',
         severity: 'success',
       });
+      return true;
     } catch (err: any) {
       setToastMessage({
         message: `Failed to submit to Business: ${err?.message || 'Dataverse error'}`,
         severity: 'error',
       });
+      return false;
     }
   };
 
@@ -1865,6 +1927,14 @@ export const AuditReportStudioView: React.FC = () => {
     const assignedUsers = (activeEngagement as any)?.assignedUsers || [];
 
     try {
+      // Flush any queued field edits first so they don't later overwrite the on-behalf response
+      if (
+        pendingIssueUpdateRef.current &&
+        getNormIssueKey(pendingIssueUpdateRef.current.issue?.id) === getNormIssueKey(issueId)
+      ) {
+        await flushPendingIssueSave(pendingIssueUpdateRef.current.issue, false);
+      }
+
       const updated = await dataverseService.saveBusinessResponseOnBehalf(
         issueId,
         engId,
@@ -1879,13 +1949,23 @@ export const AuditReportStudioView: React.FC = () => {
         assignedUsers
       );
 
-      setIssues((prev) =>
-        prev.map((i) =>
+      markIssuesMutated();
+      setIssues((prev) => {
+        const next = prev.map((i) =>
           i.id === issueId || (cleanId && extractCleanGuid(i.id).toLowerCase() === cleanId)
             ? updated
             : i
-        )
-      );
+        );
+        if (activeEngagementRef.current) {
+          (activeEngagementRef.current as any).issuesList = next;
+        }
+        if (activeEngagement) {
+          (activeEngagement as any).issuesList = next;
+        }
+        return next;
+      });
+      syncPersistedBaseline([updated]);
+      setPersistedSaveTick((t) => t + 1);
 
       const isPendingBiz =
         target.status === 'Pending Business' ||
@@ -1909,7 +1989,7 @@ export const AuditReportStudioView: React.FC = () => {
     }
   };
 
-  const handleDirectorSubmitToVP = async (remarks?: string) => {
+  const handleDirectorSubmitToVP = async (remarks?: string): Promise<boolean> => {
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
     const assignedUsers = (activeEngagement as any)?.assignedUsers || [];
     try {
@@ -1943,15 +2023,17 @@ export const AuditReportStudioView: React.FC = () => {
         message: 'Audit Report successfully escalated to Vice President for sign-off.',
         severity: 'success',
       });
+      return true;
     } catch (err: any) {
       setToastMessage({
         message: `Failed to submit to VP: ${err?.message || 'Dataverse error'}`,
         severity: 'error',
       });
+      return false;
     }
   };
 
-  const handleSignOffAuditReport = async (remarks?: string) => {
+  const handleSignOffAuditReport = async (remarks?: string): Promise<boolean> => {
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
     const assignedUsers = (activeEngagement as any)?.assignedUsers || [];
     try {
@@ -1988,11 +2070,13 @@ export const AuditReportStudioView: React.FC = () => {
         message: 'Audit Report officially signed off! Lifecycle transitioned to Executive Report Inprogress.',
         severity: 'success',
       });
+      return true;
     } catch (err: any) {
       setToastMessage({
         message: `Failed to sign off report: ${err?.message || 'Dataverse error'}`,
         severity: 'error',
       });
+      return false;
     }
   };
 
@@ -2077,13 +2161,13 @@ export const AuditReportStudioView: React.FC = () => {
         totalActiveIssuesCount={activeIssues.length}
         onManagerSubmitToDirector={() => {
           if (allReadyForDirector) {
-            handleManagerSubmitToDirector();
-          } else {
-            setToastMessage({
-              message: `Cannot submit batch yet: Complete review on all issues at issue level first (${readyIssuesCount} of ${activeIssues.length} ready).`,
-              severity: 'info',
-            });
+            return handleManagerSubmitToDirector();
           }
+          setToastMessage({
+            message: `Cannot submit batch yet: Complete review on all issues at issue level first (${readyIssuesCount} of ${activeIssues.length} ready).`,
+            severity: 'info',
+          });
+          return false;
         }}
         onOpenSubmitToDirectorRemarks={() => {
           if (allReadyForDirector) {
@@ -2447,16 +2531,17 @@ export const AuditReportStudioView: React.FC = () => {
         reportRemarksConfig={reportRemarksConfig}
         onCloseReportRemarks={() => setReportRemarksConfig(null)}
         onConfirmReportRemarks={async (remarks) => {
-          if (!reportRemarksConfig) return;
+          if (!reportRemarksConfig) return false;
           if (reportRemarksConfig.actionType === 'submit-director') {
-            await handleManagerSubmitToDirector(remarks);
+            return await handleManagerSubmitToDirector(remarks);
           } else if (reportRemarksConfig.actionType === 'submit-business') {
-            await handleDirectorSubmitToBusiness(remarks);
+            return await handleDirectorSubmitToBusiness(remarks);
           } else if (reportRemarksConfig.actionType === 'submit-vp') {
-            await handleDirectorSubmitToVP(remarks);
+            return await handleDirectorSubmitToVP(remarks);
           } else if (reportRemarksConfig.actionType === 'sign-off') {
-            await handleSignOffAuditReport(remarks);
+            return await handleSignOffAuditReport(remarks);
           }
+          return true;
         }}
       />
 
