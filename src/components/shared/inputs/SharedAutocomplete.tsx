@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useId, useRef } from 'react';
 import Autocomplete from '@mui/material/Autocomplete';
 import type {
   AutocompleteProps,
@@ -87,6 +87,7 @@ export function SharedAutocomplete<T>({
   const generatedId = useId();
   const inputId = externalId || `autocomplete-${generatedId}`;
   const helperId = `${inputId}-helper`;
+  const inputDomRef = useRef<HTMLInputElement | null>(null);
 
   const heightClass = size === 'small' ? 'h-9 text-sm' : 'h-10 text-base';
 
@@ -136,13 +137,17 @@ export function SharedAutocomplete<T>({
           isOptionEqualToValue={isOptionEqualToValue}
           disabled={disabled}
           readOnly={readOnly}
+          openOnFocus={!disabled && !readOnly}
           loading={loading}
           disableClearable={!clearable}
           filterOptions={
             filterOptions ||
             ((opts, state) => {
               const q = (state.inputValue || '').trim().toLowerCase();
-              if (!q) return opts as T[];
+              const selectedLabel = value ? getOptionLabel(value).trim().toLowerCase() : '';
+              if (!q || (selectedLabel && q === selectedLabel)) {
+                return opts as T[];
+              }
               return (opts as T[]).filter((option) => {
                 const label = getOptionLabel(option).toLowerCase();
                 const email = String((option as any)?.email || '').toLowerCase();
@@ -191,17 +196,39 @@ export function SharedAutocomplete<T>({
           }
           renderInput={(params: AutocompleteRenderInputParams) => {
             const { ref, startAdornment, endAdornment } = params.slotProps.input;
-            const htmlInputProps = params.slotProps.htmlInput;
+            const htmlInputProps = params.slotProps.htmlInput as React.InputHTMLAttributes<HTMLInputElement> & {
+              ref?: React.Ref<HTMLInputElement>;
+            };
 
             return (
               <div
                 ref={ref}
+                onClick={(e) => {
+                  const target = e.target as HTMLElement;
+                  if (target.closest('button, .MuiAutocomplete-endAdornment')) return;
+                  if (!disabled && !readOnly && document.activeElement !== inputDomRef.current) {
+                    inputDomRef.current?.focus();
+                  }
+                }}
                 className="w-full flex items-center px-3 h-full"
-                style={{ width: '100%', display: 'flex', alignItems: 'center', height: '100%', padding: '0 10px' }}
+                style={{
+                  width: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  height: '100%',
+                  padding: '0 10px',
+                  cursor: disabled ? 'not-allowed' : 'text',
+                }}
               >
                 {startAdornment}
                 <input
                   {...htmlInputProps}
+                  ref={(node) => {
+                    inputDomRef.current = node;
+                    const extRef = htmlInputProps?.ref;
+                    if (typeof extRef === 'function') extRef(node);
+                    else if (extRef && typeof extRef === 'object') (extRef as any).current = node;
+                  }}
                   name={name}
                   placeholder={placeholder}
                   className="grow bg-transparent text-sm text-slate-800 placeholder:text-slate-400 outline-none font-normal w-full"

@@ -20,7 +20,7 @@ import {
 import { WorkflowRemarksModal } from './WorkflowRemarksModal';
 import type { AssignedTeamMember } from './SendToModal';
 import { useTaxonomies } from '../../../services/taxonomyService';
-import { useSystemUserSearch } from '../hooks/useSystemUserSearch';
+import { useSplitContactSearches } from '../hooks/useSystemUserSearch';
 import {
   reformatFieldTextWithAi,
   evaluateIssueWithAi,
@@ -496,18 +496,36 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
 
   const canShowIssueButtons = !isExcluded;
 
-  const contactSeedUsers = useMemo(() => {
-    const seeds: Array<{ value: string; label: string; email?: string }> = [];
+  const accountableSeedUsers = useMemo(() => {
     const pboId = issue.primaryBusinessOwnerId || issue.businessContactId;
     const pboName =
       issue.primaryBusinessOwnerName || issue.accountableContact || issue.businessContactName;
-    if (pboId && pboName) {
-      seeds.push({
-        value: pboId,
-        label: pboName,
-        email: (issue as any).primaryBusinessOwnerEmail || '',
-      });
-    }
+    return pboId && pboName
+      ? [{ value: pboId, label: pboName, email: (issue as any).primaryBusinessOwnerEmail || '' }]
+      : [];
+  }, [
+    issue.primaryBusinessOwnerId,
+    issue.businessContactId,
+    issue.primaryBusinessOwnerName,
+    issue.accountableContact,
+    issue.businessContactName,
+    (issue as any).primaryBusinessOwnerEmail,
+  ]);
+
+  const observerSeedUsers = useMemo(() => {
+    return issue.complianceObserverId && issue.complianceObserverName
+      ? [
+          {
+            value: issue.complianceObserverId,
+            label: issue.complianceObserverName,
+            email: issue.complianceObserverEmail || '',
+          },
+        ]
+      : [];
+  }, [issue.complianceObserverId, issue.complianceObserverName, issue.complianceObserverEmail]);
+
+  const supportingSeedUsers = useMemo(() => {
+    const seeds: Array<{ value: string; label: string; email?: string }> = [];
     if (Array.isArray(issue.findingOwners)) {
       for (const fo of issue.findingOwners) {
         const foId = fo?.ownerId || fo?.id;
@@ -522,48 +540,44 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       }
     }
     return seeds;
-  }, [
-    issue.primaryBusinessOwnerId,
-    issue.businessContactId,
-    issue.primaryBusinessOwnerName,
-    issue.accountableContact,
-    issue.businessContactName,
-    (issue as any).primaryBusinessOwnerEmail,
-    issue.findingOwners,
-  ]);
+  }, [issue.findingOwners]);
 
-  const selectedContactIds = useMemo(() => {
-    const ids: string[] = [];
-    if (issue.primaryBusinessOwnerId) ids.push(issue.primaryBusinessOwnerId);
-    else if (issue.businessContactId) ids.push(issue.businessContactId);
+  const accountableSelectedIds = useMemo(() => {
+    const id = issue.primaryBusinessOwnerId || issue.businessContactId;
+    return id ? [id] : [];
+  }, [issue.primaryBusinessOwnerId, issue.businessContactId]);
+
+  const observerSelectedIds = useMemo(
+    () => (issue.complianceObserverId ? [issue.complianceObserverId] : []),
+    [issue.complianceObserverId]
+  );
+
+  const supportingSelectedIds = useMemo(() => {
     if (Array.isArray(issue.secondaryBusinessOwnerIds)) {
-      ids.push(...issue.secondaryBusinessOwnerIds);
-    } else if (Array.isArray(issue.findingOwners)) {
-      issue.findingOwners.forEach((fo) => {
-        const foId = fo?.ownerId || fo?.id;
-        if (foId) ids.push(foId);
-      });
+      return issue.secondaryBusinessOwnerIds;
     }
-    return ids;
-  }, [
-    issue.primaryBusinessOwnerId,
-    issue.businessContactId,
-    issue.secondaryBusinessOwnerIds,
-    issue.findingOwners,
-  ]);
+    if (Array.isArray(issue.findingOwners)) {
+      return issue.findingOwners.map((fo) => fo?.ownerId || fo?.id).filter(Boolean) as string[];
+    }
+    return [];
+  }, [issue.secondaryBusinessOwnerIds, issue.findingOwners]);
 
-  const {
-    systemUsers,
-    isUsersLoading,
-    isLoadingMoreUsers,
-    hasMoreUsers,
-    handleSearchUsers,
-    handleLoadMoreUsers,
-  } = useSystemUserSearch({
+  const { accountableSearch, supportingSearch, observerSearch } = useSplitContactSearches({
     enabled: true,
-    seedUsers: contactSeedUsers,
-    selectedIds: selectedContactIds,
+    accountableSeedUsers,
+    accountableSelectedIds,
+    supportingSeedUsers,
+    supportingSelectedIds,
+    observerSeedUsers,
+    observerSelectedIds,
   });
+
+  const systemUsers = accountableSearch.systemUsers;
+  const isUsersLoading = accountableSearch.isUsersLoading;
+  const isLoadingMoreUsers = accountableSearch.isLoadingMoreUsers;
+  const hasMoreUsers = accountableSearch.hasMoreUsers;
+  const handleSearchUsers = accountableSearch.handleSearchUsers;
+  const handleLoadMoreUsers = accountableSearch.handleLoadMoreUsers;
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -1554,6 +1568,9 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
             hasMoreUsers={hasMoreUsers}
             onSearchUsers={handleSearchUsers}
             onLoadMoreUsers={handleLoadMoreUsers}
+            accountableSearch={accountableSearch}
+            supportingSearch={supportingSearch}
+            observerSearch={observerSearch}
             onFieldChange={handleFieldChange}
             onFieldsPatch={handleFieldsPatch}
             renderCommentTrigger={renderCommentTrigger}

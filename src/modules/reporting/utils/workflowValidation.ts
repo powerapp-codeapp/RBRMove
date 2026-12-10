@@ -44,6 +44,15 @@ export function validateManagerSubmissionGate(issue: Issue): Stage2ValidationRes
     missing.push({ key: 'primaryBusinessOwner', label: 'Accountable Contact' });
   }
 
+  // 1b. Compliance Observer
+  const hasComplianceObserver = Boolean(
+    (issue.complianceObserverId && issue.complianceObserverId.trim()) ||
+    (issue.complianceObserverName && issue.complianceObserverName.trim())
+  );
+  if (!hasComplianceObserver) {
+    missing.push({ key: 'complianceObserver', label: 'Compliance Observer' });
+  }
+
   // 2. Rating (Criticality — must not be blank or 'TBD')
   if (isTbdRating(issue.criticality)) {
     missing.push({ key: 'criticality', label: 'Rating (except TBD)' });

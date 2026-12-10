@@ -1024,15 +1024,27 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
     }
 
     const secOwnersByIssueGuid = new Map<string, string[]>();
+    const complianceObserverByIssueGuid = new Map<string, string>();
     for (const ibo of liveIssueBizOwners) {
       const iboIssueId = normalizeId(ibo._iar_issueid_value || ibo.iar_issueid);
       const secOwnerGuid = normalizeId(ibo._iar_secondaryowner_value || ibo.iar_secondaryowner);
       if (!iboIssueId || !secOwnerGuid) continue;
-      const bucket = secOwnersByIssueGuid.get(iboIssueId);
-      if (bucket) {
-        if (!bucket.includes(secOwnerGuid)) bucket.push(secOwnerGuid);
+
+      const isObserver =
+        ibo.iar_iscomplianceobserver === true ||
+        String(ibo.iar_iscomplianceobservername || '').trim().toLowerCase() === 'yes';
+
+      if (isObserver) {
+        if (!complianceObserverByIssueGuid.has(iboIssueId)) {
+          complianceObserverByIssueGuid.set(iboIssueId, secOwnerGuid);
+        }
       } else {
-        secOwnersByIssueGuid.set(iboIssueId, [secOwnerGuid]);
+        const bucket = secOwnersByIssueGuid.get(iboIssueId);
+        if (bucket) {
+          if (!bucket.includes(secOwnerGuid)) bucket.push(secOwnerGuid);
+        } else {
+          secOwnersByIssueGuid.set(iboIssueId, [secOwnerGuid]);
+        }
       }
     }
 
@@ -1352,6 +1364,8 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
 
             const normIssGuid = normalizeId(iss.iar_issuesid);
             const matchingSecOwners = normIssGuid ? (secOwnersByIssueGuid.get(normIssGuid) || []) : [];
+            const observerId = normIssGuid ? (complianceObserverByIssueGuid.get(normIssGuid) || '') : '';
+            const observerUser = observerId ? userById.get(normalizeId(observerId)) : null;
             const matchingOwners = (normIssGuid ? (ownersByIssueGuid.get(normIssGuid) || []) : [])
               .map((io: any) => {
                 const ownerUserId = io._iar_ownername_value || io.iar_ownername;
@@ -1479,6 +1493,9 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
               updatedAt: iss.modifiedon || '',
               findingOwners: matchingOwners,
               secondaryBusinessOwnerIds: matchingSecOwners,
+              complianceObserverId: observerId || '',
+              complianceObserverName: observerUser?.fullname || '',
+              complianceObserverEmail: observerUser?.internalemailaddress || '',
               activeAiVersionNumber: 1
             };
           })
@@ -1710,6 +1727,8 @@ export interface CreateDataverseIssueInput {
   findingOwnerIds?: string[];
   supportingContactIds?: string[];
   secondaryBusinessOwnerIds?: string[];
+  complianceObserverId?: string;
+  complianceObserverName?: string;
   aiSessionLogIds?: string[];
   status?: string;
   activeAiVersionNumber?: number;
@@ -2193,6 +2212,29 @@ async function resolveNotificationDisplayNames(
  * Creates an audit finding record in Dataverse (iar_issueses), logs the creation in iar_issuelogses,
  * and updates engagement reportstatus to 'Audit Report Inprogress' (822500001) if currently Not Started.
  */
+function sanitizeDataverseDateTime(raw?: any): string | null {
+  if (raw === undefined || raw === null) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  const parsed = new Date(s);
+  if (Number.isNaN(parsed.getTime()) || parsed.getUTCFullYear() < 1753) {
+    return null;
+  }
+  return s;
+}
+
+function assignSanitizedDateTimePatch(payload: any, key: string, raw: any): void {
+  if (raw === undefined) return;
+  if (raw === null || String(raw).trim() === '') {
+    payload[key] = null;
+    return;
+  }
+  const valid = sanitizeDataverseDateTime(raw);
+  if (valid !== null) {
+    payload[key] = valid;
+  }
+}
+
 export async function createDataverseIssue(
   input: CreateDataverseIssueInput,
   currentUser?: { name?: string; email?: string; userId?: string; role?: string },
@@ -2236,8 +2278,11 @@ export async function createDataverseIssue(
     statuscode: 1
   };
 
-  if (input.agreedRemediationDate || input.initialAgreedRemediationDate) {
-    newIssueRecord.iar_agreedremediationdate = input.agreedRemediationDate || input.initialAgreedRemediationDate;
+  const validAgreedDate = sanitizeDataverseDateTime(
+    input.agreedRemediationDate || input.initialAgreedRemediationDate
+  );
+  if (validAgreedDate) {
+    newIssueRecord.iar_agreedremediationdate = validAgreedDate;
   }
 
   // Business management response tracking
@@ -2291,9 +2336,7 @@ export async function createDataverseIssue(
   };
 
   bindTaxonomy('iar_Criticality@odata.bind', input.criticality, 'CRITICALITY');
-  bindTaxonomy('iar_IssueType@odata.bind', input.issueType, 'ISSUE_TYPE');
   bindTaxonomy('iar_IssueCauseType@odata.bind', input.rootCauseType || (input as any).issueCauseType, 'ISSUE_CAUSE_TYPE');
-  bindTaxonomy('iar_IssueSource@odata.bind', input.issueSource, 'ISSUE_SOURCE');
   bindTaxonomy('iar_KeyTheme@odata.bind', input.keyTheme, 'KEY_THEME');
   bindTaxonomy('iar_ProcessArea@odata.bind', input.processArea || (input as any).accountableProcessArea, 'PROCESS_AREA');
   bindTaxonomy('iar_AccountableFunction@odata.bind', input.accountableFunction, 'ACCOUNTABLE_FUNCTION');
@@ -2301,21 +2344,14 @@ export async function createDataverseIssue(
   bindTaxonomy('iar_ImpactedRegion@odata.bind', input.impactedRegion, 'IMPACTED_REGION');
   bindTaxonomy('iar_ImpactedSector@odata.bind', input.impactedSector, 'IMPACTED_SECTOR');
   bindTaxonomy('iar_ImpactedMRC@odata.bind', input.impactedMrc, 'IMPACTED_MRC');
-  bindTaxonomy('iar_QuarterImpacted@odata.bind', input.quarterImpacted, 'QUARTER_IMPACTED');
   bindTaxonomy('iar_RepeatFinding@odata.bind', input.repeatFinding, 'REPEAT_FINDING');
-  {
-    const soxLower = String(input.soxReportable || '').trim().toLowerCase();
-    if (soxLower === 'yes' || soxLower === 'true') {
-      newIssueRecord.iar_soxreportable = true;
-    } else if (soxLower === 'no' || soxLower === 'false') {
-      newIssueRecord.iar_soxreportable = false;
-    }
-  }
+  bindTaxonomy('iar_SOXReportable@odata.bind', input.soxReportable, 'SOX_REPORTABLE');
 
   // Narrative Details
   if (input.summaryFinding) newIssueRecord.iar_summaryfinding = input.summaryFinding.trim();
   if (input.exceptionRemedComments) newIssueRecord.iar_exceptionremedcomments = input.exceptionRemedComments.trim();
-  if (input.exceptionRemedDate) newIssueRecord.iar_exceptionremeddate = input.exceptionRemedDate;
+  const validExceptionDate = sanitizeDataverseDateTime(input.exceptionRemedDate);
+  if (validExceptionDate) newIssueRecord.iar_exceptionremeddate = validExceptionDate;
   if (input.workflowRemarks) newIssueRecord.iar_workflowremarks = input.workflowRemarks;
 
   let createdIssueResult: any = null;
@@ -2369,6 +2405,7 @@ export async function createDataverseIssue(
             iar_iboid: `IBO-${Date.now().toString().slice(-6)}-${i + 1}`,
             'iar_IssueID@odata.bind': `/iar_issueses(${cleanCreatedGuid})`,
             'iar_SecondaryOwner@odata.bind': `/systemusers(${secGuid})`,
+            iar_iscomplianceobserver: false,
             iar_isdelegated: false,
             statecode: 0 as any,
             statuscode: 1 as any,
@@ -2377,6 +2414,24 @@ export async function createDataverseIssue(
           console.warn('[DataverseReportingService] Failed creating secondary business owner in iar_issuebusinessownerses:', iboErr);
         }
       }
+    }
+  }
+
+  // Step 1c-2: Persist Compliance Observer (iar_iscomplianceobserver = true) in iar_issuebusinessownerses
+  const observerGuid = extractCleanGuid(input.complianceObserverId);
+  if (isGuid(cleanCreatedGuid) && isGuid(observerGuid)) {
+    try {
+      await Iar_issuebusinessownersesService.create({
+        iar_iboid: `IBO-CO-${Date.now().toString().slice(-6)}`,
+        'iar_IssueID@odata.bind': `/iar_issueses(${cleanCreatedGuid})`,
+        'iar_SecondaryOwner@odata.bind': `/systemusers(${observerGuid})`,
+        iar_iscomplianceobserver: true,
+        iar_isdelegated: false,
+        statecode: 0 as any,
+        statuscode: 1 as any,
+      });
+    } catch (obsErr) {
+      console.warn('[DataverseReportingService] Failed creating compliance observer in iar_issuebusinessownerses:', obsErr);
     }
   }
 
@@ -2584,6 +2639,10 @@ export async function createDataverseIssue(
     activeAiVersionNumber: input.activeAiVersionNumber || 1,
     primaryBusinessOwnerId: input.primaryBusinessOwnerId,
     primaryBusinessOwnerName: input.primaryBusinessOwnerName,
+    secondaryBusinessOwnerIds: input.secondaryBusinessOwnerIds,
+    secondaryBusinessOwnerNames: (input as any).secondaryBusinessOwnerNames,
+    complianceObserverId: input.complianceObserverId,
+    complianceObserverName: input.complianceObserverName,
     businessContactName: input.primaryBusinessOwnerName,
     accountableContact: input.primaryBusinessOwnerName || '',
     accountableFunction: input.accountableFunction,
@@ -2724,9 +2783,8 @@ const TRACKED_ISSUE_LOG_FIELDS: Array<{
   { fieldKey: 'iar_keytheme', extract: (i) => String(i?.keyTheme || '') },
   { fieldKey: 'iar_repeatfinding', extract: (i) => String(i?.repeatFinding || '') },
   { fieldKey: 'iar_soxreportable', extract: (i) => String(i?.soxReportable || '') },
-  { fieldKey: 'iar_issuetype', extract: (i) => String(i?.issueType || '') },
-  { fieldKey: 'iar_issuesource', extract: (i) => String(i?.issueSource || '') },
   { fieldKey: 'iar_primarybusinessowner', extract: (i) => String(i?.primaryBusinessOwnerName || i?.accountableContact || i?.businessContactName || '') },
+  { fieldKey: 'iar_complianceobserver', extract: (i) => String(i?.complianceObserverName || i?.complianceObserverId || '') },
   {
     fieldKey: 'iar_agreedremediationdate',
     extract: (i) => {
@@ -2741,10 +2799,14 @@ const TRACKED_ISSUE_LOG_FIELDS: Array<{
       return /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 10) : d;
     },
   },
+  { fieldKey: 'iar_details', extract: (i) => String(i?.details || ''), isHtml: true },
   { fieldKey: 'iar_summaryfinding', extract: (i) => String(i?.summaryFinding || ''), isHtml: true },
-  { fieldKey: 'iar_mitigatingcontrol', extract: (i) => String(i?.mitigatingControl || ''), isHtml: true },
-  { fieldKey: 'iar_auditorresponse', extract: (i) => String(i?.auditorResponse || ''), isHtml: true },
   { fieldKey: 'iar_exceptionremedcomments', extract: (i) => String(i?.exceptionRemedComments || ''), isHtml: true },
+  { fieldKey: 'iar_properties', extract: (i) => String(i?.properties || ''), isHtml: true },
+  { fieldKey: 'iar_recommendationtitle', extract: (i) => String(i?.recommendationTitle || ''), isHtml: true },
+  { fieldKey: 'iar_recommendationdetails', extract: (i) => String(i?.recommendationDetails || ''), isHtml: true },
+  { fieldKey: 'iar_workflow', extract: (i) => String(i?.workflow || ''), isHtml: true },
+  { fieldKey: 'iar_assignments', extract: (i) => String(i?.assignments || ''), isHtml: true },
   {
     fieldKey: 'iar_exceptionremeddate',
     extract: (i) => {
@@ -2756,11 +2818,6 @@ const TRACKED_ISSUE_LOG_FIELDS: Array<{
   { fieldKey: 'iar_impactedregion', extract: (i) => String(i?.impactedRegion || '') },
   { fieldKey: 'iar_impactedsector', extract: (i) => String(i?.impactedSector || '') },
   { fieldKey: 'iar_impactedmrc', extract: (i) => String(i?.impactedMrc || '') },
-  { fieldKey: 'iar_quarterimpacted', extract: (i) => String(i?.quarterImpacted || '') },
-  { fieldKey: 'iar_salesusd', extract: (i) => (i?.salesUsd !== undefined && i?.salesUsd !== null && i?.salesUsd !== '' ? String(i.salesUsd) : '') },
-  { fieldKey: 'iar_ibtusd', extract: (i) => (i?.ibtUsd !== undefined && i?.ibtUsd !== null && i?.ibtUsd !== '' ? String(i.ibtUsd) : '') },
-  { fieldKey: 'iar_netincomeusd', extract: (i) => (i?.netIncomeUsd !== undefined && i?.netIncomeUsd !== null && i?.netIncomeUsd !== '' ? String(i.netIncomeUsd) : '') },
-  { fieldKey: 'iar_totalassetsusd', extract: (i) => (i?.totalAssetsUsd !== undefined && i?.totalAssetsUsd !== null && i?.totalAssetsUsd !== '' ? String(i.totalAssetsUsd) : '') },
   { fieldKey: 'iar_businessmanagementreason', extract: (i) => String(i?.businessManagementReason || i?.onBehalfReason || ''), isHtml: true },
   { fieldKey: 'iar_businessmanagementresponse', extract: (i) => String(i?.businessManagementResponse || i?.managementResponse || ''), isHtml: true },
 ];
@@ -2831,29 +2888,27 @@ export async function updateDataverseIssueFields(
     if (issue.rootCause !== undefined) payload.iar_rootcause = issue.rootCause;
     if (issue.impact !== undefined) payload.iar_impact = issue.impact;
     if (issue.recommendation !== undefined) payload.iar_recommendation = issue.recommendation;
+    if (issue.recommendationTitle !== undefined) payload.iar_recommendationtitle = issue.recommendationTitle;
+    if (issue.recommendationDetails !== undefined) payload.iar_recommendationdetails = issue.recommendationDetails;
     if (issue.nonComplianceReferences !== undefined) payload.iar_noncompliancereferences = issue.nonComplianceReferences;
     if (issue.function) {
       payload.iar_function = (issue.function === 'FinOps' ? 822500001 : 822500000) as any;
     }
+    if (issue.details !== undefined) payload.iar_details = issue.details;
     if (issue.summaryFinding !== undefined) payload.iar_summaryfinding = issue.summaryFinding;
-    if (issue.mitigatingControl !== undefined) payload.iar_mitigatingcontrol = issue.mitigatingControl;
-    if (issue.auditorResponse !== undefined) payload.iar_auditorresponse = issue.auditorResponse;
     if (issue.exceptionRemedComments !== undefined) payload.iar_exceptionremedcomments = issue.exceptionRemedComments;
-    if (issue.exceptionRemedDate !== undefined) payload.iar_exceptionremeddate = issue.exceptionRemedDate || null;
+    if (issue.exceptionRemedDate !== undefined) {
+      assignSanitizedDateTimePatch(payload, 'iar_exceptionremeddate', issue.exceptionRemedDate);
+    }
+    if (issue.properties !== undefined) payload.iar_properties = issue.properties;
+    if (issue.workflow !== undefined) payload.iar_workflow = issue.workflow;
+    if (issue.assignments !== undefined) payload.iar_assignments = issue.assignments;
     if (issue.agreedRemediationDate !== undefined || issue.remediationTargetDate !== undefined || (issue as any).initialAgreedRemediationDate !== undefined) {
-      payload.iar_agreedremediationdate = issue.agreedRemediationDate || issue.remediationTargetDate || (issue as any).initialAgreedRemediationDate || null;
-    }
-    if (issue.salesUsd !== undefined && issue.salesUsd !== null && issue.salesUsd !== ('' as any) && !isNaN(Number(issue.salesUsd))) {
-      payload.iar_salesusd = Number(issue.salesUsd);
-    }
-    if (issue.ibtUsd !== undefined && issue.ibtUsd !== null && issue.ibtUsd !== ('' as any) && !isNaN(Number(issue.ibtUsd))) {
-      payload.iar_ibtusd = Number(issue.ibtUsd);
-    }
-    if (issue.netIncomeUsd !== undefined && issue.netIncomeUsd !== null && issue.netIncomeUsd !== ('' as any) && !isNaN(Number(issue.netIncomeUsd))) {
-      payload.iar_netincomeusd = Number(issue.netIncomeUsd);
-    }
-    if (issue.totalAssetsUsd !== undefined && issue.totalAssetsUsd !== null && issue.totalAssetsUsd !== ('' as any) && !isNaN(Number(issue.totalAssetsUsd))) {
-      payload.iar_totalassetsusd = Number(issue.totalAssetsUsd);
+      assignSanitizedDateTimePatch(
+        payload,
+        'iar_agreedremediationdate',
+        issue.agreedRemediationDate || issue.remediationTargetDate || (issue as any).initialAgreedRemediationDate || ''
+      );
     }
     if (issue.businessManagementReason !== undefined || (issue as any).onBehalfReason !== undefined) {
       payload.iar_businessmanagementreason = issue.businessManagementReason || (issue as any).onBehalfReason || '';
@@ -2880,8 +2935,9 @@ export async function updateDataverseIssueFields(
     if (issue.businessResponseProvidedBy !== undefined) {
       payload.iar_businessresponseprovidedby = issue.businessResponseProvidedBy;
     }
-    if (issue.businessResponseProvidedAt !== undefined) {
-      payload.iar_businessresponseprovidedat = issue.businessResponseProvidedAt;
+    const validBizProvidedAt = sanitizeDataverseDateTime(issue.businessResponseProvidedAt);
+    if (validBizProvidedAt !== null) {
+      payload.iar_businessresponseprovidedat = validBizProvidedAt;
     }
     if (!isIssueExcluded(issue) && (issue.reportRef !== undefined || (issue as any).reportReference !== undefined)) {
       const refNum = Number(issue.reportRef ?? (issue as any).reportReference);
@@ -2932,11 +2988,9 @@ export async function updateDataverseIssueFields(
     };
 
     if (issue.criticality) bindTaxonomyToPayload('iar_Criticality@odata.bind', issue.criticality, 'CRITICALITY');
-    if (issue.issueType) bindTaxonomyToPayload('iar_IssueType@odata.bind', issue.issueType, 'ISSUE_TYPE');
     if (issue.rootCauseType || (issue as any).issueCauseType) {
       bindTaxonomyToPayload('iar_IssueCauseType@odata.bind', issue.rootCauseType || (issue as any).issueCauseType, 'ISSUE_CAUSE_TYPE');
     }
-    if (issue.issueSource) bindTaxonomyToPayload('iar_IssueSource@odata.bind', issue.issueSource, 'ISSUE_SOURCE');
     if (issue.keyTheme) bindTaxonomyToPayload('iar_KeyTheme@odata.bind', issue.keyTheme, 'KEY_THEME');
     if (issue.processArea || (issue as any).accountableProcessArea) {
       bindTaxonomyToPayload('iar_ProcessArea@odata.bind', issue.processArea || (issue as any).accountableProcessArea, 'PROCESS_AREA');
@@ -2946,16 +3000,8 @@ export async function updateDataverseIssueFields(
     if (issue.impactedRegion) bindTaxonomyToPayload('iar_ImpactedRegion@odata.bind', issue.impactedRegion, 'IMPACTED_REGION');
     if (issue.impactedSector) bindTaxonomyToPayload('iar_ImpactedSector@odata.bind', issue.impactedSector, 'IMPACTED_SECTOR');
     if (issue.impactedMrc) bindTaxonomyToPayload('iar_ImpactedMRC@odata.bind', issue.impactedMrc, 'IMPACTED_MRC');
-    if (issue.quarterImpacted) bindTaxonomyToPayload('iar_QuarterImpacted@odata.bind', issue.quarterImpacted, 'QUARTER_IMPACTED');
     if (issue.repeatFinding) bindTaxonomyToPayload('iar_RepeatFinding@odata.bind', issue.repeatFinding, 'REPEAT_FINDING');
-    if (issue.soxReportable !== undefined) {
-      const soxLower = String(issue.soxReportable || '').trim().toLowerCase();
-      if (soxLower === 'yes' || soxLower === 'true') {
-        payload.iar_soxreportable = true;
-      } else if (soxLower === 'no' || soxLower === 'false') {
-        payload.iar_soxreportable = false;
-      }
-    }
+    if (issue.soxReportable) bindTaxonomyToPayload('iar_SOXReportable@odata.bind', issue.soxReportable, 'SOX_REPORTABLE');
 
     if (Object.keys(payload).length > 0) {
       const updateRes: any = await Iar_issuesesService.update(cleanIssueGuid, payload);
@@ -2980,15 +3026,32 @@ export async function updateDataverseIssueFields(
       }
     }
 
-    // Sync Secondary Business Owners / Supporting Contacts (iar_issuebusinessownerses)
-    if (Array.isArray(issue.secondaryBusinessOwnerIds)) {
+    // Sync Secondary Business Owners / Supporting Contacts (iar_iscomplianceobserver = false)
+    // and Compliance Observer (iar_iscomplianceobserver = true) independently in iar_issuebusinessownerses
+    const hasSecChanged = (() => {
+      if (!Array.isArray(issue.secondaryBusinessOwnerIds)) return false;
       const prevSecIds = Array.isArray((options?.previousIssue as any)?.secondaryBusinessOwnerIds)
         ? (options?.previousIssue as any).secondaryBusinessOwnerIds.map((id: string) => extractCleanGuid(id).toLowerCase()).sort().join(',')
         : null;
       const nextSecIds = issue.secondaryBusinessOwnerIds.map((id) => extractCleanGuid(id).toLowerCase()).filter(Boolean).sort().join(',');
-      if (options?.includeStatus || (prevSecIds !== null && prevSecIds !== nextSecIds)) {
-        await syncIssueBusinessOwners(cleanIssueGuid, issue.secondaryBusinessOwnerIds);
-      }
+      return Boolean(options?.includeStatus || (prevSecIds !== null && prevSecIds !== nextSecIds));
+    })();
+
+    const hasObsChanged = (() => {
+      if (issue.complianceObserverId === undefined) return false;
+      const prevObs = options?.previousIssue
+        ? extractCleanGuid((options.previousIssue as any).complianceObserverId).toLowerCase()
+        : null;
+      const nextObs = extractCleanGuid(issue.complianceObserverId).toLowerCase();
+      return Boolean(options?.includeStatus || (prevObs !== null && prevObs !== nextObs));
+    })();
+
+    if (hasSecChanged || hasObsChanged) {
+      await syncIssueBusinessOwners(
+        cleanIssueGuid,
+        hasSecChanged ? issue.secondaryBusinessOwnerIds : undefined,
+        hasObsChanged ? issue.complianceObserverId : undefined
+      );
     }
 
     // Record granular field-level from -> to diffs in iar_issuelogses across all edition scenarios (Save, Auto-Save, Switch, AI Merge)
@@ -3062,11 +3125,17 @@ export async function updateDataverseIssueFields(
 }
 
 /**
- * Synchronizes secondary business owners (Supporting Contacts) in iar_issuebusinessownerses
+ * Independently synchronizes Supporting Contacts (`iar_iscomplianceobserver = false`)
+ * and Compliance Observer (`iar_iscomplianceobserver = true`) in `iar_issuebusinessownerses`.
  */
-export async function syncIssueBusinessOwners(issueId: string, secondaryOwnerIds: string[]): Promise<void> {
+export async function syncIssueBusinessOwners(
+  issueId: string,
+  secondaryOwnerIds?: string[],
+  complianceObserverId?: string
+): Promise<void> {
   const cleanIssueGuid = extractCleanGuid(issueId);
   if (!isGuid(cleanIssueGuid)) return;
+  if (secondaryOwnerIds === undefined && complianceObserverId === undefined) return;
 
   try {
     const existingRes = await Iar_issuebusinessownersesService.getAll();
@@ -3076,36 +3145,79 @@ export async function syncIssueBusinessOwners(issueId: string, secondaryOwnerIds
       return iboIssue && extractCleanGuid(iboIssue).toLowerCase() === cleanIssueGuid.toLowerCase();
     });
 
-    const targetIds = secondaryOwnerIds
-      .map((id) => extractCleanGuid(id).toLowerCase())
-      .filter((id) => isGuid(id));
+    const isObserverRow = (row: any): boolean =>
+      row?.iar_iscomplianceobserver === true ||
+      String(row?.iar_iscomplianceobservername || '').trim().toLowerCase() === 'yes';
 
-    for (const cur of currentBizOwners) {
-      const curSecId = extractCleanGuid(cur._iar_secondaryowner_value || cur.iar_secondaryowner).toLowerCase();
-      if (!targetIds.includes(curSecId)) {
-        const idToDelete = cur.iar_issuebusinessownersid || cur.id;
-        if (idToDelete) {
-          await Iar_issuebusinessownersesService.delete(idToDelete).catch((e) =>
-            console.warn('Delete secondary owner notice:', e)
-          );
+    // 1. Synchronize non-observer Supporting Contacts (iar_iscomplianceobserver = false)
+    if (secondaryOwnerIds !== undefined) {
+      const nonObserverRows = currentBizOwners.filter((r: any) => !isObserverRow(r));
+      const targetIds = secondaryOwnerIds
+        .map((id) => extractCleanGuid(id).toLowerCase())
+        .filter((id) => isGuid(id));
+
+      for (const cur of nonObserverRows) {
+        const curSecId = extractCleanGuid(cur._iar_secondaryowner_value || cur.iar_secondaryowner).toLowerCase();
+        if (!targetIds.includes(curSecId)) {
+          const idToDelete = cur.iar_issuebusinessownersid || cur.id;
+          if (idToDelete) {
+            await Iar_issuebusinessownersesService.delete(idToDelete).catch((e) =>
+              console.warn('Delete secondary owner notice:', e)
+            );
+          }
+        }
+      }
+
+      const existingSecIds = nonObserverRows.map((cur: any) =>
+        extractCleanGuid(cur._iar_secondaryowner_value || cur.iar_secondaryowner).toLowerCase()
+      );
+      for (let i = 0; i < targetIds.length; i++) {
+        const uid = targetIds[i];
+        if (!existingSecIds.includes(uid)) {
+          await Iar_issuebusinessownersesService.create({
+            iar_iboid: `IBO-${Date.now().toString().slice(-6)}-${i + 1}`,
+            'iar_IssueID@odata.bind': `/iar_issueses(${cleanIssueGuid})`,
+            'iar_SecondaryOwner@odata.bind': `/systemusers(${uid})`,
+            iar_iscomplianceobserver: false,
+            iar_isdelegated: false,
+            statecode: 0 as any,
+            statuscode: 1 as any,
+          }).catch((e) => console.warn('Create secondary owner notice:', e));
         }
       }
     }
 
-    const existingSecIds = currentBizOwners.map((cur: any) =>
-      extractCleanGuid(cur._iar_secondaryowner_value || cur.iar_secondaryowner).toLowerCase()
-    );
-    for (let i = 0; i < targetIds.length; i++) {
-      const uid = targetIds[i];
-      if (!existingSecIds.includes(uid)) {
+    // 2. Synchronize single-select Compliance Observer (iar_iscomplianceobserver = true)
+    if (complianceObserverId !== undefined) {
+      const observerRows = currentBizOwners.filter((r: any) => isObserverRow(r));
+      const targetObsId = extractCleanGuid(complianceObserverId).toLowerCase();
+      const targetObsList = isGuid(targetObsId) ? [targetObsId] : [];
+
+      for (const cur of observerRows) {
+        const curObsId = extractCleanGuid(cur._iar_secondaryowner_value || cur.iar_secondaryowner).toLowerCase();
+        if (!targetObsList.includes(curObsId)) {
+          const idToDelete = cur.iar_issuebusinessownersid || cur.id;
+          if (idToDelete) {
+            await Iar_issuebusinessownersesService.delete(idToDelete).catch((e) =>
+              console.warn('Delete compliance observer notice:', e)
+            );
+          }
+        }
+      }
+
+      const existingObsIds = observerRows.map((cur: any) =>
+        extractCleanGuid(cur._iar_secondaryowner_value || cur.iar_secondaryowner).toLowerCase()
+      );
+      if (isGuid(targetObsId) && !existingObsIds.includes(targetObsId)) {
         await Iar_issuebusinessownersesService.create({
-          iar_iboid: `IBO-${Date.now().toString().slice(-6)}-${i + 1}`,
+          iar_iboid: `IBO-CO-${Date.now().toString().slice(-6)}`,
           'iar_IssueID@odata.bind': `/iar_issueses(${cleanIssueGuid})`,
-          'iar_SecondaryOwner@odata.bind': `/systemusers(${uid})`,
+          'iar_SecondaryOwner@odata.bind': `/systemusers(${targetObsId})`,
+          iar_iscomplianceobserver: true,
           iar_isdelegated: false,
           statecode: 0 as any,
           statuscode: 1 as any,
-        }).catch((e) => console.warn('Create secondary owner notice:', e));
+        }).catch((e) => console.warn('Create compliance observer notice:', e));
       }
     }
   } catch (err) {
@@ -5439,9 +5551,11 @@ export async function advanceIssueWorkflow(
           payload.iar_businessmanagementresponse =
             currentIssue.businessManagementResponse || currentIssue.managementResponse;
         }
-        if (currentIssue.agreedRemediationDate || currentIssue.remediationTargetDate) {
-          payload.iar_agreedremediationdate =
-            currentIssue.agreedRemediationDate || currentIssue.remediationTargetDate;
+        const validAdvAgreedDate = sanitizeDataverseDateTime(
+          currentIssue.agreedRemediationDate || currentIssue.remediationTargetDate
+        );
+        if (validAdvAgreedDate) {
+          payload.iar_agreedremediationdate = validAdvAgreedDate;
         }
         const pboGuid = extractCleanGuid(currentIssue.primaryBusinessOwnerId || currentIssue.businessContactId);
         if (isGuid(pboGuid)) {
@@ -5753,8 +5867,9 @@ export async function saveBusinessResponseOnBehalf(
         iar_businessresponseprovidedat: nowIso,
       };
 
-      if (responsePayload.agreedRemediationDate) {
-        payload.iar_agreedremediationdate = responsePayload.agreedRemediationDate;
+      const validRespAgreedDate = sanitizeDataverseDateTime(responsePayload.agreedRemediationDate);
+      if (validRespAgreedDate) {
+        payload.iar_agreedremediationdate = validRespAgreedDate;
       }
 
       if (isCurrentlyPendingBusiness) {

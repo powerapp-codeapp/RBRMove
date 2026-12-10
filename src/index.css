@@ -1354,3 +1354,24 @@ textarea::placeholder,
 .iar-rt-size-option:hover {
   background-color: #F1F5F9 !important;
 }
+
+/* Report preview table wrapping for long unspaced tokens (identifiers, standards, URLs) */
+.iar-report-preview-table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.iar-report-preview-table td,
+.iar-report-preview-table th {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.iar-report-preview-table td * {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
+  box-sizing: border-box;
+}

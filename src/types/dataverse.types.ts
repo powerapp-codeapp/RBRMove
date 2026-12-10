@@ -191,6 +191,9 @@ export interface Issue {
   primaryBusinessOwnerName?: string;
   secondaryBusinessOwnerIds?: string[];
   secondaryBusinessOwnerNames?: string;
+  complianceObserverId?: string;
+  complianceObserverName?: string;
+  complianceObserverEmail?: string;
   findingOwners?: IssueOwner[];
   findingOwnerIds?: string[];
   findingOwnerNames?: string[];

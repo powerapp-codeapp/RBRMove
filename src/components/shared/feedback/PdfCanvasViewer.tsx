@@ -1,10 +1,14 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+// @ts-expect-error -- bundle PDF.js worker inline so Power Apps runtimeproxy never blocks dynamic .mjs worker fetches
+import * as pdfjsWorkerModule from 'pdfjs-dist/build/pdf.worker.min.mjs';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist/types/src/display/api';
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Download, AlertCircle } from 'lucide-react';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+// Register in-process WorkerMessageHandler on globalThis so pdfjs-dist runs without external .mjs worker requests
+if (!(globalThis as any).pdfjsWorker?.WorkerMessageHandler && pdfjsWorkerModule?.WorkerMessageHandler) {
+  (globalThis as any).pdfjsWorker = { WorkerMessageHandler: pdfjsWorkerModule.WorkerMessageHandler };
+}
 
 interface PdfCanvasViewerProps {
   pdfBytes?: Uint8Array | null;

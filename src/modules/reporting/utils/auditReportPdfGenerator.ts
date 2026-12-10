@@ -352,7 +352,7 @@ export function downloadAuditReportPdf({
       item.issueNarrative !== undefined || item.description !== undefined
         ? item.issueNarrative || item.description || item.issue || ''
         : item.originalIssue || item.issue || '';
-    const parsedViolations = parseDescriptionWithViolations(rawNarrative);
+    const parsedViolations = parseDescriptionWithViolations(rawNarrative, item.nonComplianceReferences);
     let issueBodyText = '';
     if (parsedViolations && parsedViolations.hasViolations) {
       const mainPlain = htmlToPdfReadableText(parsedViolations.mainText, '');

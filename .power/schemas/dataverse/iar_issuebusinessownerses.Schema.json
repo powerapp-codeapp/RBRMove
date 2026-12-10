@@ -100,17 +100,7 @@
           "x-ms-schema-name": "iar_DelegatedByName",
           "x-ms-dataverse-attribute-of": "iar_delegatedby",
           "x-ms-read-only": true,
-          "maxLength": 200
-        },
-        "iar_delegatedbyyominame": {
-          "type": "string",
-          "title": "iar_delegatedbyyominame",
-          "x-ms-dataverse-attribute": "iar_delegatedbyyominame",
-          "x-ms-dataverse-type": "StringType",
-          "x-ms-schema-name": "iar_DelegatedByYomiName",
-          "x-ms-dataverse-attribute-of": "iar_delegatedby",
-          "x-ms-read-only": true,
-          "maxLength": 200
+          "maxLength": 100
         },
         "iar_delegateddatetime": {
           "type": "string",
@@ -128,6 +118,39 @@
           "x-ms-dataverse-primary-name": true,
           "required": true,
           "maxLength": 850
+        },
+        "iar_iscomplianceobserver": {
+          "type": "string",
+          "title": "Is Compliance Observer",
+          "x-ms-dataverse-attribute": "iar_iscomplianceobserver",
+          "x-ms-dataverse-type": "BooleanType",
+          "x-ms-schema-name": "iar_IsComplianceObserver",
+          "required": true,
+          "enum": [
+            "No",
+            "Yes"
+          ],
+          "x-ms-enum-values": [
+            0,
+            1
+          ],
+          "Color": [
+            null,
+            null
+          ],
+          "x-ms-optionsetmetadataid": "168156a1-55f4-f111-bcd0-7c1e520e2b9b",
+          "x-ms-isGlobal": false,
+          "x-ms-optionsetdisplayname": "Is Compliance Observer",
+          "x-ms-optionSetType": "Boolean"
+        },
+        "iar_iscomplianceobservername": {
+          "type": "string",
+          "title": "iar_iscomplianceobservername",
+          "x-ms-dataverse-attribute": "iar_iscomplianceobservername",
+          "x-ms-dataverse-type": "VirtualType",
+          "x-ms-schema-name": "iar_iscomplianceobserverName",
+          "x-ms-dataverse-attribute-of": "iar_iscomplianceobserver",
+          "x-ms-read-only": true
         },
         "iar_isdelegated": {
           "type": "string",
@@ -211,17 +234,7 @@
           "x-ms-schema-name": "iar_SecondaryOwnerName",
           "x-ms-dataverse-attribute-of": "iar_secondaryowner",
           "x-ms-read-only": true,
-          "maxLength": 200
-        },
-        "iar_secondaryowneryominame": {
-          "type": "string",
-          "title": "iar_secondaryowneryominame",
-          "x-ms-dataverse-attribute": "iar_secondaryowneryominame",
-          "x-ms-dataverse-type": "StringType",
-          "x-ms-schema-name": "iar_SecondaryOwnerYomiName",
-          "x-ms-dataverse-attribute-of": "iar_secondaryowner",
-          "x-ms-read-only": true,
-          "maxLength": 200
+          "maxLength": 100
         },
         "importsequencenumber": {
           "type": "string",
@@ -484,6 +497,7 @@
         "createdbyyominame",
         "createdonbehalfbyyominame",
         "iar_iboid",
+        "iar_iscomplianceobserver",
         "iar_issuebusinessownersid",
         "iar_issueid",
         "iar_secondaryowner",

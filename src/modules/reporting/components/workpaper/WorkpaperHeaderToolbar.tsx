@@ -484,6 +484,10 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                   issue.accountableContact ||
                   issue.businessContactName
                 );
+                const hasComplianceObserver = Boolean(
+                  issue.complianceObserverId ||
+                  issue.complianceObserverName
+                );
                 const hasAgreedRemediationDate = Boolean(
                   issue.agreedRemediationDate ||
                   issue.remediationTargetDate
@@ -493,14 +497,15 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
 
                 // If Business Response NOT yet provided -> Manager's action is "Submit to Business" (Gate 2)
                 if (!hasBusinessResponse) {
-                  const canSubmitToBusiness = hasPrimaryBusinessOwner && hasAgreedRemediationDate;
+                  const canSubmitToBusiness =
+                    hasPrimaryBusinessOwner && hasComplianceObserver && hasAgreedRemediationDate;
                   return (
                     <WorkflowSubmitButton
                       label="Submit to Business"
                       disabled={!canSubmitToBusiness}
                       title={
                         !canSubmitToBusiness
-                          ? 'Accountable Contact and Agreed Remediation Date must be populated before submitting to Business.'
+                          ? 'Accountable Contact, Compliance Observer, and Agreed Remediation Date must be populated before submitting to Business.'
                           : 'Submit finding to Business Contact for management response'
                       }
                       onClickDirect={() => onAdvanceWorkflow('Pending Business Manager')}
@@ -518,7 +523,10 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
 
                 // If Business Response IS provided (direct or on-behalf) -> Manager's action is "Submit Issue" (Gate 3)
                 const hasOtherGate3Fields =
-                  hasPrimaryBusinessOwner && hasAgreedRemediationDate && hasBusinessResponse;
+                  hasPrimaryBusinessOwner &&
+                  hasComplianceObserver &&
+                  hasAgreedRemediationDate &&
+                  hasBusinessResponse;
                 const canSubmitToDirector = hasOtherGate3Fields && hasCriticality;
                 return (
                   <WorkflowSubmitButton
@@ -529,8 +537,8 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                         ? isCriticalityTbd && hasOtherGate3Fields
                           ? TBD_RATING_SUBMISSION_ERROR
                           : isCriticalityTbd
-                            ? `${TBD_RATING_SUBMISSION_ERROR} Also ensure Accountable Contact, Agreed Remediation Date, and Business Management Response are filled.`
-                            : 'Rating, Accountable Contact, Agreed Remediation Date, and Business Management Response are mandatory before submitting to Director.'
+                            ? `${TBD_RATING_SUBMISSION_ERROR} Also ensure Accountable Contact, Compliance Observer, Agreed Remediation Date, and Business Management Response are filled.`
+                            : 'Rating, Accountable Contact, Compliance Observer, Agreed Remediation Date, and Business Management Response are mandatory before submitting to Director.'
                         : 'Submit cleared finding for Manager Review Completion & Director clearance'
                     }
                     onClickDirect={() => onAdvanceWorkflow('Ready for Director Submission' as any)}

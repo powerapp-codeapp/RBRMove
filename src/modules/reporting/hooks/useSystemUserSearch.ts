@@ -272,3 +272,53 @@ export function useSystemUserSearch({
     handleLoadMoreUsers,
   };
 }
+
+export interface ContactDropdownSearchBundle {
+  systemUsers: SystemUserOption[];
+  isUsersLoading: boolean;
+  isLoadingMoreUsers: boolean;
+  hasMoreUsers: boolean;
+  handleSearchUsers: (query: string, reason?: string) => void;
+  handleLoadMoreUsers: () => Promise<void>;
+}
+
+/**
+ * Provides three fully isolated `useSystemUserSearch` instances (Accountable Contact,
+ * Supporting Contacts, and Compliance Observer) so typing/selecting in one dropdown
+ * never filters or replaces options in the other two dropdowns.
+ */
+export function useSplitContactSearches(params: {
+  enabled?: boolean;
+  accountableSeedUsers?: UseSystemUserSearchOptions['seedUsers'];
+  accountableSelectedIds?: string[];
+  supportingSeedUsers?: UseSystemUserSearchOptions['seedUsers'];
+  supportingSelectedIds?: string[];
+  observerSeedUsers?: UseSystemUserSearchOptions['seedUsers'];
+  observerSelectedIds?: string[];
+}): {
+  accountableSearch: ContactDropdownSearchBundle;
+  supportingSearch: ContactDropdownSearchBundle;
+  observerSearch: ContactDropdownSearchBundle;
+} {
+  const accountableSearch = useSystemUserSearch({
+    enabled: params.enabled,
+    seedUsers: params.accountableSeedUsers,
+    selectedIds: params.accountableSelectedIds,
+  });
+  const supportingSearch = useSystemUserSearch({
+    enabled: params.enabled,
+    seedUsers: params.supportingSeedUsers,
+    selectedIds: params.supportingSelectedIds,
+  });
+  const observerSearch = useSystemUserSearch({
+    enabled: params.enabled,
+    seedUsers: params.observerSeedUsers,
+    selectedIds: params.observerSelectedIds,
+  });
+
+  return {
+    accountableSearch,
+    supportingSearch,
+    observerSearch,
+  };
+}

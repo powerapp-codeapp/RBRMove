@@ -98,6 +98,8 @@ export const AuditReportPreviewPane: React.FC<AuditReportPreviewPaneProps> = ({
             minHeight: '840px',
             display: 'flex',
             flexDirection: 'column',
+            minWidth: 0,
+            overflowWrap: 'anywhere',
           }}
         >
           {/* Brand & Auditable Entity Header */}
@@ -106,7 +108,7 @@ export const AuditReportPreviewPane: React.FC<AuditReportPreviewPaneProps> = ({
           />
 
           {/* Render Selected Issue or All Active (Non-Excluded) Issues in Sequence */}
-          <div style={{ flex: 1 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
             {issues.length === 0 ? (
               <div style={{ padding: '60px 20px', textAlign: 'center', color: '#64748B' }}>
                 <FileText

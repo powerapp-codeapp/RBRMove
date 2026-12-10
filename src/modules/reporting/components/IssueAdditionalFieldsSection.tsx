@@ -9,6 +9,7 @@ import {
 } from '../../../components/shared';
 import { SharedRichTextInput } from '../../../components/shared/inputs/SharedRichTextInput';
 import type { CriticalityLevel } from '../../../types/dataverse.types';
+import type { ContactDropdownSearchBundle } from '../hooks/useSystemUserSearch';
 
 export interface IssueAdditionalFieldsState {
   // Additional Fields
@@ -21,6 +22,9 @@ export interface IssueAdditionalFieldsState {
 
   supportingContacts: string[];
   setSupportingContacts: (v: string[]) => void;
+
+  complianceObserver: string;
+  setComplianceObserver: (v: string) => void;
 
   reasonToAddManagementResponse: string;
   setReasonToAddManagementResponse: (v: string) => void;
@@ -116,6 +120,9 @@ export interface IssueAdditionalFieldsState {
   hasMoreUsers?: boolean;
   onSearchUsers?: (query: string, reason?: string) => void;
   onLoadMoreUsers?: () => void;
+  accountableSearch?: ContactDropdownSearchBundle;
+  supportingSearch?: ContactDropdownSearchBundle;
+  observerSearch?: ContactDropdownSearchBundle;
 }
 
 export interface IssueAdditionalFieldsSectionProps {
@@ -127,9 +134,25 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
   state,
   isNested = false,
 }) => {
+  const fallbackSearch = {
+    systemUsers: state.systemUsers,
+    isUsersLoading: state.isUsersLoading,
+    isLoadingMoreUsers: state.isLoadingMoreUsers,
+    hasMoreUsers: state.hasMoreUsers,
+    handleSearchUsers: state.onSearchUsers,
+    handleLoadMoreUsers: state.onLoadMoreUsers,
+  };
+  const accSearch = state.accountableSearch || fallbackSearch;
+  const supSearch = state.supportingSearch || fallbackSearch;
+  const obsSearch = state.observerSearch || fallbackSearch;
+
   const selectedAccountableContact = React.useMemo(() => {
-    return state.systemUsers.find((u) => u.value === state.accountableContact) || null;
-  }, [state.systemUsers, state.accountableContact]);
+    return accSearch.systemUsers.find((u) => u.value === state.accountableContact) || null;
+  }, [accSearch.systemUsers, state.accountableContact]);
+
+  const selectedComplianceObserver = React.useMemo(() => {
+    return obsSearch.systemUsers.find((u) => u.value === state.complianceObserver) || null;
+  }, [obsSearch.systemUsers, state.complianceObserver]);
 
   return (
     <div
@@ -158,13 +181,13 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
         label="Accountable contact"
         value={selectedAccountableContact}
         onChange={(option) => state.setAccountableContact(option?.value || '')}
-        onInputChange={(val, reason) => state.onSearchUsers?.(val, reason)}
-        loading={state.isUsersLoading}
+        onInputChange={(val, reason) => accSearch.handleSearchUsers?.(val, reason)}
+        loading={accSearch.isUsersLoading}
         loadingText="Searching contacts..."
-        hasMore={state.hasMoreUsers}
-        isLoadingMore={state.isLoadingMoreUsers}
-        onLoadMore={state.onLoadMoreUsers}
-        options={state.systemUsers}
+        hasMore={accSearch.hasMoreUsers}
+        isLoadingMore={accSearch.isLoadingMoreUsers}
+        onLoadMore={accSearch.handleLoadMoreUsers}
+        options={accSearch.systemUsers}
         getOptionLabel={(option) => option.label || ''}
         isOptionEqualToValue={(option, val) => option.value === val.value}
         placeholder="Search by name or email..."
@@ -175,14 +198,31 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
         label="Supporting Contact(s)"
         value={state.supportingContacts}
         onChange={(vals) => state.setSupportingContacts(vals)}
-        onInputChange={(val, reason) => state.onSearchUsers?.(val, reason)}
-        loading={state.isUsersLoading}
+        onInputChange={(val, reason) => supSearch.handleSearchUsers?.(val, reason)}
+        loading={supSearch.isUsersLoading}
         loadingText="Searching contacts..."
-        hasMore={state.hasMoreUsers}
-        isLoadingMore={state.isLoadingMoreUsers}
-        onLoadMore={state.onLoadMoreUsers}
-        options={state.systemUsers}
+        hasMore={supSearch.hasMoreUsers}
+        isLoadingMore={supSearch.isLoadingMoreUsers}
+        onLoadMore={supSearch.handleLoadMoreUsers}
+        options={supSearch.systemUsers}
         placeholder="Search Supporting Contact(s) by name or email..."
+      />
+
+      {/* 3b. Compliance Observer */}
+      <SharedAutocomplete
+        label="Compliance Observer"
+        value={selectedComplianceObserver}
+        onChange={(option) => state.setComplianceObserver(option?.value || '')}
+        onInputChange={(val, reason) => obsSearch.handleSearchUsers?.(val, reason)}
+        loading={obsSearch.isUsersLoading}
+        loadingText="Searching contacts..."
+        hasMore={obsSearch.hasMoreUsers}
+        isLoadingMore={obsSearch.isLoadingMoreUsers}
+        onLoadMore={obsSearch.handleLoadMoreUsers}
+        options={obsSearch.systemUsers}
+        getOptionLabel={(option) => option.label || ''}
+        isOptionEqualToValue={(option, val) => option.value === val.value}
+        placeholder="Search Compliance Observer by name or email..."
       />
 
       {/* 4. On-Behalf Management Response (hidden for Staff role; opens shared dialog) */}

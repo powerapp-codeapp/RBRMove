@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useRef, useState } from 'react';
 import Autocomplete from '@mui/material/Autocomplete';
 import type { AutocompleteProps, AutocompleteRenderInputParams } from '@mui/material/Autocomplete';
 import Checkbox from '@mui/material/Checkbox';
@@ -86,6 +86,8 @@ export function SharedMultiSelect<T extends string | number>({
   const generatedId = useId();
   const selectId = externalId || `multiselect-${generatedId}`;
   const helperId = `${selectId}-helper`;
+  const [isPopupOpen, setIsPopupOpen] = useState(false);
+  const inputDomRef = useRef<HTMLInputElement | null>(null);
 
   const selectedOptions = options.filter((opt) => value?.includes(opt.value));
 
@@ -132,6 +134,14 @@ export function SharedMultiSelect<T extends string | number>({
         <Autocomplete<SelectOption<T>, true, false, false>
           multiple
           id={selectId}
+          open={disabled || readOnly ? false : isPopupOpen}
+          onOpen={() => {
+            if (!disabled && !readOnly) setIsPopupOpen(true);
+          }}
+          onClose={() => {
+            setIsPopupOpen(false);
+          }}
+          openOnFocus={!disabled && !readOnly}
           options={options}
           value={selectedOptions}
           inputValue={inputValue}
@@ -230,11 +240,23 @@ export function SharedMultiSelect<T extends string | number>({
           }}
           renderInput={(params: AutocompleteRenderInputParams) => {
             const { ref, startAdornment, endAdornment } = params.slotProps.input;
-            const htmlInputProps = params.slotProps.htmlInput;
+            const htmlInputProps = params.slotProps.htmlInput as React.InputHTMLAttributes<HTMLInputElement> & {
+              ref?: React.Ref<HTMLInputElement>;
+            };
 
             return (
               <div
                 ref={ref}
+                onMouseDown={(e) => {
+                  const target = e.target as HTMLElement;
+                  if (target.closest('.MuiChip-deleteIcon, .MuiChip-root svg, .MuiAutocomplete-endAdornment, button')) return;
+                  if (!disabled && !readOnly) {
+                    setIsPopupOpen(true);
+                    if (document.activeElement !== inputDomRef.current) {
+                      requestAnimationFrame(() => inputDomRef.current?.focus());
+                    }
+                  }
+                }}
                 style={{
                   width: '100%',
                   display: 'flex',
@@ -243,6 +265,7 @@ export function SharedMultiSelect<T extends string | number>({
                   padding: '2px 8px',
                   boxSizing: 'border-box',
                   minHeight: size === 'small' ? '34px' : '38px',
+                  cursor: disabled ? 'not-allowed' : 'pointer',
                 }}
               >
                 {/* Chip tags and search text input area */}
@@ -259,6 +282,12 @@ export function SharedMultiSelect<T extends string | number>({
                   {startAdornment}
                   <input
                     {...htmlInputProps}
+                    ref={(node) => {
+                      inputDomRef.current = node;
+                      const extRef = htmlInputProps?.ref;
+                      if (typeof extRef === 'function') extRef(node);
+                      else if (extRef && typeof extRef === 'object') (extRef as any).current = node;
+                    }}
                     placeholder={selectedOptions.length === 0 ? placeholder : ''}
                     className="grow bg-transparent text-sm text-slate-800 placeholder:text-slate-400 outline-none font-normal"
                     style={{

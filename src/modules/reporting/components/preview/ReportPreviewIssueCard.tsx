@@ -15,12 +15,31 @@ const renderPreviewBody = (raw?: string | null, fallbackText = '—') => {
     return (
       <div
         className="iar-rich-text-content"
-        style={{ color: '#000000', lineHeight: '1.4' }}
+        style={{
+          color: '#000000',
+          lineHeight: '1.4',
+          overflowWrap: 'anywhere',
+          wordBreak: 'break-word',
+          minWidth: 0,
+        }}
         dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(val) }}
       />
     );
   }
-  return <div style={{ color: '#000000', lineHeight: '1.4', whiteSpace: 'pre-wrap' }}>{val}</div>;
+  return (
+    <div
+      style={{
+        color: '#000000',
+        lineHeight: '1.4',
+        whiteSpace: 'pre-wrap',
+        overflowWrap: 'anywhere',
+        wordBreak: 'break-word',
+        minWidth: 0,
+      }}
+    >
+      {val}
+    </div>
+  );
 };
 
 const formatPreviewDate = (raw?: string | null): string => {
@@ -52,7 +71,7 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
     item.issueNarrative !== undefined || item.description !== undefined
       ? item.issueNarrative || item.description || item.issue || ''
       : item.originalIssue || item.issue || '';
-  const parsedViolations = parseDescriptionWithViolations(narrative);
+  const parsedViolations = parseDescriptionWithViolations(narrative, item.nonComplianceReferences);
 
   const resolvedFunction = item.accountableFunction || '—';
 
@@ -67,8 +86,9 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
   );
 
   return (
-    <div key={item.id} style={{ display: 'flex', flexDirection: 'column', marginBottom: '22px' }}>
+    <div key={item.id} style={{ display: 'flex', flexDirection: 'column', marginBottom: '22px', minWidth: 0 }}>
       <table
+        className="iar-report-preview-table"
         style={{
           width: '100%',
           borderCollapse: 'collapse',
@@ -215,9 +235,11 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
               </div>
               {parsedViolations && parsedViolations.hasViolations ? (
                 <div style={{ color: '#000000', lineHeight: '1.4' }}>
-                  <div style={{ marginBottom: '8px' }}>
-                    {renderPreviewBody(parsedViolations.mainText)}
-                  </div>
+                  {parsedViolations.mainText && (
+                    <div style={{ marginBottom: '8px' }}>
+                      {renderPreviewBody(parsedViolations.mainText, '')}
+                    </div>
+                  )}
                   <div style={{ fontWeight: 700, fontSize: '10.5px', marginBottom: '2px' }}>
                     Violation Reference
                   </div>
@@ -226,9 +248,9 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
                       {parsedViolations.subTitle}
                     </div>
                   )}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '10px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '10px', minWidth: 0 }}>
                     {parsedViolations.items.map((vItem, vIdx) => (
-                      <div key={vIdx}>
+                      <div key={vIdx} style={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
                         <span>{vItem.number}. </span>
                         <span style={{ color: '#1D4ED8', textDecoration: 'underline', fontWeight: 600 }}>
                           {vItem.linkText}

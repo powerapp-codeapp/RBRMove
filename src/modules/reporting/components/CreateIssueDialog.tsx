@@ -34,7 +34,7 @@ import {
   DEFAULT_AI_FORMATTING_OPTIONS,
 } from '../../../services/dataverseReportingService';
 import type { QualityGuidelinesPayload } from '../data/mockGuidelinesData';
-import { useSystemUserSearch } from '../hooks/useSystemUserSearch';
+import { useSplitContactSearches } from '../hooks/useSystemUserSearch';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
 
 // Subcomponents
@@ -189,27 +189,32 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   // Governance & Contacts
   const [primaryBusinessOwner, setPrimaryBusinessOwner] = useState<string>('');
   const [secondaryBusinessOwners, setSecondaryBusinessOwners] = useState<string[]>([]);
+  const [complianceObserver, setComplianceObserver] = useState<string>('');
   const [reasonToAddManagementResponse, setReasonToAddManagementResponse] = useState<string>('');
   const [accountableFunction, setAccountableFunction] = useState<string>('');
 
-  const selectedContactIds = useMemo(() => {
-    const ids: string[] = [];
-    if (primaryBusinessOwner) ids.push(primaryBusinessOwner);
-    if (secondaryBusinessOwners.length > 0) ids.push(...secondaryBusinessOwners);
-    return ids;
-  }, [primaryBusinessOwner, secondaryBusinessOwners]);
+  const accountableSelectedIds = useMemo(
+    () => (primaryBusinessOwner ? [primaryBusinessOwner] : []),
+    [primaryBusinessOwner]
+  );
+  const observerSelectedIds = useMemo(
+    () => (complianceObserver ? [complianceObserver] : []),
+    [complianceObserver]
+  );
 
-  const {
-    systemUsers,
-    isUsersLoading,
-    isLoadingMoreUsers,
-    hasMoreUsers,
-    handleSearchUsers,
-    handleLoadMoreUsers,
-  } = useSystemUserSearch({
+  const { accountableSearch, supportingSearch, observerSearch } = useSplitContactSearches({
     enabled: open,
-    selectedIds: selectedContactIds,
+    accountableSelectedIds,
+    supportingSelectedIds: secondaryBusinessOwners,
+    observerSelectedIds,
   });
+
+  const systemUsers = accountableSearch.systemUsers;
+  const isUsersLoading = accountableSearch.isUsersLoading;
+  const isLoadingMoreUsers = accountableSearch.isLoadingMoreUsers;
+  const hasMoreUsers = accountableSearch.hasMoreUsers;
+  const handleSearchUsers = accountableSearch.handleSearchUsers;
+  const handleLoadMoreUsers = accountableSearch.handleLoadMoreUsers;
 
   // Classifications & Taxonomies
   const [criticality, setCriticality] = useState<CriticalityLevel>('' as CriticalityLevel);
@@ -1191,6 +1196,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     if (baseRole === 'manager' && !hasBizResponse) {
       const missing: string[] = [];
       if (!primaryBusinessOwner) missing.push('Accountable contact');
+      if (!complianceObserver) missing.push('Compliance Observer');
       if (!initialAgreedRemediationDate) missing.push('Initial agreed remediation date');
       if (missing.length > 0) {
         setIsAdditionalOpen(true);
@@ -1205,6 +1211,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       const ratingIsTbd = isTbdRating(criticality);
       if (!isValidSubmissionRating(criticality) && !ratingIsTbd) missing.push('Rating');
       if (!primaryBusinessOwner) missing.push('Accountable contact');
+      if (!complianceObserver) missing.push('Compliance Observer');
       if (!initialAgreedRemediationDate) missing.push('Initial agreed remediation date');
       if (!reasonToAddManagementResponse.trim()) missing.push('Reason to add Management Response');
       if (ratingIsTbd || missing.length > 0) {
@@ -1384,9 +1391,13 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         secondaryBusinessOwnerIds: secondaryBusinessOwners.length > 0 ? secondaryBusinessOwners : undefined,
         secondaryBusinessOwnerNames: secondaryBusinessOwners.length > 0
           ? secondaryBusinessOwners
-              .map((id) => systemUsers.find((u) => u.value === id)?.label || id)
+              .map((id) => supportingSearch.systemUsers.find((u) => u.value === id)?.label || id)
               .filter(Boolean)
               .join(', ')
+          : undefined,
+        complianceObserverId: complianceObserver || undefined,
+        complianceObserverName: complianceObserver
+          ? (observerSearch.systemUsers.find((u) => u.value === complianceObserver)?.label || undefined)
           : undefined,
         businessContactName: primaryOwnerObj?.label || undefined,
         accountableContact: primaryOwnerObj?.label || undefined,
@@ -1475,6 +1486,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     setBizAttachment('');
     setBizAttachmentFile(null);
     setSecondaryBusinessOwners([]);
+    setComplianceObserver('');
     onClose();
   };
 
@@ -1491,6 +1503,9 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
 
     supportingContacts: secondaryBusinessOwners,
     setSupportingContacts: setSecondaryBusinessOwners,
+
+    complianceObserver,
+    setComplianceObserver,
 
     reasonToAddManagementResponse,
     setReasonToAddManagementResponse,
@@ -1584,6 +1599,9 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     hasMoreUsers,
     onSearchUsers: handleSearchUsers,
     onLoadMoreUsers: handleLoadMoreUsers,
+    accountableSearch,
+    supportingSearch,
+    observerSearch,
   };
 
   // ===========================================================================

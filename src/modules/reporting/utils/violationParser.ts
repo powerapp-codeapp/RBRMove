@@ -1,4 +1,4 @@
-// Standard IAPP violation parser matching official Johnson & Johnson specification
+import { parseReferenceItems } from '../../../utils/referenceUtils';
 
 export interface ViolationItem {
   number: string;
@@ -14,55 +14,38 @@ export interface ParsedViolations {
   items: ViolationItem[];
 }
 
-export const DEFAULT_IAPP_VIOLATIONS: ViolationItem[] = [
-  {
-    number: '1',
-    linkText: 'S-15 Section No. [2]',
-    title: 'Security Assessment for COTS Systems/Applications',
-    detail: 'Security assessment not completed for the environment',
-  },
-  {
-    number: '2',
-    linkText: 'S-15 Section No. [11]',
-    title: 'ISRM Approval Prior to Production',
-    detail: 'ISRM approval lacking due to missing assessment',
-  },
-  {
-    number: '3',
-    linkText: 'S-15 Section No. [4.18]',
-    title: 'Periodic Application Architecture/Code/Config Assessment',
-    detail: 'No periodic assessment of architecture, code, configuration',
-  },
-];
+/**
+ * Combines finding condition narrative (`rawText`) with actual `nonComplianceReferences`
+ * from the issue so Pane 3 preview and PDF export strictly reflect real references.
+ * Returns `hasViolations: false` with empty items when the issue has no references.
+ */
+export function parseDescriptionWithViolations(
+  rawText: string = '',
+  nonComplianceReferences?: string | any[]
+): ParsedViolations {
+  const mainText = rawText && rawText.includes('Violation Reference')
+    ? rawText.split('Violation Reference')[0].trim()
+    : rawText || '';
 
-export const DEFAULT_IAPP_SUBTITLE = 'Non-Compliant with some of the sections of IAPP:';
-
-export function parseDescriptionWithViolations(rawText: string = ''): ParsedViolations {
-  if (!rawText) {
+  const refItems = parseReferenceItems(nonComplianceReferences);
+  if (refItems.length === 0) {
     return {
-      mainText: '',
+      mainText,
       hasViolations: false,
       subTitle: '',
       items: [],
     };
   }
 
-  // Check if text already contains "Violation Reference"
-  if (rawText.includes('Violation Reference')) {
-    const parts = rawText.split('Violation Reference');
-    const mainText = parts[0].trim();
-    return {
-      mainText,
-      hasViolations: true,
-      subTitle: DEFAULT_IAPP_SUBTITLE,
-      items: DEFAULT_IAPP_VIOLATIONS,
-    };
-  }
-
   return {
-    mainText: rawText,
+    mainText,
     hasViolations: true,
-    subTitle: DEFAULT_IAPP_SUBTITLE,
-    items: DEFAULT_IAPP_VIOLATIONS,
+    subTitle: '',
+    items: refItems.map((ref, idx) => ({
+      number: String(idx + 1),
+      linkText: ref.framework_name || 'Reference',
+      title: ref.violated_section_clause || '',
+      detail: ref.reason || '',
+    })),
   };
 }

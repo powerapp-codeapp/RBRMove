@@ -17,6 +17,7 @@ export interface Iar_issuebusinessownersesBase {
   "iar_DelegatedBy@odata.bind"?: string;
   iar_delegateddatetime?: string;
   iar_iboid: string;
+  iar_iscomplianceobserver: boolean;
   iar_isdelegated?: boolean;
   iar_issuebusinessownersid: string;
   "iar_IssueID@odata.bind": string;
@@ -31,6 +32,7 @@ export interface Iar_issuebusinessownersesBase {
 
 export interface Iar_issuebusinessownerses extends Iar_issuebusinessownersesBase {
   createdon?: string;
+  iar_iscomplianceobservername?: string;
   iar_isdelegatedname?: string;
   modifiedon?: string;
   ownerid: string;

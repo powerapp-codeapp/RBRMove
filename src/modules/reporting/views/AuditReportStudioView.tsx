@@ -403,9 +403,14 @@ export const AuditReportStudioView: React.FC = () => {
       })
       .catch(() => { });
 
-    // 3. Flush pending edits when navigating away from the browser tab; only re-fetch on return if no unsaved/in-flight edits exist
+    // 3. Flush pending edits when navigating away from the screen / browser tab; only re-fetch on return if no unsaved/in-flight edits exist
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden' && pendingIssueUpdateRef.current) {
+        void flushPendingIssueSaveRef.current();
+      }
+    };
+    const handlePageHide = () => {
+      if (pendingIssueUpdateRef.current) {
         void flushPendingIssueSaveRef.current();
       }
     };
@@ -416,7 +421,7 @@ export const AuditReportStudioView: React.FC = () => {
     };
     const handleFocus = async () => {
       if (pendingIssueUpdateRef.current) {
-        await flushPendingIssueSaveRef.current();
+        await flushPendingIssueSaveRef.current().catch(() => { });
         return;
       }
       if (inFlightSavePromiseRef.current) {
@@ -428,14 +433,17 @@ export const AuditReportStudioView: React.FC = () => {
         return;
       }
       if (Date.now() - lastRefreshAtRef.current < 5000) return;
+      if (pendingIssueUpdateRef.current || inFlightSavePromiseRef.current) return;
       refreshIssuesFromDataverse(engId, activeEngagementRef.current);
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('blur', handleWindowBlur);
     window.addEventListener('focus', handleFocus);
     return () => {
       isProcCancelled = true;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('blur', handleWindowBlur);
       window.removeEventListener('focus', handleFocus);
     };
@@ -444,11 +452,14 @@ export const AuditReportStudioView: React.FC = () => {
   // Honor explicit issue deep-link or persisted route issue from EngagementContext
   useEffect(() => {
     if (contextSelectedIssueId && issues.some((i) => i.id === contextSelectedIssueId)) {
+      if (contextSelectedIssueId !== selectedIssueId && pendingIssueUpdateRef.current) {
+        void flushPendingIssueSaveRef.current().catch(() => { });
+      }
       const engId = selectedEngagementId || activeEngagement?.id || null;
       autoSelectedEngRef.current = engId;
       setSelectedIssueId(contextSelectedIssueId);
     }
-  }, [contextSelectedIssueId, issues, selectedEngagementId, activeEngagement?.id]);
+  }, [contextSelectedIssueId, selectedIssueId, issues, selectedEngagementId, activeEngagement?.id]);
 
   // Load comments & audit logs for active issue and engagement
   useEffect(() => {
@@ -553,7 +564,7 @@ export const AuditReportStudioView: React.FC = () => {
     dataverseService.syncIssueReportReferences(sequenced, engId).catch(() => { });
   };
 
-  const AUTO_SAVE_DELAY_MS = 10 * 1000; // 10 seconds
+  const AUTO_SAVE_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
   const [persistedSaveTick, setPersistedSaveTick] = useState(0);
 
   const persistPendingTarget = useCallback(
@@ -572,12 +583,19 @@ export const AuditReportStudioView: React.FC = () => {
         isAiEdit,
         throwOnError: options.throwOnError,
         actorUser: engagementActorUser,
-      }).then(() => {
-        if (normKey) {
-          persistedIssuesBaselineRef.current.set(normKey, { ...target.issue });
-        }
-        setPersistedSaveTick((t) => t + 1);
-      });
+      })
+        .then(() => {
+          if (normKey) {
+            persistedIssuesBaselineRef.current.set(normKey, { ...target.issue });
+          }
+          setPersistedSaveTick((t) => t + 1);
+        })
+        .catch((err) => {
+          if (!pendingIssueUpdateRef.current) {
+            pendingIssueUpdateRef.current = target;
+          }
+          throw err;
+        });
 
       const tracked = savePromise.finally(() => {
         if (inFlightSavePromiseRef.current === tracked) {
@@ -590,6 +608,9 @@ export const AuditReportStudioView: React.FC = () => {
     [engagementActorUser, getNormIssueKey]
   );
 
+  const persistPendingTargetRef = useRef(persistPendingTarget);
+  persistPendingTargetRef.current = persistPendingTarget;
+
   const flushPendingIssueSave = useCallback(async (overrideIssue?: Issue, includeStatus = false) => {
     if (fieldSaveTimeoutRef.current) {
       clearTimeout(fieldSaveTimeoutRef.current);
@@ -600,14 +621,26 @@ export const AuditReportStudioView: React.FC = () => {
       : pendingIssueUpdateRef.current;
     pendingIssueUpdateRef.current = null;
     if (target?.issue) {
-      await persistPendingTarget(target, {
+      await persistPendingTargetRef.current(target, {
         includeStatus,
         throwOnError: includeStatus,
       });
     }
-  }, [selectedEngagementId, activeEngagement, persistPendingTarget]);
+  }, [selectedEngagementId, activeEngagement]);
 
   flushPendingIssueSaveRef.current = () => flushPendingIssueSave();
+
+  const handleNavigateAwayFromStudio = useCallback(
+    async (targetView: 'queue' | 'executive-studio') => {
+      if (pendingIssueUpdateRef.current) {
+        await flushPendingIssueSave().catch(() => { });
+      } else if (inFlightSavePromiseRef.current) {
+        await inFlightSavePromiseRef.current.catch(() => { });
+      }
+      setActiveReportingView(targetView);
+    },
+    [flushPendingIssueSave, setActiveReportingView]
+  );
 
   // Flush any buffered edits on unmount or engagement change
   useEffect(() => {
@@ -619,10 +652,10 @@ export const AuditReportStudioView: React.FC = () => {
       const pending = pendingIssueUpdateRef.current;
       pendingIssueUpdateRef.current = null;
       if (pending?.issue) {
-        void persistPendingTarget(pending).catch(() => { });
+        void persistPendingTargetRef.current(pending).catch(() => { });
       }
     };
-  }, [selectedEngagementId, persistPendingTarget]);
+  }, [selectedEngagementId]);
 
   const handleUpdateIssue = (updated: Issue) => {
     markIssuesMutated();
@@ -653,17 +686,17 @@ export const AuditReportStudioView: React.FC = () => {
     }
 
     pendingIssueUpdateRef.current = { issue: nextUpdated, engId };
-    if (fieldSaveTimeoutRef.current) {
-      clearTimeout(fieldSaveTimeoutRef.current);
+    // Schedule 5-minute periodic auto-save from the first unsaved edit (do not reset on subsequent edits)
+    if (!fieldSaveTimeoutRef.current) {
+      fieldSaveTimeoutRef.current = setTimeout(() => {
+        fieldSaveTimeoutRef.current = null;
+        const pending = pendingIssueUpdateRef.current;
+        pendingIssueUpdateRef.current = null;
+        if (pending?.issue) {
+          void persistPendingTargetRef.current(pending).catch(() => { });
+        }
+      }, AUTO_SAVE_INTERVAL_MS);
     }
-    fieldSaveTimeoutRef.current = setTimeout(() => {
-      const pending = pendingIssueUpdateRef.current;
-      pendingIssueUpdateRef.current = null;
-      fieldSaveTimeoutRef.current = null;
-      if (pending?.issue) {
-        void persistPendingTarget(pending).catch(() => { });
-      }
-    }, AUTO_SAVE_DELAY_MS);
     if (!criticalityChanged || isIssueExcluded(updated)) {
       setIssues((prev) => {
         const next = prev.map((i) => (i.id === nextUpdated.id ? nextUpdated : i));
@@ -906,6 +939,41 @@ export const AuditReportStudioView: React.FC = () => {
     );
   }, [selectedIssue, currentUserId, currentUserEmail, currentUserName]);
 
+  const applyIssueLockPatch = useCallback(
+    (issueId: string, lockPatch: Pick<Issue, 'isLocked' | 'lockedBy' | 'lockedAt'>) => {
+      const cleanTarget = getNormIssueKey(issueId);
+      setIssues((prev) => {
+        const next = prev.map((item) =>
+          item.id === issueId || (cleanTarget && getNormIssueKey(item.id) === cleanTarget)
+            ? { ...item, ...lockPatch }
+            : item
+        );
+        if (activeEngagementRef.current) {
+          (activeEngagementRef.current as any).issuesList = next;
+        }
+        if (activeEngagement) {
+          (activeEngagement as any).issuesList = next;
+        }
+        return next;
+      });
+      if (
+        pendingIssueUpdateRef.current?.issue &&
+        (pendingIssueUpdateRef.current.issue.id === issueId ||
+          (cleanTarget && getNormIssueKey(pendingIssueUpdateRef.current.issue.id) === cleanTarget))
+      ) {
+        pendingIssueUpdateRef.current = {
+          ...pendingIssueUpdateRef.current,
+          issue: { ...pendingIssueUpdateRef.current.issue, ...lockPatch },
+        };
+      }
+      const baseline = cleanTarget ? persistedIssuesBaselineRef.current.get(cleanTarget) : undefined;
+      if (baseline) {
+        persistedIssuesBaselineRef.current.set(cleanTarget, { ...baseline, ...lockPatch });
+      }
+    },
+    [activeEngagement, getNormIssueKey]
+  );
+
   // Stale Lock Check & Eviction upon issue selection (> 1 hour old without active session)
   useEffect(() => {
     if (selectedIssue && selectedIssue.isLocked && selectedIssue.lockedAt) {
@@ -914,8 +982,7 @@ export const AuditReportStudioView: React.FC = () => {
         console.info('[AuditReportStudioView] Evicting stale lock on selected issue:', selectedIssue.id);
         const engId = selectedEngagementId || (activeEngagement as any)?.id;
         releaseIssueLock(selectedIssue.id, engId, currentUser, 'Stale lock evicted (>1 hour idle lease)').then(() => {
-          handleUpdateIssue({
-            ...selectedIssue,
+          applyIssueLockPatch(selectedIssue.id, {
             isLocked: false,
             lockedBy: null,
             lockedAt: null,
@@ -927,7 +994,7 @@ export const AuditReportStudioView: React.FC = () => {
         });
       }
     }
-  }, [selectedIssue?.id, selectedIssue?.isLocked, selectedIssue?.lockedAt]);
+  }, [selectedIssue?.id, selectedIssue?.isLocked, selectedIssue?.lockedAt, applyIssueLockPatch]);
 
   // Release lock on navigation away (switching issues)
   const prevIssueIdRef = useRef<string | null>(null);
@@ -952,9 +1019,12 @@ export const AuditReportStudioView: React.FC = () => {
     prevIssueIdRef.current = selectedIssue?.id || null;
   }, [selectedIssue?.id, issues, currentUserId, currentUserName, selectedEngagementId, activeEngagement, currentUser]);
 
-  // Release lock on browser tab unload or studio unmount
+  // Flush pending edits & release lock on browser tab unload or studio unmount
   useEffect(() => {
     const handleBeforeUnload = () => {
+      if (pendingIssueUpdateRef.current) {
+        void flushPendingIssueSaveRef.current();
+      }
       const activeId = prevIssueIdRef.current;
       if (activeId) {
         const engId = selectedEngagementId || (activeEngagement as any)?.id;
@@ -979,13 +1049,11 @@ export const AuditReportStudioView: React.FC = () => {
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
     try {
       const lockRes = await acquireIssueLock(issueId, engId, engagementActorUser, (activeEngagement as any)?.assignedUsers);
-      const updatedTarget: Issue = {
-        ...target,
+      applyIssueLockPatch(issueId, {
         isLocked: true,
         lockedBy: lockRes.lockedBy,
         lockedAt: lockRes.lockedAt,
-      };
-      handleUpdateIssue(updatedTarget);
+      });
     } catch (err) {
       console.warn('[AuditReportStudioView] Implicit lock acquisition failed:', err);
     }
@@ -998,13 +1066,11 @@ export const AuditReportStudioView: React.FC = () => {
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
     try {
       await releaseIssueLock(issueId, engId, currentUser, reason);
-      const updatedTarget: Issue = {
-        ...target,
+      applyIssueLockPatch(issueId, {
         isLocked: false,
         lockedBy: null,
         lockedAt: null,
-      };
-      handleUpdateIssue(updatedTarget);
+      });
     } catch (err) {
       console.warn('[AuditReportStudioView] Lock release failed:', err);
     }
@@ -1057,26 +1123,22 @@ export const AuditReportStudioView: React.FC = () => {
         currentUser,
         'Auditor unlocked'
       );
-      const updatedTarget: Issue = {
-        ...target,
+      applyIssueLockPatch(issueId, {
         isLocked: false,
         lockedBy: null,
         lockedAt: null,
-      };
-      handleUpdateIssue(updatedTarget);
+      });
       setToastMessage({
         message: `Finding #${target.reportRef || issueId} has been unlocked.`,
         severity: 'info',
       });
     } else {
       const lockRes = await acquireIssueLock(issueId, engId, engagementActorUser, (activeEngagement as any)?.assignedUsers);
-      const updatedTarget: Issue = {
-        ...target,
+      applyIssueLockPatch(issueId, {
         isLocked: true,
         lockedBy: lockRes.lockedBy,
         lockedAt: lockRes.lockedAt,
-      };
-      handleUpdateIssue(updatedTarget);
+      });
       setToastMessage({
         message: `Finding #${target.reportRef || issueId} is now locked for editing.`,
         severity: 'info',
@@ -2062,7 +2124,7 @@ export const AuditReportStudioView: React.FC = () => {
     >
       {/* Studio Header Toolbar */}
       <AuditReportHeaderToolbar
-        onBack={() => setActiveReportingView('queue')}
+        onBack={() => { void handleNavigateAwayFromStudio('queue'); }}
         engagementTitle={
           (activeEngagement as any)?.fileName ||
           (activeEngagement as any)?.engagement ||
@@ -2183,7 +2245,7 @@ export const AuditReportStudioView: React.FC = () => {
             });
           }
         }}
-        onOpenExecutiveReport={() => setActiveReportingView('executive-studio')}
+        onOpenExecutiveReport={() => { void handleNavigateAwayFromStudio('executive-studio'); }}
         onOpenWorkflowModal={() => {
           setWorkflowScope('report');
           setIsWorkflowModalOpen(true);

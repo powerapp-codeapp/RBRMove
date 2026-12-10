@@ -9,6 +9,7 @@ import {
 } from '../../../../components/shared';
 import { SharedRichTextInput } from '../../../../components/shared/inputs/SharedRichTextInput';
 import { Edit3, CheckCircle2 } from 'lucide-react';
+import type { ContactDropdownSearchBundle } from '../../hooks/useSystemUserSearch';
 
 interface WorkpaperTaxonomiesTabProps {
   issue: Issue;
@@ -30,6 +31,9 @@ interface WorkpaperTaxonomiesTabProps {
   hasMoreUsers?: boolean;
   onSearchUsers?: (query: string, reason?: string) => void;
   onLoadMoreUsers?: () => void;
+  accountableSearch?: ContactDropdownSearchBundle;
+  supportingSearch?: ContactDropdownSearchBundle;
+  observerSearch?: ContactDropdownSearchBundle;
   onFieldChange: (field: keyof Issue, value: any) => void;
   onFieldsPatch?: (patch: Partial<Issue>) => void;
   renderCommentTrigger: (fieldKey: string, fieldLabel: string) => React.ReactNode;
@@ -61,26 +65,56 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
   hasMoreUsers = false,
   onSearchUsers,
   onLoadMoreUsers,
+  accountableSearch,
+  supportingSearch,
+  observerSearch,
   onFieldChange,
   onFieldsPatch,
   renderCommentTrigger,
   canAddBizOnBehalf = true,
   onOpenBizOnBehalf,
 }) => {
+  const fallbackSearch = {
+    systemUsers,
+    isUsersLoading,
+    isLoadingMoreUsers,
+    hasMoreUsers,
+    handleSearchUsers: onSearchUsers,
+    handleLoadMoreUsers: onLoadMoreUsers,
+  };
+  const accSearch = accountableSearch || fallbackSearch;
+  const supSearch = supportingSearch || fallbackSearch;
+  const obsSearch = observerSearch || fallbackSearch;
+
   const selectedAccountableContact = React.useMemo(() => {
     const contactId = issue.primaryBusinessOwnerId || issue.businessContactId;
     if (contactId) {
-      const found = systemUsers.find((u) => u.value.toLowerCase() === contactId.toLowerCase());
+      const found = accSearch.systemUsers.find((u) => u.value.toLowerCase() === contactId.toLowerCase());
       if (found) return found;
     }
     const contactName = issue.accountableContact || issue.primaryBusinessOwnerName || issue.businessContactName;
     if (contactName) {
-      const found = systemUsers.find((u) => u.label.toLowerCase() === contactName.toLowerCase());
+      const found = accSearch.systemUsers.find((u) => u.label.toLowerCase() === contactName.toLowerCase());
       if (found) return found;
       return { value: contactId || contactName, label: contactName };
     }
     return null;
-  }, [systemUsers, issue.primaryBusinessOwnerId, issue.businessContactId, issue.accountableContact, issue.primaryBusinessOwnerName, issue.businessContactName]);
+  }, [accSearch.systemUsers, issue.primaryBusinessOwnerId, issue.businessContactId, issue.accountableContact, issue.primaryBusinessOwnerName, issue.businessContactName]);
+
+  const selectedComplianceObserver = React.useMemo(() => {
+    const observerId = issue.complianceObserverId;
+    if (observerId) {
+      const found = obsSearch.systemUsers.find((u) => u.value.toLowerCase() === observerId.toLowerCase());
+      if (found) return found;
+    }
+    const observerName = issue.complianceObserverName;
+    if (observerName) {
+      const found = obsSearch.systemUsers.find((u) => u.label.toLowerCase() === observerName.toLowerCase());
+      if (found) return found;
+      return { value: observerId || observerName, label: observerName };
+    }
+    return null;
+  }, [obsSearch.systemUsers, issue.complianceObserverId, issue.complianceObserverName]);
 
   const findingOwnerIds = React.useMemo(() => {
     if (Array.isArray(issue.findingOwners) && issue.findingOwners.length > 0) {
@@ -145,13 +179,13 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
             onFieldChange('primaryBusinessOwnerId', contactPatch.primaryBusinessOwnerId);
           }
         }}
-        onInputChange={(val, reason) => onSearchUsers?.(val, reason)}
-        loading={isUsersLoading}
+        onInputChange={(val, reason) => accSearch.handleSearchUsers?.(val, reason)}
+        loading={accSearch.isUsersLoading}
         loadingText="Searching contacts..."
-        hasMore={hasMoreUsers}
-        isLoadingMore={isLoadingMoreUsers}
-        onLoadMore={onLoadMoreUsers}
-        options={systemUsers}
+        hasMore={accSearch.hasMoreUsers}
+        isLoadingMore={accSearch.isLoadingMoreUsers}
+        onLoadMore={accSearch.handleLoadMoreUsers}
+        options={accSearch.systemUsers}
         getOptionLabel={(option) => option.label || ''}
         isOptionEqualToValue={(option, val) => option.value === val.value}
         placeholder="Search by name or email..."
@@ -163,15 +197,44 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
         label="Supporting Contact(s)"
         value={supportingContactIds}
         onChange={(vals) => onFieldChange('secondaryBusinessOwnerIds', vals)}
-        onInputChange={(val, reason) => onSearchUsers?.(val, reason)}
-        loading={isUsersLoading}
+        onInputChange={(val, reason) => supSearch.handleSearchUsers?.(val, reason)}
+        loading={supSearch.isUsersLoading}
         loadingText="Searching contacts..."
-        hasMore={hasMoreUsers}
-        isLoadingMore={isLoadingMoreUsers}
-        onLoadMore={onLoadMoreUsers}
-        options={systemUsers}
+        hasMore={supSearch.hasMoreUsers}
+        isLoadingMore={supSearch.isLoadingMoreUsers}
+        onLoadMore={supSearch.handleLoadMoreUsers}
+        options={supSearch.systemUsers}
         disabled={isFieldDisabled}
         placeholder="Search Supporting Contact(s) by name or email..."
+      />
+
+      {/* 3b. Compliance Observer */}
+      <SharedAutocomplete
+        label="Compliance Observer"
+        value={selectedComplianceObserver}
+        onChange={(option) => {
+          const observerPatch: Partial<Issue> = {
+            complianceObserverId: option?.value || '',
+            complianceObserverName: option?.label || '',
+            complianceObserverEmail: (option as any)?.email || '',
+          };
+          if (onFieldsPatch) {
+            onFieldsPatch(observerPatch);
+          } else {
+            onFieldChange('complianceObserverId', observerPatch.complianceObserverId);
+          }
+        }}
+        onInputChange={(val, reason) => obsSearch.handleSearchUsers?.(val, reason)}
+        loading={obsSearch.isUsersLoading}
+        loadingText="Searching contacts..."
+        hasMore={obsSearch.hasMoreUsers}
+        isLoadingMore={obsSearch.isLoadingMoreUsers}
+        onLoadMore={obsSearch.handleLoadMoreUsers}
+        options={obsSearch.systemUsers}
+        getOptionLabel={(option) => option.label || ''}
+        isOptionEqualToValue={(option, val) => option.value === val.value}
+        placeholder="Search Compliance Observer by name or email..."
+        disabled={isFieldDisabled}
       />
 
       {/* 4. On-Behalf Management Response Trigger Card (hidden for Staff / read-only personas) */}
