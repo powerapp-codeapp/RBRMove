@@ -1345,7 +1345,6 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
                 Iar_issuesesService.update(cleanIssId, {
                   iar_lockstatus: false,
                   iar_lockeddatetime: null as any,
-                  'iar_LockedBy@odata.bind': null as any
                 }).catch((err: any) => console.warn('[DataverseReportingService] Failed to auto-evict stale lock:', err));
               }
             }
@@ -2079,8 +2078,8 @@ export async function resolveTargetOwnerForStatusAsync(
     };
   }
 
-  // 2. Completed / Signed Off: QA Archive
-  if (s.includes('completed') || s.includes('signed off')) {
+  // 2. Completed / Signed Off: QA Archive (do NOT match 'Review Completed Manager' or 'Manager Completed')
+  if (s === 'completed' || s === 'signed off') {
     return {
       ownerName: 'QA Archive',
       ownerGuid: '',
@@ -2212,6 +2211,16 @@ async function resolveNotificationDisplayNames(
  * Creates an audit finding record in Dataverse (iar_issueses), logs the creation in iar_issuelogses,
  * and updates engagement reportstatus to 'Audit Report Inprogress' (822500001) if currently Not Started.
  */
+function assertDataverseSuccess<T = any>(res: any, opLabel: string): T {
+  if (res && typeof res === 'object' && res.success === false) {
+    const errMsg =
+      res?.error?.message ||
+      (typeof res?.error === 'string' ? res.error : `${opLabel} failed in Dataverse`);
+    throw new Error(errMsg);
+  }
+  return res;
+}
+
 function sanitizeDataverseDateTime(raw?: any): string | null {
   if (raw === undefined || raw === null) return null;
   const s = String(raw).trim();
@@ -2355,17 +2364,29 @@ export async function createDataverseIssue(
   if (input.workflowRemarks) newIssueRecord.iar_workflowremarks = input.workflowRemarks;
 
   let createdIssueResult: any = null;
-  try {
-    const res: any = await Iar_issuesesService.create(newIssueRecord);
+  if (isGuid(cleanEngId)) {
+    const res: any = assertDataverseSuccess(
+      await Iar_issuesesService.create(newIssueRecord),
+      'Iar_issuesesService.create'
+    );
     createdIssueResult = res?.data || res?.value || res;
     console.info('[DataverseReportingService] Successfully created issue in Dataverse:', createdIssueResult);
-  } catch (createErr) {
-    console.warn('[DataverseReportingService] Direct Dataverse creation failed or running standalone:', createErr);
-    createdIssueResult = {
-      iar_issuesid: `iss-${Date.now()}`,
-      iar_issueid: issueNameCode,
-      ...newIssueRecord
-    };
+  } else {
+    try {
+      const res: any = assertDataverseSuccess(
+        await Iar_issuesesService.create(newIssueRecord),
+        'Iar_issuesesService.create'
+      );
+      createdIssueResult = res?.data || res?.value || res;
+      console.info('[DataverseReportingService] Successfully created issue in Dataverse:', createdIssueResult);
+    } catch (createErr) {
+      console.warn('[DataverseReportingService] Direct Dataverse creation failed or running standalone:', createErr);
+      createdIssueResult = {
+        iar_issuesid: `iss-${Date.now()}`,
+        iar_issueid: issueNameCode,
+        ...newIssueRecord
+      };
+    }
   }
 
   const createdId = createdIssueResult?.iar_issuesid || createdIssueResult?.id;
@@ -4146,14 +4167,14 @@ export async function releaseIssueLock(
       const payload: any = {
         iar_lockstatus: false,
         iar_lockeddatetime: null,
-        'iar_LockedBy@odata.bind': null,
       };
 
-      await withTimeout(
+      const releaseRes = await withTimeout(
         Iar_issuesesService.update(cleanIssueGuid, payload),
         15000,
         'Iar_issuesesService.update(releaseLock)'
       );
+      assertDataverseSuccess(releaseRes, 'Iar_issuesesService.update(releaseLock)');
       console.info(`[DataverseReportingService] Successfully released iar_issueses lock for issue ${cleanIssueGuid}`);
     } catch (err) {
       console.warn(`[DataverseReportingService] Failed releasing lock in Dataverse table iar_issueses:`, err);
@@ -4291,33 +4312,25 @@ export async function toggleIssueFunction(
 
   // 2. Update Dataverse table iar_issueses
   if (isGuid(cleanIssueGuid)) {
-    try {
-      const payload: any = {
-        iar_function: nextFunctionCode,
-        iar_issuestatus: targetStatusCode,
-        iar_workflowremarks: remarkText,
-        iar_lockstatus: false,
-        iar_lockeddatetime: null,
-        'iar_LockedBy@odata.bind': null,
-      };
-      if (isGuid(targetOwnerGuid)) {
-        payload['iar_CurrentOwner@odata.bind'] = `/systemusers(${targetOwnerGuid})`;
-      }
-
-      await withTimeout(
-        Iar_issuesesService.update(cleanIssueGuid, payload),
-        15000,
-        'Iar_issuesesService.update(toggleIssueFunction)'
-      );
-      if (!isGuid(targetOwnerGuid)) {
-        Iar_issuesesService.update(cleanIssueGuid, {
-          'iar_CurrentOwner@odata.bind': null,
-        } as any).catch(() => {});
-      }
-      console.info(`[DataverseReportingService] Successfully updated iar_issueses iar_function=${nextFunctionCode}, iar_issuestatus=${targetStatusCode}, owner=${targetOwnerName}`);
-    } catch (err) {
-      console.warn('[DataverseReportingService] Notice updating iar_issueses for toggleIssueFunction:', err);
+    const payload: any = {
+      iar_function: nextFunctionCode,
+      iar_issuestatus: targetStatusCode,
+      iar_workflowremarks: remarkText,
+      iar_lockstatus: false,
+      iar_lockeddatetime: null,
+    };
+    if (isGuid(targetOwnerGuid)) {
+      payload['iar_CurrentOwner@odata.bind'] = `/systemusers(${targetOwnerGuid})`;
     }
+
+    const toggleRes = await withTimeout(
+      Iar_issuesesService.update(cleanIssueGuid, payload),
+      15000,
+      'Iar_issuesesService.update(toggleIssueFunction)'
+    );
+    assertDataverseSuccess(toggleRes, 'Iar_issuesesService.update(toggleIssueFunction)');
+    invalidateReportingFetchCache();
+    console.info(`[DataverseReportingService] Successfully updated iar_issueses iar_function=${nextFunctionCode}, iar_issuestatus=${targetStatusCode}, owner=${targetOwnerName}`);
 
     // 3. Log event into iar_issuelogses
     if (cleanEngGuid) {
@@ -4374,13 +4387,13 @@ export async function toggleIssueFunction(
             iar_workflowremarks: `Report unbundled: returned to Manager review following "Mark Not My Function" by ${actorName} (${actorRole})`,
             iar_lockstatus: false,
             iar_lockeddatetime: null,
-            'iar_LockedBy@odata.bind': null,
           };
-          await withTimeout(
+          const sibRes = await withTimeout(
             Iar_issuesesService.update(cleanSibGuid, sibPayload),
             10000,
             `Iar_issuesesService.update(unbundleSibling:${cleanSibGuid})`
           );
+          assertDataverseSuccess(sibRes, `Iar_issuesesService.update(unbundleSibling:${cleanSibGuid})`);
 
           if (cleanEngGuid) {
             await Iar_issuelogsesService.create({
@@ -4684,18 +4697,7 @@ export async function fetchAuditTrailLogsForEngagement(
 }
 
 export const STATUS_TEXT_TO_CODE: Record<string, number> = {
-  'Pending Staff': 822500000,
-  'Pending TC': 822500001,
-  'Pending Manager': 822500002,
-  'Manager Completed (Waiting for Other Issues)': 822500003,
-  'Ready for Director Submission': 822500004,
-  'Pending Director': 822500005,
-  'Pending Business': 822500006,
-  'Pending with Business': 822500006,
-  'Pending VP': 822500007,
-  'Completed': 822500008,
-  'Signed Off': 822500008,
-  'Excluded': 822500009,
+  ...ISSUE_STATUS_TO_DATAVERSE_CODE,
 };
 
 export function deriveTargetStatusForRole(roleStr?: string): { statusCode: number; statusText: string } {
@@ -4788,27 +4790,24 @@ export async function callBackIssue(
       // proceed if fetch fails
     }
 
-    try {
-      const payload: any = {
-        iar_issuestatus: targetInfo.statusCode,
-        iar_workflowremarks: reason || `Called back to ${targetInfo.statusText} by ${callerName}`,
-        iar_lockstatus: false,
-        iar_lockeddatetime: null,
-        'iar_LockedBy@odata.bind': null,
-      };
-      if (cleanCallerUserGuid) {
-        payload['iar_CurrentOwner@odata.bind'] = `/systemusers(${cleanCallerUserGuid})`;
-      }
-
-      await withTimeout(
-        Iar_issuesesService.update(cleanIssueGuid, payload),
-        15000,
-        'Iar_issuesesService.update(callBackIssue)'
-      );
-      console.info(`[DataverseReportingService] Successfully updated iar_issueses for Call Back (status: ${targetInfo.statusCode})`);
-    } catch (err) {
-      console.warn('[DataverseReportingService] Notice updating iar_issueses for Call Back:', err);
+    const payload: any = {
+      iar_issuestatus: targetInfo.statusCode,
+      iar_workflowremarks: reason || `Called back to ${targetInfo.statusText} by ${callerName}`,
+      iar_lockstatus: false,
+      iar_lockeddatetime: null,
+    };
+    if (cleanCallerUserGuid) {
+      payload['iar_CurrentOwner@odata.bind'] = `/systemusers(${cleanCallerUserGuid})`;
     }
+
+    const cbRes = await withTimeout(
+      Iar_issuesesService.update(cleanIssueGuid, payload),
+      15000,
+      'Iar_issuesesService.update(callBackIssue)'
+    );
+    assertDataverseSuccess(cbRes, 'Iar_issuesesService.update(callBackIssue)');
+    invalidateReportingFetchCache();
+    console.info(`[DataverseReportingService] Successfully updated iar_issueses for Call Back (status: ${targetInfo.statusCode})`);
 
     if (cleanEngGuid) {
       try {
@@ -4863,13 +4862,13 @@ export async function callBackIssue(
             iar_workflowremarks: `Report unbundled: returned to Manager review following Call Back by ${callerName} (${callerRole})`,
             iar_lockstatus: false,
             iar_lockeddatetime: null,
-            'iar_LockedBy@odata.bind': null,
           };
-          await withTimeout(
+          const sibRes = await withTimeout(
             Iar_issuesesService.update(cleanSibGuid, sibPayload),
             10000,
             `Iar_issuesesService.update(unbundleSibling:${cleanSibGuid})`
           );
+          assertDataverseSuccess(sibRes, `Iar_issuesesService.update(unbundleSibling:${cleanSibGuid})`);
 
           if (cleanEngGuid) {
             await Iar_issuelogsesService.create({
@@ -5035,27 +5034,24 @@ export async function sendToPeer(
       // proceed if fetch fails
     }
 
-    try {
-      const payload: any = {
-        iar_issuestatus: targetInfo.statusCode,
-        iar_workflowremarks: remarks || `Handed over to ${recipientName} (${targetInfo.statusText})`,
-        iar_lockstatus: false,
-        iar_lockeddatetime: null,
-        'iar_LockedBy@odata.bind': null,
-      };
-      if (cleanRecipientGuid) {
-        payload['iar_CurrentOwner@odata.bind'] = `/systemusers(${cleanRecipientGuid})`;
-      }
-
-      await withTimeout(
-        Iar_issuesesService.update(cleanIssueGuid, payload),
-        15000,
-        'Iar_issuesesService.update(sendToPeer)'
-      );
-      console.info(`[DataverseReportingService] Successfully updated iar_issueses for Send To (status: ${targetInfo.statusCode}, owner: ${cleanRecipientGuid})`);
-    } catch (err) {
-      console.warn('[DataverseReportingService] Notice updating iar_issueses for Send To:', err);
+    const payload: any = {
+      iar_issuestatus: targetInfo.statusCode,
+      iar_workflowremarks: remarks || `Handed over to ${recipientName} (${targetInfo.statusText})`,
+      iar_lockstatus: false,
+      iar_lockeddatetime: null,
+    };
+    if (cleanRecipientGuid) {
+      payload['iar_CurrentOwner@odata.bind'] = `/systemusers(${cleanRecipientGuid})`;
     }
+
+    const sendRes = await withTimeout(
+      Iar_issuesesService.update(cleanIssueGuid, payload),
+      15000,
+      'Iar_issuesesService.update(sendToPeer)'
+    );
+    assertDataverseSuccess(sendRes, 'Iar_issuesesService.update(sendToPeer)');
+    invalidateReportingFetchCache();
+    console.info(`[DataverseReportingService] Successfully updated iar_issueses for Send To (status: ${targetInfo.statusCode}, owner: ${cleanRecipientGuid})`);
 
     if (cleanEngGuid) {
       try {
@@ -5110,13 +5106,13 @@ export async function sendToPeer(
             iar_workflowremarks: `Report unbundled: returned to Manager review following handover by ${senderName} (${senderRole})`,
             iar_lockstatus: false,
             iar_lockeddatetime: null,
-            'iar_LockedBy@odata.bind': null,
           };
-          await withTimeout(
+          const sibRes = await withTimeout(
             Iar_issuesesService.update(cleanSibGuid, sibPayload),
             10000,
             `Iar_issuesesService.update(sendToUnbundleSibling:${cleanSibGuid})`
           );
+          assertDataverseSuccess(sibRes, `Iar_issuesesService.update(sendToUnbundleSibling:${cleanSibGuid})`);
 
           if (cleanEngGuid) {
             await Iar_issuelogsesService.create({
@@ -5266,29 +5262,25 @@ export async function excludeIssue(
       // ignore
     }
 
-    try {
-      const payload: any = {
-        iar_issuestatus: 822500009, // Excluded
-        iar_workflowremarks: `[EXCLUDED_FROM:${previousStatus}] ${reason || 'Excluded from report'}`,
-        iar_reportreference: null,
-        iar_lockstatus: false,
-        iar_lockeddatetime: null,
-        'iar_LockedBy@odata.bind': null,
-      };
-      if (newReportRef !== undefined && newReportRef > 0) {
-        payload.iar_reportreference = newReportRef;
-      }
-
-      await withTimeout(
-        Iar_issuesesService.update(cleanIssueGuid, payload),
-        15000,
-        'Iar_issuesesService.update(excludeIssue)'
-      );
-      invalidateReportingFetchCache();
-      console.info(`[DataverseReportingService] Successfully updated iar_issueses for Exclude (status: 822500009)`);
-    } catch (err) {
-      console.warn('[DataverseReportingService] Notice updating iar_issueses for Exclude:', err);
+    const payload: any = {
+      iar_issuestatus: 822500009, // Excluded
+      iar_workflowremarks: `[EXCLUDED_FROM:${previousStatus}] ${reason || 'Excluded from report'}`,
+      iar_reportreference: null,
+      iar_lockstatus: false,
+      iar_lockeddatetime: null,
+    };
+    if (newReportRef !== undefined && newReportRef > 0) {
+      payload.iar_reportreference = newReportRef;
     }
+
+    const exclRes = await withTimeout(
+      Iar_issuesesService.update(cleanIssueGuid, payload),
+      15000,
+      'Iar_issuesesService.update(excludeIssue)'
+    );
+    assertDataverseSuccess(exclRes, 'Iar_issuesesService.update(excludeIssue)');
+    invalidateReportingFetchCache();
+    console.info(`[DataverseReportingService] Successfully updated iar_issueses for Exclude (status: 822500009)`);
 
     try {
       const excludeLogPayload: any = {
@@ -5396,33 +5388,29 @@ export async function includeIssue(
       }
     }
 
-    try {
-      const payload: any = {
-        iar_issuestatus: targetInfo.statusCode,
-        iar_workflowremarks: reason || `Re-included in audit report by ${actorName} (${targetInfo.statusText})`,
-        iar_lockstatus: false,
-        iar_lockeddatetime: null,
-        'iar_LockedBy@odata.bind': null,
-      };
-      if (newReportRef !== undefined && newReportRef > 0) {
-        payload.iar_reportreference = newReportRef;
-      }
-      if (targetOwner.ownerGuid && isGuid(targetOwner.ownerGuid)) {
-        payload['iar_CurrentOwner@odata.bind'] = `/systemusers(${targetOwner.ownerGuid})`;
-      } else if (cleanUserGuid) {
-        payload['iar_CurrentOwner@odata.bind'] = `/systemusers(${cleanUserGuid})`;
-      }
-
-      await withTimeout(
-        Iar_issuesesService.update(cleanIssueGuid, payload),
-        15000,
-        'Iar_issuesesService.update(includeIssue)'
-      );
-      invalidateReportingFetchCache();
-      console.info(`[DataverseReportingService] Successfully updated iar_issueses for Include (status: ${targetInfo.statusCode})`);
-    } catch (err) {
-      console.warn('[DataverseReportingService] Notice updating iar_issueses for Include:', err);
+    const payload: any = {
+      iar_issuestatus: targetInfo.statusCode,
+      iar_workflowremarks: reason || `Re-included in audit report by ${actorName} (${targetInfo.statusText})`,
+      iar_lockstatus: false,
+      iar_lockeddatetime: null,
+    };
+    if (newReportRef !== undefined && newReportRef > 0) {
+      payload.iar_reportreference = newReportRef;
     }
+    if (targetOwner.ownerGuid && isGuid(targetOwner.ownerGuid)) {
+      payload['iar_CurrentOwner@odata.bind'] = `/systemusers(${targetOwner.ownerGuid})`;
+    } else if (cleanUserGuid) {
+      payload['iar_CurrentOwner@odata.bind'] = `/systemusers(${cleanUserGuid})`;
+    }
+
+    const inclRes = await withTimeout(
+      Iar_issuesesService.update(cleanIssueGuid, payload),
+      15000,
+      'Iar_issuesesService.update(includeIssue)'
+    );
+    assertDataverseSuccess(inclRes, 'Iar_issuesesService.update(includeIssue)');
+    invalidateReportingFetchCache();
+    console.info(`[DataverseReportingService] Successfully updated iar_issueses for Include (status: ${targetInfo.statusCode})`);
 
     try {
       const includeLogPayload: any = {
@@ -5521,55 +5509,56 @@ export async function advanceIssueWorkflow(
 
     const persistedRemarks = remarks || `Advanced to ${targetInfo.statusText} by ${actorName} (${actorRole})`;
 
-    try {
-      const payload: any = {
-        iar_issuestatus: targetInfo.statusCode,
-        iar_workflowremarks: persistedRemarks,
-        iar_lockstatus: false,
-        iar_lockeddatetime: null,
-        'iar_LockedBy@odata.bind': null,
-      };
-      if (targetInfo.statusCode === 822500006) {
-        // When advancing to Pending Business, set business response status to Pending with Business (2)
-        payload.iar_businessresponsestatus = 2;
+    const payload: any = {
+      iar_issuestatus: targetInfo.statusCode,
+      iar_workflowremarks: persistedRemarks,
+      iar_lockstatus: false,
+      iar_lockeddatetime: null,
+    };
+    if (targetInfo.statusCode === 822500006) {
+      // When advancing to Pending Business, set business response status to Pending with Business (2)
+      payload.iar_businessresponsestatus = 2;
+    }
+    if (targetOwner.ownerGuid && isGuid(targetOwner.ownerGuid)) {
+      payload['iar_CurrentOwner@odata.bind'] = `/systemusers(${targetOwner.ownerGuid})`;
+    }
+    if (currentIssue) {
+      if (currentIssue.title) payload.iar_issuetitle = currentIssue.title;
+      if (currentIssue.description || currentIssue.issueNarrative) {
+        payload.iar_description = currentIssue.description || currentIssue.issueNarrative;
       }
-      if (targetOwner.ownerGuid && isGuid(targetOwner.ownerGuid)) {
-        payload['iar_CurrentOwner@odata.bind'] = `/systemusers(${targetOwner.ownerGuid})`;
+      if (currentIssue.rootCause) payload.iar_rootcause = currentIssue.rootCause;
+      if (currentIssue.impact) payload.iar_impact = currentIssue.impact;
+      if (currentIssue.recommendation) payload.iar_recommendation = currentIssue.recommendation;
+      if (currentIssue.businessManagementReason) {
+        payload.iar_businessmanagementreason = currentIssue.businessManagementReason;
       }
-      if (currentIssue) {
-        if (currentIssue.title) payload.iar_issuetitle = currentIssue.title;
-        if (currentIssue.description || currentIssue.issueNarrative) {
-          payload.iar_description = currentIssue.description || currentIssue.issueNarrative;
-        }
-        if (currentIssue.rootCause) payload.iar_rootcause = currentIssue.rootCause;
-        if (currentIssue.impact) payload.iar_impact = currentIssue.impact;
-        if (currentIssue.recommendation) payload.iar_recommendation = currentIssue.recommendation;
-        if (currentIssue.businessManagementReason) {
-          payload.iar_businessmanagementreason = currentIssue.businessManagementReason;
-        }
-        if (currentIssue.businessManagementResponse || currentIssue.managementResponse) {
-          payload.iar_businessmanagementresponse =
-            currentIssue.businessManagementResponse || currentIssue.managementResponse;
-        }
-        const validAdvAgreedDate = sanitizeDataverseDateTime(
-          currentIssue.agreedRemediationDate || currentIssue.remediationTargetDate
-        );
-        if (validAdvAgreedDate) {
-          payload.iar_agreedremediationdate = validAdvAgreedDate;
-        }
-        const pboGuid = extractCleanGuid(currentIssue.primaryBusinessOwnerId || currentIssue.businessContactId);
-        if (isGuid(pboGuid)) {
-          payload['iar_PrimaryBusinessOwner@odata.bind'] = `/systemusers(${pboGuid})`;
-        }
+      if (currentIssue.businessManagementResponse || currentIssue.managementResponse) {
+        payload.iar_businessmanagementresponse =
+          currentIssue.businessManagementResponse || currentIssue.managementResponse;
       }
-
-      await withTimeout(
-        Iar_issuesesService.update(cleanIssueGuid, payload),
-        15000,
-        'Iar_issuesesService.update(advanceIssueWorkflow)'
+      const validAdvAgreedDate = sanitizeDataverseDateTime(
+        currentIssue.agreedRemediationDate || currentIssue.remediationTargetDate
       );
-      console.info(`[DataverseReportingService] Successfully updated iar_issueses status to ${targetInfo.statusCode}`);
+      if (validAdvAgreedDate) {
+        payload.iar_agreedremediationdate = validAdvAgreedDate;
+      }
+      const pboGuid = extractCleanGuid(currentIssue.primaryBusinessOwnerId || currentIssue.businessContactId);
+      if (isGuid(pboGuid)) {
+        payload['iar_PrimaryBusinessOwner@odata.bind'] = `/systemusers(${pboGuid})`;
+      }
+    }
 
+    const advRes = await withTimeout(
+      Iar_issuesesService.update(cleanIssueGuid, payload),
+      15000,
+      'Iar_issuesesService.update(advanceIssueWorkflow)'
+    );
+    assertDataverseSuccess(advRes, 'Iar_issuesesService.update(advanceIssueWorkflow)');
+    invalidateReportingFetchCache();
+    console.info(`[DataverseReportingService] Successfully updated iar_issueses status to ${targetInfo.statusCode}`);
+
+    try {
       // Create immutable audit log in iar_issuelogses
       const logPayload: any = {
         iar_issuelogid: `LOG-${Date.now().toString().slice(-6)}`,
@@ -5598,31 +5587,31 @@ export async function advanceIssueWorkflow(
         'Iar_issuelogsesService.create(advanceIssueWorkflow)'
       );
       console.info(`[DataverseReportingService] Successfully created workflow submit audit log in iar_issuelogses`);
+    } catch (logErr: any) {
+      console.warn('[DataverseReportingService] Notice creating workflow submit audit log in iar_issuelogses:', logErr);
+    }
 
-      if (targetOwner.ownerEmail) {
-        const { engagementName: advEngName, issueTitle: advIssTitle } = await resolveNotificationDisplayNames(
-          cleanEngGuid || engagementId,
-          cleanIssueGuid || issueId,
-          (currentIssue as any)?.engagementName,
-          currentIssue?.title
-        );
-        NotificationService.notifyQueueArrival({
-          engagementId: cleanEngGuid || engagementId || '',
-          engagementName: advEngName,
-          issueId: cleanIssueGuid || issueId,
-          issueTitle: advIssTitle,
-          recipientEmail: targetOwner.ownerEmail,
-          recipientGuid: targetOwner.ownerGuid || undefined,
-          targetRole: targetInfo.statusText,
-          track: ((currentIssue as any)?.function === 822500000 || (currentIssue as any)?.track === 'IT' || (currentIssue as any)?.function === 'IT') ? 'IT' : 'FinOps',
-          statusLabel: targetInfo.statusText,
-          remarks: persistedRemarks,
-          senderName: actorName,
-          senderGuid: cleanUserGuid || undefined,
-        }).catch((e) => console.warn('[DataverseReportingService] Failed to notify queue arrival:', e));
-      }
-    } catch (err: any) {
-      console.warn(`[DataverseReportingService] Live Dataverse update failed:`, err);
+    if (targetOwner.ownerEmail) {
+      const { engagementName: advEngName, issueTitle: advIssTitle } = await resolveNotificationDisplayNames(
+        cleanEngGuid || engagementId,
+        cleanIssueGuid || issueId,
+        (currentIssue as any)?.engagementName,
+        currentIssue?.title
+      );
+      NotificationService.notifyQueueArrival({
+        engagementId: cleanEngGuid || engagementId || '',
+        engagementName: advEngName,
+        issueId: cleanIssueGuid || issueId,
+        issueTitle: advIssTitle,
+        recipientEmail: targetOwner.ownerEmail,
+        recipientGuid: targetOwner.ownerGuid || undefined,
+        targetRole: targetInfo.statusText,
+        track: ((currentIssue as any)?.function === 822500000 || (currentIssue as any)?.track === 'IT' || (currentIssue as any)?.function === 'IT') ? 'IT' : 'FinOps',
+        statusLabel: targetInfo.statusText,
+        remarks: persistedRemarks,
+        senderName: actorName,
+        senderGuid: cleanUserGuid || undefined,
+      }).catch((e) => console.warn('[DataverseReportingService] Failed to notify queue arrival:', e));
     }
   }
 
@@ -5705,20 +5694,16 @@ export async function managerSubmitIssueWorkflow(
     // Also transition any sibling issues that were waiting in "Review Completed Manager"
     for (const sib of siblingActiveIssues) {
       if (sib.status === 'Review Completed Manager' || sib.status === 'Manager Completed (Waiting for Other Issues)') {
-        try {
-          const updSib = await advanceIssueWorkflow(
-            sib.id,
-            engagementId,
-            targetStatus,
-            'Batch updated to Ready for Director Submission',
-            user,
-            assignedUsers,
-            sib
-          );
-          updatedList.push(updSib);
-        } catch (e) {
-          console.warn(`[DataverseReportingService] Failed advancing sibling issue ${sib.id} to batch ready:`, e);
-        }
+        const updSib = await advanceIssueWorkflow(
+          sib.id,
+          engagementId,
+          targetStatus,
+          'Batch updated to Ready for Director Submission',
+          user,
+          assignedUsers,
+          sib
+        );
+        updatedList.push(updSib);
       }
     }
 
@@ -5767,44 +5752,30 @@ export async function batchAdvanceEngagementIssues(
   if (targetStatusText === 'Pending Business') {
     const cleanEngGuid = extractCleanGuid(engagementId);
     if (isGuid(cleanEngGuid)) {
-      try {
-        await withTimeout(
-          Iar_engagementsesService.update(cleanEngGuid, {
-            iar_businessresponserequested: true,
-          } as any),
-          15000,
-          'Iar_engagementsesService.update(iar_businessresponserequested: true)'
-        );
-        console.info(`[DataverseReportingService] Set iar_businessresponserequested = true on engagement ${cleanEngGuid}`);
-      } catch (engFlagErr) {
-        console.warn('[DataverseReportingService] Notice setting iar_businessresponserequested on iar_engagementses:', engFlagErr);
-      }
+      const engFlagRes = await withTimeout(
+        Iar_engagementsesService.update(cleanEngGuid, {
+          iar_businessresponserequested: true,
+        } as any),
+        15000,
+        'Iar_engagementsesService.update(iar_businessresponserequested: true)'
+      );
+      assertDataverseSuccess(engFlagRes, 'Iar_engagementsesService.update(iar_businessresponserequested)');
+      console.info(`[DataverseReportingService] Set iar_businessresponserequested = true on engagement ${cleanEngGuid}`);
     }
   }
 
   const updatedList: Issue[] = [];
   for (const iss of activeIssues) {
-    try {
-      const upd = await advanceIssueWorkflow(
-        iss.id,
-        engagementId,
-        targetStatusText,
-        remarks,
-        user,
-        assignedUsers,
-        iss
-      );
-      updatedList.push(upd);
-    } catch (e) {
-      console.warn(`[DataverseReportingService] Error advancing issue ${iss.id} in batch:`, e);
-      updatedList.push({
-        ...iss,
-        status: targetStatusText as any,
-        workflowRemarks: remarks,
-        isLocked: false,
-        lockedBy: null,
-      });
-    }
+    const upd = await advanceIssueWorkflow(
+      iss.id,
+      engagementId,
+      targetStatusText,
+      remarks,
+      user,
+      assignedUsers,
+      iss
+    );
+    updatedList.push(upd);
   }
 
   return updatedList;
@@ -5857,38 +5828,40 @@ export async function saveBusinessResponseOnBehalf(
     : { ownerName: currentIssue?.currentOwner, ownerGuid: undefined, ownerEmail: undefined };
 
   if (isGuid(cleanIssueGuid)) {
+    const payload: any = {
+      iar_businessmanagementresponse: responsePayload.businessManagementResponse.trim(),
+      iar_businessmanagementreason: responsePayload.businessManagementReason.trim(),
+      iar_businessresponsestatus: 3, // Completed
+      iar_businessresponseby: 2, // Audit Team
+      iar_businessresponseprovidedby: actorName,
+      iar_businessresponseprovidedat: nowIso,
+    };
+
+    const validRespAgreedDate = sanitizeDataverseDateTime(responsePayload.agreedRemediationDate);
+    if (validRespAgreedDate) {
+      payload.iar_agreedremediationdate = validRespAgreedDate;
+    }
+
+    if (isCurrentlyPendingBusiness) {
+      payload.iar_issuestatus = 822500002; // Pending Manager
+      payload.iar_lockstatus = false;
+      payload.iar_lockeddatetime = null;
+      payload.iar_workflowremarks = `Returned to Manager for supervisory review following on-behalf response by ${actorName}`;
+
+      if (nextOwner?.ownerGuid && isGuid(nextOwner.ownerGuid)) {
+        payload['iar_CurrentOwner@odata.bind'] = `/systemusers(${nextOwner.ownerGuid})`;
+      }
+    }
+
+    const bizRes = await withTimeout(
+      Iar_issuesesService.update(cleanIssueGuid, payload),
+      15000,
+      'Iar_issuesesService.update(saveBusinessResponseOnBehalf)'
+    );
+    assertDataverseSuccess(bizRes, 'Iar_issuesesService.update(saveBusinessResponseOnBehalf)');
+    invalidateReportingFetchCache();
+
     try {
-      const payload: any = {
-        iar_businessmanagementresponse: responsePayload.businessManagementResponse.trim(),
-        iar_businessmanagementreason: responsePayload.businessManagementReason.trim(),
-        iar_businessresponsestatus: 3, // Completed
-        iar_businessresponseby: 2, // Audit Team
-        iar_businessresponseprovidedby: actorName,
-        iar_businessresponseprovidedat: nowIso,
-      };
-
-      const validRespAgreedDate = sanitizeDataverseDateTime(responsePayload.agreedRemediationDate);
-      if (validRespAgreedDate) {
-        payload.iar_agreedremediationdate = validRespAgreedDate;
-      }
-
-      if (isCurrentlyPendingBusiness) {
-        payload.iar_issuestatus = 822500002; // Pending Manager
-        payload.iar_lockstatus = false;
-        payload.iar_lockeddatetime = null;
-        payload['iar_LockedBy@odata.bind'] = null;
-        payload.iar_workflowremarks = `Returned to Manager for supervisory review following on-behalf response by ${actorName}`;
-
-        if (nextOwner?.ownerGuid && isGuid(nextOwner.ownerGuid)) {
-          payload['iar_CurrentOwner@odata.bind'] = `/systemusers(${nextOwner.ownerGuid})`;
-        }
-      }
-
-      await withTimeout(
-        Iar_issuesesService.update(cleanIssueGuid, payload),
-        15000,
-        'Iar_issuesesService.update(saveBusinessResponseOnBehalf)'
-      );
 
       if (responsePayload.attachmentFile instanceof File) {
         try {
@@ -6053,18 +6026,16 @@ export async function signOffAuditReport(
   const targetReportStatus = isExecutiveReportStarted ? 822500002 : 822500004;
   const cleanEngGuid = extractCleanGuid(engagementId);
   if (isGuid(cleanEngGuid)) {
-    try {
-      await withTimeout(
-        Iar_engagementsesService.update(cleanEngGuid, {
-          iar_reportstatus: targetReportStatus,
-        }),
-        15000,
-        `Iar_engagementsesService.update(iar_reportstatus: ${targetReportStatus})`
-      );
-      console.info(`[DataverseReportingService] Successfully updated engagement ${cleanEngGuid} iar_reportstatus to ${targetReportStatus}`);
-    } catch (err) {
-      console.warn(`[DataverseReportingService] Failed updating iar_engagementses report status:`, err);
-    }
+    const signOffEngRes = await withTimeout(
+      Iar_engagementsesService.update(cleanEngGuid, {
+        iar_reportstatus: targetReportStatus,
+      }),
+      15000,
+      `Iar_engagementsesService.update(iar_reportstatus: ${targetReportStatus})`
+    );
+    assertDataverseSuccess(signOffEngRes, 'Iar_engagementsesService.update(signOffAuditReport)');
+    invalidateReportingFetchCache();
+    console.info(`[DataverseReportingService] Successfully updated engagement ${cleanEngGuid} iar_reportstatus to ${targetReportStatus}`);
   }
 
   // 3. Dispatch Audit Report Milestone notification to all assigned engagement team members

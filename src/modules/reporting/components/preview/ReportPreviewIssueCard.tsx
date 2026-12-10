@@ -241,7 +241,7 @@ export const ReportPreviewIssueCard: React.FC<ReportPreviewIssueCardProps> = ({
                     </div>
                   )}
                   <div style={{ fontWeight: 700, fontSize: '10.5px', marginBottom: '2px' }}>
-                    Violation Reference
+                    Reference
                   </div>
                   {parsedViolations.subTitle && (
                     <div style={{ fontSize: '10px', color: '#333333', marginBottom: '4px' }}>

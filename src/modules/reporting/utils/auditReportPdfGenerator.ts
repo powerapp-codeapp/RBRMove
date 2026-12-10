@@ -364,7 +364,7 @@ export function downloadAuditReportPdf({
       );
       issueBodyText = [
         mainPlain,
-        'Violation Reference:',
+        'Reference:',
         parsedViolations.subTitle ? sanitizePdfText(parsedViolations.subTitle) : '',
         ...vLines,
       ]

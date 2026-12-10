@@ -1235,37 +1235,11 @@ export const AuditReportStudioView: React.FC = () => {
         severity: 'success',
       });
     } catch (err: any) {
-      console.warn('[AuditReportStudioView] Notice toggling function in Dataverse:', err);
-      markIssuesMutated();
-      setIssues((prev) => {
-        const nextList = prev.map((item) => {
-          const itemGuid = extractCleanGuid(item.id).toLowerCase();
-          if (item.id === issueId || (cleanId && itemGuid === cleanId)) {
-            return {
-              ...item,
-              function: nextFn,
-              tech: nextFn,
-              status: 'Pending Staff' as any,
-              currentLevel: 'Pending Staff',
-              currentOwner: fallbackStaffOwnerName,
-              currentOwnerId: (matchedStaffUser as any)?.systemUserId || matchedStaffUser?.userId || '',
-              currentOwnerEmail: matchedStaffUser?.email || '',
-              isLocked: false,
-              lockedBy: null,
-              lockedAt: null,
-            };
-          }
-          return item;
-        });
-        if (activeEngagementRef.current) {
-          (activeEngagementRef.current as any).issuesList = nextList;
-        }
-        return nextList;
-      });
-
+      console.error('[AuditReportStudioView] Failed toggling function in Dataverse:', err);
       setToastMessage({
-        message: `Function updated locally to ${nextFn} (Pending Staff · ${fallbackStaffOwnerName}).`,
-        severity: 'info',
+        title: 'Function Update Failed',
+        message: err?.message || 'Unable to update issue function in Dataverse. Please try again.',
+        severity: 'error',
       });
     }
   };
@@ -1400,23 +1374,24 @@ export const AuditReportStudioView: React.FC = () => {
 
   const handleAdvanceWorkflow = async (targetStatus: IssueStatus, remarks?: string) => {
     if (!selectedIssue) return;
-    // Flush any pending unsaved field edits first so diffs are persisted & logged before transitioning status
-    const pendingKey = getNormIssueKey(selectedIssue.id);
-    if (
-      pendingIssueUpdateRef.current &&
-      getNormIssueKey(pendingIssueUpdateRef.current.issue?.id) === pendingKey
-    ) {
-      await flushPendingIssueSave(pendingIssueUpdateRef.current.issue, false);
-    } else if (fieldSaveTimeoutRef.current) {
-      clearTimeout(fieldSaveTimeoutRef.current);
-      fieldSaveTimeoutRef.current = null;
-      pendingIssueUpdateRef.current = null;
-    }
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
     const roleDetails = getRoleDetails(currentRole);
     const isMgr = roleDetails.baseRole === 'manager' || effectiveIsAdmin;
 
     try {
+      // Flush any pending unsaved field edits first so diffs are persisted & logged before transitioning status
+      const pendingKey = getNormIssueKey(selectedIssue.id);
+      if (
+        pendingIssueUpdateRef.current &&
+        getNormIssueKey(pendingIssueUpdateRef.current.issue?.id) === pendingKey
+      ) {
+        await flushPendingIssueSave(pendingIssueUpdateRef.current.issue, false);
+      } else if (fieldSaveTimeoutRef.current) {
+        clearTimeout(fieldSaveTimeoutRef.current);
+        fieldSaveTimeoutRef.current = null;
+        pendingIssueUpdateRef.current = null;
+      }
+
       if (selectedIssue.isLocked) {
         await releaseIssueLock(
           selectedIssue.id,
@@ -1526,34 +1501,12 @@ export const AuditReportStudioView: React.FC = () => {
       );
       setToastMessage({ message: `Workflow status advanced to ${targetStatus}`, severity: 'success' });
     } catch (err: any) {
-      console.warn('[AuditReportStudioView] Error advancing workflow:', err);
-      const assigned = (activeEngagement as any)?.assignedUsers || [];
-      const resolveRoleOwner = (roleType: string) => {
-        const match = assigned.find((u: any) => {
-          const { baseRole } = getRoleDetails(u.roleId || u.roleName);
-          return baseRole === roleType;
-        });
-        return match?.displayName || match?.name;
-      };
-      const fallbackOwner =
-        (targetStatus.includes('TC') && resolveRoleOwner('team-coordinator')) ||
-        (targetStatus.includes('Manager') && resolveRoleOwner('manager')) ||
-        (targetStatus.includes('Director') && resolveRoleOwner('director')) ||
-        (targetStatus.includes('VP') && resolveRoleOwner('vp')) ||
-        currentUser?.name ||
-        selectedIssue.currentOwner ||
-        '';
-      const updatedLocal = {
-        ...selectedIssue,
-        status: targetStatus,
-        currentOwner: fallbackOwner,
-        isLocked: false,
-        lockedBy: null,
-        lockedAt: null,
-        workflowRemarks: remarks
-      };
-      handleUpdateIssue(updatedLocal);
-      setToastMessage({ message: `Workflow status advanced to ${targetStatus}`, severity: 'success' });
+      console.error('[AuditReportStudioView] Error advancing workflow:', err);
+      setToastMessage({
+        title: 'Submit Failed',
+        message: err?.message || `Unable to submit finding to ${targetStatus} in Dataverse. Please try again.`,
+        severity: 'error',
+      });
     }
   };
 
@@ -1946,36 +1899,13 @@ export const AuditReportStudioView: React.FC = () => {
         severity: 'success',
       });
     } catch (err: any) {
-      console.warn('[AuditReportStudioView] Notice saving business response on behalf:', err);
-      const nowFormatted = new Date().toLocaleString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-      const updated: Issue = {
-        ...target,
-        businessManagementReason: responseData.reason,
-        businessManagementResponse: responseData.response,
-        managementResponse: responseData.response,
-        businessManagementAttachment: responseData.attachment || '',
-        businessResponseStatus: 'Completed',
-        businessResponseBy: 'Audit Team',
-        businessResponseProvidedBy: currentUser?.name || 'Auditor',
-        businessResponseProvidedAt: new Date().toISOString(),
-        businessResponseAddedOnBehalfBy: currentUser?.name || 'Auditor',
-        businessResponseAddedOnBehalfRole: currentRole || 'Auditor',
-        businessResponseAddedOnBehalfAt: nowFormatted,
-        agreedRemediationDate: target.agreedRemediationDate,
-        remediationTargetDate: target.remediationTargetDate,
-        status: target.status === 'Pending Business' ? 'Pending Manager' : target.status,
-      };
-      handleUpdateIssue(updated);
+      console.error('[AuditReportStudioView] Failed saving business response on behalf:', err);
       setToastMessage({
-        message: 'Business response saved locally.',
-        severity: 'info',
+        title: 'Save Failed',
+        message: err?.message || 'Unable to save business response in Dataverse. Please try again.',
+        severity: 'error',
       });
+      throw err;
     }
   };
 
