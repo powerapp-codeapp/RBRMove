@@ -1,10 +1,28 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import type { Engagement, Issue } from '../types/dataverse.types';
+import type {
+  Engagement,
+  ExecutiveAiFieldChoiceCode,
+  ExecutiveIssueEligibilityItem,
+  ExecutiveSummaryRecord,
+  Issue,
+} from '../types/dataverse.types';
 import {
   fetchDataverseReportingData,
   getCachedReportingPayload,
   extractCleanGuid,
 } from '../services/dataverseReportingService';
+
+export interface ExecutiveAiTransitionPayload {
+  engagementId: string;
+  mode: 'generate' | 'regenerate';
+  record: ExecutiveSummaryRecord;
+  fieldLogIdMap: Partial<Record<ExecutiveAiFieldChoiceCode, string>>;
+  aiGenerationLogId: string;
+  previousRecordBeforeRegen: ExecutiveSummaryRecord | null;
+  eligibleIssuesUsed: ExecutiveIssueEligibilityItem[];
+  removedIssueCount: number;
+  hasPendingPostRegenCompare: boolean;
+}
 
 export type ReportingSubView = 'queue' | 'audit-studio' | 'executive-studio' | 'issues-ledger';
 
@@ -110,6 +128,8 @@ interface EngagementContextType {
   setActiveEngagement: (eng: Engagement | null) => void;
   activeIssue: Issue | null;
   setActiveIssue: (issue: Issue | null) => void;
+  executiveTransitionState: ExecutiveAiTransitionPayload | null;
+  setExecutiveTransitionState: React.Dispatch<React.SetStateAction<ExecutiveAiTransitionPayload | null>>;
 }
 
 const EngagementContext = createContext<EngagementContextType | undefined>(undefined);
@@ -131,6 +151,8 @@ export const EngagementProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   );
   const [activeEngagement, setActiveEngagement] = useState<Engagement | null>(null);
   const [activeIssue, setActiveIssue] = useState<Issue | null>(null);
+  const [executiveTransitionState, setExecutiveTransitionState] =
+    useState<ExecutiveAiTransitionPayload | null>(null);
 
   const hydratedEngIdRef = useRef<string | null>(null);
 
@@ -138,6 +160,9 @@ export const EngagementProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setActiveReportingViewState(view);
     if (view === 'queue') {
       setSelectedIssueId(null);
+    }
+    if (view !== 'executive-studio') {
+      setExecutiveTransitionState(null);
     }
   }, []);
 
@@ -244,6 +269,8 @@ export const EngagementProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setActiveEngagement,
         activeIssue,
         setActiveIssue,
+        executiveTransitionState,
+        setExecutiveTransitionState,
       }}
     >
       {children}

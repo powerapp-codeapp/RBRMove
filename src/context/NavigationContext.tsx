@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import type { AuditPhase, PhaseItem } from '../types/navigation.types';
 
 export const AUDIT_PHASES: PhaseItem[] = [
@@ -23,16 +23,34 @@ function readInitialPhase(): AuditPhase {
   return 'reporting';
 }
 
+type BeforePhaseChangeGuard = (nextPhase: AuditPhase) => boolean;
+
 interface NavigationContextType {
   currentPhase: AuditPhase;
   setCurrentPhase: (phase: AuditPhase) => void;
   phases: PhaseItem[];
+  registerBeforePhaseChangeGuard: (guard: BeforePhaseChangeGuard | null) => void;
 }
 
 const NavigationContext = createContext<NavigationContextType | undefined>(undefined);
 
 export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [currentPhase, setCurrentPhase] = useState<AuditPhase>(readInitialPhase);
+  const [currentPhase, setCurrentPhaseState] = useState<AuditPhase>(readInitialPhase);
+  const beforePhaseChangeGuardRef = useRef<BeforePhaseChangeGuard | null>(null);
+
+  const registerBeforePhaseChangeGuard = useCallback((guard: BeforePhaseChangeGuard | null) => {
+    beforePhaseChangeGuardRef.current = guard;
+  }, []);
+
+  const setCurrentPhase = useCallback(
+    (phase: AuditPhase) => {
+      if (phase !== currentPhase && beforePhaseChangeGuardRef.current?.(phase)) {
+        return;
+      }
+      setCurrentPhaseState(phase);
+    },
+    [currentPhase]
+  );
 
   useEffect(() => {
     try {
@@ -43,7 +61,9 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [currentPhase]);
 
   return (
-    <NavigationContext.Provider value={{ currentPhase, setCurrentPhase, phases: AUDIT_PHASES }}>
+    <NavigationContext.Provider
+      value={{ currentPhase, setCurrentPhase, phases: AUDIT_PHASES, registerBeforePhaseChangeGuard }}
+    >
       {children}
     </NavigationContext.Provider>
   );

@@ -21,7 +21,17 @@ import { sortAndSequenceIssues } from '../utils/issueOrdering';
 import { CreateIssueDialog } from '../components/CreateIssueDialog';
 import { AuditQueueCardRow } from '../components/AuditQueueCardRow';
 import { AuditQueueHeader } from '../components/AuditQueueHeader';
-import { CreateSummaryConfirmModal } from '../components/CreateSummaryConfirmModal';
+import { ExecutivePreFlightPromptDialog } from '../components/executive/ExecutivePreFlightPromptDialog';
+import { analyzeExecutivePreFlight } from '../utils/executiveWorkflowEngine';
+import {
+  fetchExecutiveReportByEngagement,
+  runExecutiveAiGenerationOrRegeneration,
+} from '../../../services/executiveReportService';
+import type {
+  ExecutiveIssueEligibilityItem,
+  ExecutivePreFlightAnalysis,
+  ExecutiveSummaryRecord,
+} from '../../../types/dataverse.types';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
 import { ENGAGEMENT_STATUS_OPTIONS } from '../constants/reportingConstants';
 import {
@@ -40,7 +50,13 @@ import {
 } from '../../../components/shared';
 
 export const AuditQueueView: React.FC = () => {
-  const { setSelectedEngagementId, setActiveReportingView, setActiveEngagement, setSelectedIssueId } = useEngagement();
+  const {
+    setSelectedEngagementId,
+    setActiveReportingView,
+    setActiveEngagement,
+    setSelectedIssueId,
+    setExecutiveTransitionState,
+  } = useEngagement();
   const { currentUser, isAdmin, isImpersonating } = useUserSession();
   const userRole =
     currentUser?.role && currentUser.role !== 'Global Audit Administrator'
@@ -150,7 +166,16 @@ export const AuditQueueView: React.FC = () => {
   // Drawer & Dialog States
   const [isCreateDrawerOpen, setIsCreateDrawerOpen] = useState(false);
   const [selectedJobForIssue, setSelectedJobForIssue] = useState<any | null>(null);
-  const [confirmSummaryJob, setConfirmSummaryJob] = useState<any | null>(null);
+  const [isCheckingExecPreFlight, setIsCheckingExecPreFlight] = useState(false);
+  const [execPreFlightState, setExecPreFlightState] = useState<{
+    job: any;
+    engagementName: string;
+    existingRecord: ExecutiveSummaryRecord | null;
+    analysis: ExecutivePreFlightAnalysis;
+    callerIsStaff: boolean;
+  } | null>(null);
+  const [isRunningExecAi, setIsRunningExecAi] = useState(false);
+  const [execPreFlightError, setExecPreFlightError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<{
     title: string;
     description: string;
@@ -158,35 +183,171 @@ export const AuditQueueView: React.FC = () => {
   } | null>(null);
 
   // Navigation handlers
-  const handleWorkOnReport = (job: any, type: 'audit' | 'executive', targetIssueId?: string) => {
-    if (type === 'executive') {
-      const activeIssuesCount = Array.isArray(job.issuesList)
-        ? job.issuesList.filter((iss: any) => iss.status !== 'Excluded' && iss.status !== 822500009).length
-        : 0;
-      const isNotStarted =
-        job.status === 'Not Started' ||
-        job.workflowStatus === 'Not Started' ||
-        job.subStatus === 'Not Started';
-
-      if (activeIssuesCount === 0 && isNotStarted) {
-        setConfirmSummaryJob(job);
-        return;
-      }
+  const handleWorkOnReport = async (job: any, type: 'audit' | 'executive', targetIssueId?: string) => {
+    if (type !== 'executive') {
+      setSelectedEngagementId(job.id);
+      setActiveEngagement(job);
+      setSelectedIssueId(targetIssueId || null);
+      setActiveReportingView('audit-studio');
+      return;
     }
 
-    setSelectedEngagementId(job.id);
-    setActiveEngagement(job);
-    setSelectedIssueId(type === 'audit' ? (targetIssueId || null) : null);
-    setActiveReportingView(type === 'audit' ? 'audit-studio' : 'executive-studio');
+    if (isCheckingExecPreFlight) return;
+    const assignees = Array.isArray(job.assignedUsers) ? job.assignedUsers : [];
+    const issues = Array.isArray(job.issuesList) ? job.issuesList : [];
+    const engName =
+      job.fileName || job.engagementName || job.engagement || job.title || job.id || 'Audit Engagement';
+    const cleanEngGuid = extractCleanGuid(job.id);
+
+    setIsCheckingExecPreFlight(true);
+    setExecPreFlightError(null);
+    try {
+      let existingRecord: ExecutiveSummaryRecord | null = null;
+      if (cleanEngGuid && cleanEngGuid.includes('-')) {
+        existingRecord = await fetchExecutiveReportByEngagement(cleanEngGuid, engName).catch(() => null);
+      }
+
+      const analysis = analyzeExecutivePreFlight({
+        assignees,
+        issues,
+        existingRecord,
+      });
+
+      const roleOnJob = getUserRoleOnEngagement(
+        job,
+        currentUser.email,
+        currentUser.userId,
+        currentUser.name
+      );
+      const isRowUnassignedAdmin =
+        hasFullPortfolioAccess &&
+        !isUserAssignedToEngagement(job, currentUser.email, currentUser.userId, currentUser.name);
+      const callerIsStaff = roleOnJob ? getRoleDetails(roleOnJob).baseRole === 'auditor' : false;
+
+      if (!analysis.hasAnyAssignments) {
+        setToastMessage({
+          title: 'Cannot Create Executive Summary',
+          description: 'Executive summary cannot be created since there are no assignments for this engagement.',
+          severity: 'error',
+        });
+        setExecPreFlightState({
+          job,
+          engagementName: engName,
+          existingRecord,
+          analysis,
+          callerIsStaff,
+        });
+        return;
+      }
+
+      // Segregation of Duties (Admin Oversight Read-Only):
+      // Unassigned Administrators never run AI generation/regeneration; they view existing reports Read-Only or Impersonate.
+      if (isRowUnassignedAdmin) {
+        if (analysis.isFirstGeneration) {
+          setToastMessage({
+            title: 'Administrator Oversight (Read-Only)',
+            description:
+              'This Executive Summary has not been generated yet. Use Impersonate User to generate on behalf of an assigned team member.',
+            severity: 'warning',
+          });
+          return;
+        }
+        setExecutiveTransitionState(null);
+        setSelectedEngagementId(job.id);
+        setActiveEngagement(job);
+        setSelectedIssueId(null);
+        setActiveReportingView('executive-studio');
+        return;
+      }
+
+      if (!analysis.isFirstGeneration && !analysis.requiresRegeneration) {
+        setExecutiveTransitionState(null);
+        setSelectedEngagementId(job.id);
+        setActiveEngagement(job);
+        setSelectedIssueId(null);
+        setActiveReportingView('executive-studio');
+        return;
+      }
+
+      setExecPreFlightState({
+        job,
+        engagementName: engName,
+        existingRecord,
+        analysis,
+        callerIsStaff,
+      });
+    } finally {
+      setIsCheckingExecPreFlight(false);
+    }
   };
 
-  const handleConfirmCreateSummary = () => {
-    if (!confirmSummaryJob) return;
-    const targetJob = confirmSummaryJob;
-    setConfirmSummaryJob(null);
-    setSelectedEngagementId(targetJob.id);
-    setActiveEngagement(targetJob);
-    setActiveReportingView('executive-studio');
+  const handleConfirmExecPreFlight = async (
+    selectedEligibleIssues: ExecutiveIssueEligibilityItem[]
+  ) => {
+    if (!execPreFlightState) return;
+    const { job, engagementName, existingRecord, analysis } = execPreFlightState;
+    const mode: 'generate' | 'regenerate' = analysis.isFirstGeneration ? 'generate' : 'regenerate';
+    const cleanEngGuid = extractCleanGuid(job.id);
+    const assignees = Array.isArray(job.assignedUsers) ? job.assignedUsers : [];
+    const actorRoleName =
+      getUserRoleOnEngagement(job, currentUser.email, currentUser.userId, currentUser.name) ||
+      currentUser?.role ||
+      '';
+
+    setIsRunningExecAi(true);
+    setExecPreFlightError(null);
+    try {
+      if (!cleanEngGuid || !cleanEngGuid.includes('-')) {
+        throw new Error('A valid Dataverse Engagement GUID is required to generate Executive Summary.');
+      }
+
+      const result = await runExecutiveAiGenerationOrRegeneration({
+        mode,
+        engagementId: cleanEngGuid,
+        engagementName,
+        assignees,
+        selectedEligibleIssues,
+        existingRecord,
+        actorUser: {
+          userId: currentUser?.userId,
+          name: currentUser?.name,
+          email: currentUser?.email,
+          roleName: actorRoleName,
+        },
+      });
+
+      setExecutiveTransitionState({
+        engagementId: cleanEngGuid,
+        mode,
+        record: result.record,
+        fieldLogIdMap: result.fieldLogIdMap,
+        aiGenerationLogId: result.aiGenerationLogId,
+        previousRecordBeforeRegen: result.previousRecordBeforeRegen,
+        eligibleIssuesUsed: selectedEligibleIssues,
+        removedIssueCount: analysis.removedCount,
+        hasPendingPostRegenCompare: mode === 'regenerate',
+      });
+
+      void loadLiveReportingData(false);
+
+      setExecPreFlightState(null);
+      setToastMessage({
+        title: mode === 'generate' ? 'Executive Summary Generated' : 'Executive Summary Regenerated',
+        description:
+          mode === 'generate'
+            ? `Initial Executive Summary created and all engagement reviewers notified.`
+            : `Regenerated Executive Summary applied cleanly and all engagement reviewers notified.`,
+        severity: 'success',
+      });
+      setSelectedEngagementId(job.id);
+      setActiveEngagement(job);
+      setSelectedIssueId(null);
+      setActiveReportingView('executive-studio');
+    } catch (err: any) {
+      setExecPreFlightError(err?.message || 'Unable to run Executive Summary AI service.');
+    } finally {
+      setIsRunningExecAi(false);
+    }
   };
 
   const handleOpenCreateForJob = (job: any) => {
@@ -671,20 +832,24 @@ export const AuditQueueView: React.FC = () => {
           />
         )}
 
-        {/* Confirmation Modal for Starting Summary Report Without Issues */}
-        <CreateSummaryConfirmModal
-          isOpen={Boolean(confirmSummaryJob)}
-          onClose={() => setConfirmSummaryJob(null)}
-          onConfirm={handleConfirmCreateSummary}
-          engagementName={
-            confirmSummaryJob?.fileName ||
-            confirmSummaryJob?.engagementName ||
-            confirmSummaryJob?.engagement ||
-            confirmSummaryJob?.title ||
-            confirmSummaryJob?.id ||
-            'Audit Engagement'
-          }
-        />
+        {/* Pre-Flight Executive Summary Validation & AI Generation/Regeneration Modal */}
+        {execPreFlightState && (
+          <ExecutivePreFlightPromptDialog
+            isOpen={Boolean(execPreFlightState)}
+            onClose={() => {
+              if (!isRunningExecAi) {
+                setExecPreFlightState(null);
+                setExecPreFlightError(null);
+              }
+            }}
+            engagementName={execPreFlightState.engagementName}
+            analysis={execPreFlightState.analysis}
+            callerIsStaff={execPreFlightState.callerIsStaff}
+            isSubmitting={isRunningExecAi}
+            errorMessage={execPreFlightError}
+            onConfirm={handleConfirmExecPreFlight}
+          />
+        )}
       </div>
     </div>
   );

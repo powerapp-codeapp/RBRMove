@@ -14,6 +14,7 @@ import {
   extractCleanGuid,
   fetchAuditTrailLogsForEngagement,
   fetchAuditTrailLogsForIssue,
+  fetchExecutiveAuditTrailLogs,
 } from '../../../services/dataverseReportingService';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
 
@@ -30,9 +31,82 @@ type LogBadgeType =
   | 'include'
   | 'signoff'
   | 'response'
+  | 'pull'
+  | 'teammate'
+  | 'download'
   | 'update';
 
 type LogCategoryKey = 'WORKFLOW' | 'FIELD_EDIT' | 'AI';
+
+interface WordDiffSegment {
+  type: 'equal' | 'added' | 'removed';
+  text: string;
+}
+
+/**
+ * Word-level LCS diff returning tokens so additions render green,
+ * deletions render red with strikethrough, and unchanged text renders black.
+ */
+function computeWordTokenDiff(oldText: string, newText: string): WordDiffSegment[] {
+  const oldTokens = oldText.split(/(\s+)/).filter((t) => t.length > 0);
+  const newTokens = newText.split(/(\s+)/).filter((t) => t.length > 0);
+
+  if (oldTokens.length * newTokens.length > 90000) {
+    return [
+      { type: 'removed', text: oldText },
+      { type: 'added', text: newText },
+    ];
+  }
+
+  const m = oldTokens.length;
+  const n = newTokens.length;
+  const dp: Uint16Array[] = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      if (oldTokens[i] === newTokens[j]) {
+        dp[i][j] = dp[i + 1][j + 1] + 1;
+      } else {
+        dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+      }
+    }
+  }
+
+  const segments: WordDiffSegment[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (oldTokens[i] === newTokens[j]) {
+      segments.push({ type: 'equal', text: oldTokens[i] });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      segments.push({ type: 'removed', text: oldTokens[i] });
+      i++;
+    } else {
+      segments.push({ type: 'added', text: newTokens[j] });
+      j++;
+    }
+  }
+  while (i < m) {
+    segments.push({ type: 'removed', text: oldTokens[i++] });
+  }
+  while (j < n) {
+    segments.push({ type: 'added', text: newTokens[j++] });
+  }
+
+  // Coalesce adjacent same-type segments for cleaner DOM spans
+  const merged: WordDiffSegment[] = [];
+  for (const seg of segments) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.type === seg.type) {
+      prev.text += seg.text;
+    } else {
+      merged.push({ ...seg });
+    }
+  }
+  return merged;
+}
 
 interface NormalizedLogEntry {
   id: string;
@@ -69,6 +143,7 @@ export interface IssueLogsDialogProps {
   engagementTitle?: string;
   initialScope?: TrackChangesScope;
   reportHeading?: string;
+  moduleFilter?: 'audit_and_issues' | 'executive';
   logs?: AuditTrailLog[];
 }
 
@@ -155,6 +230,7 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
   engagementTitle,
   initialScope = 'issue',
   reportHeading = 'Audit Report Track Changes',
+  moduleFilter = 'audit_and_issues',
   logs,
 }) => {
   const [activeFilter, setActiveFilter] = useState<'ALL' | LogCategoryKey>('ALL');
@@ -199,7 +275,11 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
         });
     } else if (activeScope === 'report' && engagementId) {
       setIsLoadingLiveLogs(true);
-      fetchAuditTrailLogsForEngagement(engagementId)
+      const fetcher =
+        moduleFilter === 'executive'
+          ? fetchExecutiveAuditTrailLogs(engagementId, assignedUsers)
+          : fetchAuditTrailLogsForEngagement(engagementId);
+      fetcher
         .then((res) => {
           if (isSubscribed) setInternalLogs(res || []);
         })
@@ -217,7 +297,7 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
     return () => {
       isSubscribed = false;
     };
-  }, [open, logs, issue?.id, issueId, engagementId, activeScope]);
+  }, [open, logs, issue?.id, issueId, engagementId, activeScope, moduleFilter, assignedUsers]);
 
   // Build lookup maps from live engagement assignees & issues
   const assigneeRoleLookup = useMemo(() => {
@@ -251,14 +331,21 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
   }, [issue, issues]);
 
   const activeSourceLogs = useMemo(() => {
+    const excludeComments = (list: AuditTrailLog[]) =>
+      moduleFilter === 'executive'
+        ? list.filter((l) => !String(l.fieldChanged || '').toLowerCase().includes('comment'))
+        : list;
+
     if (activeScope === 'issue' && logs && logs.length > 0) return logs;
     if (activeScope === 'report' && logs && logs.length > 0) {
       const seen = new Set(internalLogs.map((l) => l.logId));
       const merged = [...logs.filter((l) => !seen.has(l.logId)), ...internalLogs];
-      return merged.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+      return excludeComments(merged).sort(
+        (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+      );
     }
-    return internalLogs;
-  }, [activeScope, logs, internalLogs]);
+    return excludeComments(internalLogs);
+  }, [activeScope, logs, internalLogs, moduleFilter]);
 
   const effectiveLogs: NormalizedLogEntry[] = useMemo(() => {
     if (!activeSourceLogs || activeSourceLogs.length === 0) return [];
@@ -279,8 +366,36 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
 
       if (act === 'CREATION' || Number(l.logSubType) === 9 || Number(l.logType) === 1) {
         badgeType = 'create';
+        category = moduleFilter === 'executive' ? 'AI' : 'FIELD_EDIT';
+        actionTitle =
+          moduleFilter === 'executive'
+            ? 'Executive Summary Generated'
+            : 'Finding Created';
+      } else if (act === 'EXEC_REGENERATED' || Number(l.logSubType) === 15) {
+        badgeType = 'ai';
+        category = 'AI';
+        actionTitle = 'Executive Summary Regenerated';
+      } else if (act === 'PULL_SUMMARY' || Number(l.logSubType) === 11) {
+        badgeType = 'pull';
+        category = 'WORKFLOW';
+        isJustification = true;
+        actionTitle = nextStr ? `Pulled Summary Forward (${nextStr})` : 'Summary Pulled Forward';
+      } else if (act === 'COMPLETE_BOTH_FUNCTIONS' || Number(l.logSubType) === 13) {
+        badgeType = 'signoff';
+        category = 'WORKFLOW';
+        actionTitle = 'Marked Completed for Both Functions';
+      } else if (act === 'PUSH_TO_TEAMMATE' || Number(l.logSubType) === 14) {
+        badgeType = 'teammate';
+        category = 'WORKFLOW';
+        actionTitle = 'Pushed & Sealed to TeamMate';
+      } else if (act === 'SAVE' || Number(l.logSubType) === 16) {
+        badgeType = 'update';
         category = 'FIELD_EDIT';
-        actionTitle = 'Finding Created';
+        actionTitle = 'Executive Summary Draft Saved';
+      } else if (act === 'AUTO_UNLOCK' || Number(l.logSubType) === 17) {
+        badgeType = 'update';
+        category = 'WORKFLOW';
+        actionTitle = 'Editing Lock Auto-Unlocked (30-Min Idle)';
       } else if (act === 'BUSINESS_RESPONSE' || Number(l.logSubType) === 10) {
         badgeType = 'response';
         category = 'WORKFLOW';
@@ -289,11 +404,16 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
         badgeType = 'callback';
         category = 'WORKFLOW';
         isJustification = true;
-        actionTitle = nextStr ? `Finding Called Back to ${nextStr}` : 'Finding Called Back';
+        actionTitle = nextStr
+          ? `${moduleFilter === 'executive' ? 'Summary' : 'Finding'} Called Back (${nextStr})`
+          : 'Called Back for Re-evaluation';
       } else if (act === 'SEND_TO' || Number(l.logSubType) === 3) {
         badgeType = 'reroute';
         category = 'WORKFLOW';
-        actionTitle = nextStr ? `Finding Re-routed via Send To (${nextStr})` : 'Finding Re-routed via Send To';
+        isJustification = moduleFilter === 'executive';
+        actionTitle = nextStr
+          ? `${moduleFilter === 'executive' ? 'Summary' : 'Finding'} Re-routed via Send To (${nextStr})`
+          : 'Re-routed via Send To';
       } else if (act === 'EXCLUSION' || Number(l.logSubType) === 5) {
         badgeType = 'exclude';
         category = 'WORKFLOW';
@@ -311,7 +431,14 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
       } else if (act === 'LOCK_CHANGE' || Number(l.logSubType) === 4) {
         badgeType = 'update';
         category = 'WORKFLOW';
-        actionTitle = nextStr === 'Locked' ? 'Workpaper Locked for Editing' : 'Workpaper Lock Released';
+        actionTitle =
+          moduleFilter === 'executive'
+            ? nextStr?.toLowerCase().includes('locked by')
+              ? 'Executive Summary Locked for Editing'
+              : 'Executive Summary Lock Released'
+            : nextStr === 'Locked'
+              ? 'Workpaper Locked for Editing'
+              : 'Workpaper Lock Released';
       } else if (fieldRaw === 'iar_function' || remLower.includes('not my function')) {
         badgeType = 'function';
         category = 'WORKFLOW';
@@ -323,19 +450,20 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
       } else if (act === 'FIELD_EDIT' || Number(l.logSubType) === 8 || Number(l.logType) === 3) {
         badgeType = 'update';
         category = 'FIELD_EDIT';
-        actionTitle = friendlyField ? `Updated ${friendlyField}` : 'Finding Attributes Updated';
+        actionTitle = friendlyField ? `Updated ${friendlyField}` : 'Attributes Updated';
       } else if (
         act === 'SIGN_OFF' ||
+        Number(l.logSubType) === 12 ||
         (nextStr || '').toLowerCase().includes('completed') ||
         (nextStr || '').toLowerCase().includes('signed off')
       ) {
         badgeType = 'signoff';
         category = 'WORKFLOW';
-        actionTitle = nextStr ? `Report Signed Off (${nextStr})` : 'Audit Report Signed Off';
+        actionTitle = nextStr ? `Report Signed Off (${nextStr})` : 'Report Signed Off';
       } else if (act === 'REPORT_DOWNLOAD' || Number(l.logSubType) === 6) {
-        badgeType = 'update';
+        badgeType = 'download';
         category = 'WORKFLOW';
-        actionTitle = 'Official Report Downloaded';
+        actionTitle = nextStr ? `Report Downloaded (${nextStr})` : 'Official Report Downloaded';
       } else {
         badgeType = 'workflow';
         category = 'WORKFLOW';
@@ -384,7 +512,7 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
         isAI: badgeType === 'ai',
       };
     });
-  }, [activeSourceLogs, assigneeRoleLookup, issueLookupByGuid, engagementId]);
+  }, [activeSourceLogs, assigneeRoleLookup, issueLookupByGuid, engagementId, moduleFilter]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<'ALL' | LogCategoryKey, number> = {
@@ -477,6 +605,21 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
       text = '#0284C7';
       border = '#BAE6FD';
       label = 'Biz Response';
+    } else if (type === 'pull') {
+      bg = '#EFF6FF';
+      text = '#000099';
+      border = '#BFDBFE';
+      label = 'Pull Summary';
+    } else if (type === 'teammate') {
+      bg = '#F3E8FF';
+      text = '#6B21A8';
+      border = '#D8B4FE';
+      label = 'TeamMate Sealed';
+    } else if (type === 'download') {
+      bg = '#F0FDF4';
+      text = '#15803D';
+      border = '#BBF7D0';
+      label = 'Downloaded';
     } else if (type === 'update') {
       bg = '#F8FAFC';
       text = '#334155';
@@ -846,28 +989,106 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
                           </span>
                         )}
 
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          {log.oldValue && log.oldValue !== '-' && (
-                            <span style={{ color: '#64748B', textDecoration: 'line-through' }}>
-                              {stripHtmlToText(log.oldValue)}
-                            </span>
-                          )}
-                          {log.oldValue && log.oldValue !== '-' && log.newValue && (
-                            <ArrowRight style={{ width: '12px', height: '12px', color: '#94A3B8', flexShrink: 0 }} />
-                          )}
-                          {log.newValue && (
-                            <span style={{ color: '#087D0D', fontWeight: 700 }}>
-                              {stripHtmlToText(log.newValue)}
-                            </span>
-                          )}
-                        </div>
+                        {(() => {
+                          const cleanOld = stripHtmlToText(log.oldValue || '').trim();
+                          const cleanNew = stripHtmlToText(log.newValue || '').trim();
+                          const hasMeaningfulOld = Boolean(
+                            cleanOld && cleanOld !== '-' && cleanOld !== '(Empty)'
+                          );
+                          if (hasMeaningfulOld && cleanNew && cleanOld !== cleanNew) {
+                            const segments = computeWordTokenDiff(cleanOld, cleanNew);
+                            return (
+                              <div
+                                style={{
+                                  lineHeight: 1.55,
+                                  wordBreak: 'break-word',
+                                  whiteSpace: 'pre-wrap',
+                                  color: '#0F172A',
+                                }}
+                              >
+                                {segments.map((seg, sIdx) => {
+                                  if (seg.type === 'removed') {
+                                    return (
+                                      <span
+                                        key={sIdx}
+                                        style={{
+                                          color: '#DC2626',
+                                          backgroundColor: '#FEF2F2',
+                                          textDecoration: 'line-through',
+                                          borderRadius: '2px',
+                                          padding: '0 1px',
+                                        }}
+                                      >
+                                        {seg.text}
+                                      </span>
+                                    );
+                                  }
+                                  if (seg.type === 'added') {
+                                    return (
+                                      <span
+                                        key={sIdx}
+                                        style={{
+                                          color: '#15803D',
+                                          backgroundColor: '#F0FDF4',
+                                          fontWeight: 700,
+                                          borderRadius: '2px',
+                                          padding: '0 1px',
+                                        }}
+                                      >
+                                        {seg.text}
+                                      </span>
+                                    );
+                                  }
+                                  return (
+                                    <span key={sIdx} style={{ color: '#0F172A' }}>
+                                      {seg.text}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            );
+                          }
+                          return (
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '8px',
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              {cleanOld && cleanOld !== '-' && (
+                                <span
+                                  style={{
+                                    color: '#DC2626',
+                                    backgroundColor: '#FEF2F2',
+                                    textDecoration: 'line-through',
+                                    padding: '1px 4px',
+                                    borderRadius: '3px',
+                                  }}
+                                >
+                                  {cleanOld}
+                                </span>
+                              )}
+                              {cleanOld && cleanOld !== '-' && cleanNew && (
+                                <ArrowRight style={{ width: '12px', height: '12px', color: '#94A3B8', flexShrink: 0 }} />
+                              )}
+                              {cleanNew && (
+                                <span
+                                  style={{
+                                    color: '#15803D',
+                                    backgroundColor: '#F0FDF4',
+                                    fontWeight: 700,
+                                    padding: '1px 4px',
+                                    borderRadius: '3px',
+                                  }}
+                                >
+                                  {cleanNew}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
 

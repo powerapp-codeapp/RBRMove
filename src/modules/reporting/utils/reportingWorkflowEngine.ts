@@ -68,6 +68,55 @@ export const ENGAGEMENT_STATUS = {
   COMPLETED: 'Completed'
 } as const;
 
+const EXEC_QUEUE_TIERS: Array<{
+  tier: 'Staff' | 'TC' | 'Manager' | 'Director' | 'VP';
+  baseRole: string;
+}> = [
+  { tier: 'Staff', baseRole: 'auditor' },
+  { tier: 'TC', baseRole: 'team-coordinator' },
+  { tier: 'Manager', baseRole: 'manager' },
+  { tier: 'Director', baseRole: 'director' },
+  { tier: 'VP', baseRole: 'vp' },
+];
+
+function decodeExecQueueCode(
+  code?: number | null,
+  track?: 'IT' | 'FinOps'
+): {
+  isCompleted: boolean;
+  tier: 'Staff' | 'TC' | 'Manager' | 'Director' | 'VP' | null;
+  baseRole: string | null;
+  label: string;
+} {
+  const c = Number(code || 0);
+  if (!c) {
+    return {
+      isCompleted: false,
+      tier: 'Staff',
+      baseRole: 'auditor',
+      label: 'Executive Report',
+    };
+  }
+  if (c === 16) {
+    return {
+      isCompleted: true,
+      tier: null,
+      baseRole: null,
+      label: track ? `${track} Completed` : 'Completed',
+    };
+  }
+  const idx = c >= 11 ? c - 11 : c >= 6 ? c - 6 : c - 1;
+  const spec = EXEC_QUEUE_TIERS[Math.max(0, Math.min(4, idx))] || EXEC_QUEUE_TIERS[0];
+  const family = c >= 11 ? 'Re-evaluation' : c >= 6 ? 'In Progress' : 'Pending';
+  const trackPrefix = track ? `${track} ` : '';
+  return {
+    isCompleted: false,
+    tier: spec.tier,
+    baseRole: spec.baseRole,
+    label: `${family} ${trackPrefix}${spec.tier}`,
+  };
+}
+
 export const formatUSDateTime = (dateTimeStr?: string): string => {
   if (!dateTimeStr) return '';
   const cleanStr = dateTimeStr.replace(' ', 'T');
@@ -299,7 +348,7 @@ export const getEngagementWorkflowState = (job: any) => {
   // 1. Resolve Engagement Status
   let status: string = ENGAGEMENT_STATUS.NOT_STARTED;
   const rawStatus = (job.status || '').toLowerCase();
-  const rawSubStatus = (job.subStatus || '').toLowerCase();
+  const rawSubStatus = (job.subStatus || job.workflowStatus || '').toLowerCase();
 
   if (
     rawStatus === 'completed' ||
@@ -449,8 +498,83 @@ export const getEngagementWorkflowState = (job: any) => {
     };
   }
 
-  // Rule B.1: Executive Report In Progress (including Zero-Issue audits)
+  // Rule B.1: Executive Report In Progress (including Zero-Issue audits — Live Dual-Track Queue Resolution)
   if (status === ENGAGEMENT_STATUS.EXEC_IN_PROGRESS) {
+    const execSummary = job?.executiveReportSummary;
+    if (
+      execSummary &&
+      (execSummary.itWorkflowStatusCode !== undefined || execSummary.finOpsWorkflowStatusCode !== undefined)
+    ) {
+      const itDec = decodeExecQueueCode(execSummary.itWorkflowStatusCode, 'IT');
+      const finDec = decodeExecQueueCode(execSummary.finOpsWorkflowStatusCode, 'FinOps');
+
+      const queueList: string[] = [];
+      const execOwners: EngagementAssignee[] = [];
+      const ownersByRole: Record<string, string[]> = {};
+
+      const attachTrackOwner = (
+        track: 'IT' | 'FinOps',
+        dec: ReturnType<typeof decodeExecQueueCode>,
+        ownerId?: string,
+        ownerName?: string
+      ) => {
+        if (dec.isCompleted) return;
+        queueList.push(dec.label);
+        const normOwnerId = (ownerId || '').replace(/[{}]/g, '').toLowerCase().trim();
+        let matched =
+          (normOwnerId &&
+            allAssignees.find(
+              (a) => (a.id || '').replace(/[{}]/g, '').toLowerCase().trim() === normOwnerId
+            )) ||
+          (dec.baseRole
+            ? allAssignees.find((a) => {
+                const det = getRoleDetails(a.roleId || a.roleName);
+                return det.baseRole === dec.baseRole && det.domain === track;
+              })
+            : undefined);
+
+        if (!matched && ownerName) {
+          matched = {
+            id: ownerId || `${track}-${dec.tier}`,
+            name: ownerName,
+            displayName: ownerName,
+            email: '',
+            initials: buildOwnerInitials(ownerName),
+            roleId: `${track} ${dec.tier || ''}`.trim(),
+            roleName: `${track} ${dec.tier || ''}`.trim(),
+            roleAbbr: `${track === 'FinOps' ? 'FN' : 'IT'} ${dec.tier || ''}`.trim(),
+          };
+        }
+        if (matched) {
+          execOwners.push(matched);
+          const rKey = `${track} ${dec.tier || 'Owner'}`;
+          ownersByRole[rKey] = [matched.displayName || matched.name];
+        }
+      };
+
+      attachTrackOwner('IT', itDec, execSummary.itCurrentOwnerId, execSummary.itCurrentOwnerName);
+      attachTrackOwner('FinOps', finDec, execSummary.finOpsCurrentOwnerId, execSummary.finOpsCurrentOwnerName);
+
+      if (queueList.length === 0) {
+        queueList.push('Executive Report');
+      }
+      const dedupedExecOwners = dedupeOwnerAssignees(execOwners);
+      const fallbackOwners = dedupedExecOwners.length > 0 ? dedupedExecOwners : dirAssignees;
+      return {
+        status: ENGAGEMENT_STATUS.EXEC_IN_PROGRESS,
+        queue: queueList.join(' | '),
+        queueList,
+        queueVariant: 'exec-inprogress',
+        owners: fallbackOwners.map((o) => o.displayName || o.name),
+        ownerAssignees: fallbackOwners,
+        ownerText: fallbackOwners.map((o) => o.displayName || o.name).join(', '),
+        ownersByRole:
+          Object.keys(ownersByRole).length > 0 ? ownersByRole : { Director: defaultDir },
+        isPendingBusiness: false,
+        issuesCount: engIssues.length
+      };
+    }
+
     return {
       status: ENGAGEMENT_STATUS.EXEC_IN_PROGRESS,
       queue: 'Executive Report',
@@ -782,9 +906,9 @@ export const isIssueNeedingUserAction = (iss: any, role?: string): boolean => {
 export const isAuditNeedingAction = (
   job: any,
   role?: string,
-  _userEmail?: string,
-  _userId?: string,
-  _userName?: string
+  userEmail?: string,
+  userId?: string,
+  userName?: string
 ): boolean => {
   if (!job) return false;
   const { baseRole } = getRoleDetails(role);
@@ -798,11 +922,46 @@ export const isAuditNeedingAction = (
     return true;
   }
 
-  // 2. Executive / Post-Audit Report stage alignment
-  if (
-    (wf.status === ENGAGEMENT_STATUS.AUDIT_COMPLETED || wf.status === ENGAGEMENT_STATUS.EXEC_IN_PROGRESS) &&
-    baseRole === 'director'
-  ) {
+  // 2. Executive / Post-Audit Report stage alignment (Dual-Track IT + FinOps Queue Matching)
+  if (wf.status === ENGAGEMENT_STATUS.EXEC_IN_PROGRESS) {
+    const execSummary = job.executiveReportSummary;
+    if (
+      execSummary &&
+      (execSummary.itWorkflowStatusCode !== undefined || execSummary.finOpsWorkflowStatusCode !== undefined)
+    ) {
+      const { domain } = getRoleDetails(role);
+      const callerTrack: 'IT' | 'FinOps' = domain === 'FinOps' ? 'FinOps' : 'IT';
+      const trackStatusCode =
+        callerTrack === 'IT' ? execSummary.itWorkflowStatusCode : execSummary.finOpsWorkflowStatusCode;
+      const decodedTrack = decodeExecQueueCode(trackStatusCode, callerTrack);
+      if (!decodedTrack.isCompleted && decodedTrack.baseRole === baseRole) {
+        return true;
+      }
+      const normUserId = (userId || '').replace(/[{}]/g, '').toLowerCase().trim();
+      const trackOwnerId = (
+        (callerTrack === 'IT' ? execSummary.itCurrentOwnerId : execSummary.finOpsCurrentOwnerId) || ''
+      )
+        .replace(/[{}]/g, '')
+        .toLowerCase()
+        .trim();
+      const trackOwnerName = (
+        (callerTrack === 'IT' ? execSummary.itCurrentOwnerName : execSummary.finOpsCurrentOwnerName) || ''
+      )
+        .toLowerCase()
+        .trim();
+      const normUserName = (userName || '').toLowerCase().trim();
+      const normUserEmail = (userEmail || '').toLowerCase().trim();
+      if (!decodedTrack.isCompleted) {
+        if (normUserId && trackOwnerId && normUserId === trackOwnerId) return true;
+        if (normUserName && trackOwnerName && normUserName === trackOwnerName) return true;
+        if (normUserEmail && trackOwnerName && normUserEmail === trackOwnerName) return true;
+      }
+      return false;
+    }
+    return baseRole === 'director';
+  }
+
+  if (wf.status === ENGAGEMENT_STATUS.AUDIT_COMPLETED && baseRole === 'director') {
     return true;
   }
 

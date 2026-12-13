@@ -4,6 +4,12 @@
 // ==============================================================================
 
 import { stripHtmlToText } from '../../../utils/richTextUtils';
+import type {
+  ExecutiveAiPayloadShape,
+  ExecutiveIssueBundleItem,
+  ExecutiveProcessBreakdownItem,
+  ExecutiveSummaryRecord,
+} from '../../../types/dataverse.types';
 
 export interface ProcessMatrixRow {
   processTitle: string;
@@ -44,6 +50,10 @@ export interface ExecutiveSummaryData {
     criticalIssue?: { title: string; description: string };
     majorIssue?: { title: string; description: string };
     zeroIssueNote?: string;
+    criticalIssuesIT?: ExecutiveIssueBundleItem[];
+    majorIssuesIT?: ExecutiveIssueBundleItem[];
+    criticalIssuesFinOps?: ExecutiveIssueBundleItem[];
+    majorIssuesFinOps?: ExecutiveIssueBundleItem[];
   };
 }
 
@@ -377,5 +387,331 @@ export function generateExecutiveSummaryData(job: any): ExecutiveSummaryData {
       criticalIssue: criticalIssueData,
       majorIssue: majorIssueData,
     }
+  };
+}
+
+// ==============================================================================
+// Serialization & AI Response Mapping Helpers for iar_executivereportses
+// ==============================================================================
+
+export function parseExecutiveIssueBundleJson(raw?: string | null): ExecutiveIssueBundleItem[] {
+  if (!raw || typeof raw !== 'string') return [];
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item: any, idx: number) => ({
+        id: String(item?.id || `exec-issue-${idx + 1}`),
+        header: String(item?.header ?? item?.title ?? item?.issue_header ?? ''),
+        description: String(item?.description ?? item?.issue ?? item?.text ?? ''),
+      }))
+      .filter((item) => item.header.trim() || stripHtmlToText(item.description).trim());
+  } catch {
+    return [];
+  }
+}
+
+export function serializeExecutiveIssueBundleJson(items: ExecutiveIssueBundleItem[]): string {
+  const cleaned = (items || []).map((item) => ({
+    header: String(item?.header || ''),
+    description: String(item?.description || ''),
+  }));
+  return JSON.stringify(cleaned);
+}
+
+export function parseExecutiveProcessJson(raw?: string | null): ExecutiveProcessBreakdownItem[] {
+  if (!raw || typeof raw !== 'string') return [];
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((row: any) => {
+        const title = String(row?.name ?? row?.processTitle ?? '').toLowerCase().trim();
+        return title !== 'total issues' && title !== 'grand total';
+      })
+      .map((row: any, idx: number) => {
+        const findings = row?.findings || {};
+        const critical = Number(row?.critical ?? findings?.critical ?? 0) || 0;
+        const major = Number(row?.major ?? findings?.major ?? 0) || 0;
+        const minor = Number(row?.minor ?? findings?.minor ?? 0) || 0;
+        return {
+          id: String(row?.id || `proc-row-${idx + 1}`),
+          name: String(row?.name ?? row?.processTitle ?? ''),
+          critical: Math.max(0, critical),
+          major: Math.max(0, major),
+          minor: Math.max(0, minor),
+        };
+      });
+  } catch {
+    return [];
+  }
+}
+
+export function serializeExecutiveProcessJson(rows: ExecutiveProcessBreakdownItem[]): string {
+  const payload = (rows || []).map((row) => ({
+    name: String(row?.name || '').trim(),
+    findings: {
+      critical: Math.max(0, Number(row?.critical || 0)),
+      major: Math.max(0, Number(row?.major || 0)),
+      minor: Math.max(0, Number(row?.minor || 0)),
+    },
+  }));
+  return JSON.stringify(payload);
+}
+
+export function parseExecutiveAiResponseJson(raw?: any): ExecutiveAiPayloadShape | null {
+  if (!raw) return null;
+  let parsed: any = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  const root = parsed?.response || parsed?.data || parsed;
+  if (!root || typeof root !== 'object') return null;
+
+  const scope = root.scope_summary || {};
+  const cm = root.critical_major_issues || {};
+  const it = cm.it || {};
+  const fin = cm.finance || cm.finops || {};
+
+  const normalizeIssues = (arr: any): Array<{ header: string; description: string }> =>
+    Array.isArray(arr)
+      ? arr.map((item: any) => ({
+          header: String(item?.header ?? item?.issue_header ?? item?.title ?? ''),
+          description: String(item?.description ?? item?.issue ?? ''),
+        }))
+      : [];
+
+  const normalizeProcess = (arr: any) =>
+    Array.isArray(arr)
+      ? arr.map((p: any) => ({
+          name: String(p?.name ?? p?.process_area ?? ''),
+          findings: {
+            critical: Math.max(0, Number(p?.findings?.critical ?? p?.critical ?? 0) || 0),
+            major: Math.max(0, Number(p?.findings?.major ?? p?.major ?? 0) || 0),
+            minor: Math.max(0, Number(p?.findings?.minor ?? p?.minor ?? 0) || 0),
+          },
+        }))
+      : [];
+
+  return {
+    scope_summary: {
+      objective: String(scope.objective || ''),
+      background: String(scope.background || ''),
+      audit_insights: String(scope.audit_insights || ''),
+      process: normalizeProcess(scope.process),
+    },
+    critical_major_issues: {
+      it: {
+        critical_issues: normalizeIssues(it.critical_issues),
+        major_issues: normalizeIssues(it.major_issues),
+      },
+      finance: {
+        critical_issues: normalizeIssues(fin.critical_issues),
+        major_issues: normalizeIssues(fin.major_issues),
+      },
+    },
+  };
+}
+
+/**
+ * Converts an ExecutiveSummaryRecord into the AI flow's structured summary JSON shape
+ * (used for `latest_generated_summary` and `user_modified_summary` in AIExecutiveReGeneration).
+ */
+export function buildSummaryPayloadFromRecord(
+  record: Partial<ExecutiveSummaryRecord>
+): ExecutiveAiPayloadShape {
+  return {
+    scope_summary: {
+      objective: String(record.objective || ''),
+      background: String(record.background || ''),
+      audit_insights: String(record.auditInsights || ''),
+      process: (record.processBreakdown || []).map((row) => ({
+        name: String(row.name || ''),
+        findings: {
+          critical: Math.max(0, Number(row.critical || 0)),
+          major: Math.max(0, Number(row.major || 0)),
+          minor: Math.max(0, Number(row.minor || 0)),
+        },
+      })),
+    },
+    critical_major_issues: {
+      it: {
+        critical_issues: (record.criticalIssuesIT || []).map((i) => ({
+          header: String(i.header || ''),
+          description: String(i.description || ''),
+        })),
+        major_issues: (record.majorIssuesIT || []).map((i) => ({
+          header: String(i.header || ''),
+          description: String(i.description || ''),
+        })),
+      },
+      finance: {
+        critical_issues: (record.criticalIssuesFinOps || []).map((i) => ({
+          header: String(i.header || ''),
+          description: String(i.description || ''),
+        })),
+        major_issues: (record.majorIssuesFinOps || []).map((i) => ({
+          header: String(i.header || ''),
+          description: String(i.description || ''),
+        })),
+      },
+    },
+  };
+}
+
+/**
+ * Applies an AI response payload onto an existing ExecutiveSummaryRecord while strictly
+ * preserving already-entered manual fields `a`-`d` (Q1).
+ */
+export function applyAiPayloadToExecutiveRecord(
+  aiPayload: ExecutiveAiPayloadShape,
+  existing?: Partial<ExecutiveSummaryRecord>
+): Partial<ExecutiveSummaryRecord> {
+  const scope = aiPayload?.scope_summary;
+  const cm = aiPayload?.critical_major_issues;
+  const withIds = (
+    list: Array<{ header?: string; description?: string }> | undefined,
+    prefix: string
+  ): ExecutiveIssueBundleItem[] =>
+    (Array.isArray(list) ? list : []).map((item, idx) => ({
+      id: `${prefix}-${idx + 1}`,
+      header: item?.header || '',
+      description: item?.description || '',
+    }));
+
+  const safeProcess = Array.isArray(scope?.process) ? scope.process : [];
+
+  return {
+    // Preserve manual a-d if already filled (Q1)
+    assessmentPeriod: existing?.assessmentPeriod || '',
+    entitySector: existing?.entitySector || '',
+    entityLocation: existing?.entityLocation || '',
+    metric: existing?.metric || '',
+    // AI-populated targets (8 sections)
+    objective: scope?.objective || '',
+    background: scope?.background || '',
+    auditInsights: scope?.audit_insights || '',
+    processBreakdown: safeProcess.map((p, idx) => ({
+      id: `proc-${idx + 1}`,
+      name: p?.name || '',
+      critical: Number(p?.findings?.critical) || 0,
+      major: Number(p?.findings?.major) || 0,
+      minor: Number(p?.findings?.minor) || 0,
+    })),
+    criticalIssuesIT: withIds(cm?.it?.critical_issues, 'it-crit'),
+    majorIssuesIT: withIds(cm?.it?.major_issues, 'it-maj'),
+    criticalIssuesFinOps: withIds(cm?.finance?.critical_issues, 'fin-crit'),
+    majorIssuesFinOps: withIds(cm?.finance?.major_issues, 'fin-maj'),
+    latestAiResponse: aiPayload,
+  };
+}
+
+export function createEmptyExecutiveRecord(
+  engagementId = '',
+  engagementName = ''
+): ExecutiveSummaryRecord {
+  return {
+    id: '',
+    executiveReportId: '',
+    engagementId,
+    engagementName,
+    assessmentPeriod: '',
+    entitySector: '',
+    entityLocation: '',
+    metric: '',
+    objective: '',
+    processBreakdown: [],
+    background: '',
+    criticalIssuesIT: [],
+    majorIssuesIT: [],
+    criticalIssuesFinOps: [],
+    majorIssuesFinOps: [],
+    auditInsights: '',
+    execStatusCode: 1,
+    execStatusLabel: 'Not Started',
+    isLocked: false,
+    issuesUpdateFlag: false,
+    regenerationIssuesBaseline: [],
+    latestAiResponse: null,
+    teammateStatusCode: 3,
+    teammateStatusLabel: 'Pending',
+    isPushedToTeamMate: false,
+  };
+}
+
+export function convertRecordToExecutiveSummaryData(
+  record: ExecutiveSummaryRecord,
+  jobName?: string
+): ExecutiveSummaryData {
+  const cleanJobName = jobName && jobName !== 'Executive Summary' ? jobName.trim() : '';
+  const cleanTitle = (cleanJobName || record.engagementName || 'Executive Summary').trim();
+  const rows: ProcessMatrixRow[] = (record.processBreakdown || []).map((row) => ({
+    processTitle: row.name,
+    critical: row.critical,
+    major: row.major,
+    minor: row.minor,
+    total: row.critical + row.major + row.minor,
+  }));
+  const totCrit = rows.reduce((s, r) => s + r.critical, 0);
+  const totMaj = rows.reduce((s, r) => s + r.major, 0);
+  const totMin = rows.reduce((s, r) => s + r.minor, 0);
+  const allProcessRows: ProcessMatrixRow[] = [
+    ...rows,
+    {
+      processTitle: 'Total Issues',
+      critical: totCrit,
+      major: totMaj,
+      minor: totMin,
+      total: totCrit + totMaj + totMin,
+    },
+  ];
+  const combinedCritical = [...record.criticalIssuesIT, ...record.criticalIssuesFinOps];
+  const combinedMajor = [...record.majorIssuesIT, ...record.majorIssuesFinOps];
+  const isZero = combinedCritical.length === 0 && combinedMajor.length === 0;
+
+  return {
+    id: record.id,
+    fileName: `${cleanTitle.replace(/[^a-zA-Z0-9_-]+/g, '_')}_ExecSummary`,
+    reportTitle: cleanTitle,
+    auditableEntity: cleanTitle,
+    isZeroIssue: isZero,
+    scopeSummary: {
+      assessmentPeriod: record.assessmentPeriod,
+      entitySector: record.entitySector,
+      entityLocation: record.entityLocation,
+      metric: record.metric,
+      objectiveHtml: record.objective,
+      objectiveText: stripHtmlToText(record.objective),
+      processMatrix: allProcessRows,
+      background: record.background,
+    },
+    auditInsights: {
+      overallText: stripHtmlToText(record.auditInsights),
+      narrativeHtml: record.auditInsights,
+      paragraphs: [stripHtmlToText(record.auditInsights)],
+    },
+    criticalMajorSection: {
+      criticalIssuesIT: record.criticalIssuesIT,
+      majorIssuesIT: record.majorIssuesIT,
+      criticalIssuesFinOps: record.criticalIssuesFinOps,
+      majorIssuesFinOps: record.majorIssuesFinOps,
+      criticalIssue: combinedCritical[0]
+        ? { title: combinedCritical[0].header, description: combinedCritical[0].description }
+        : undefined,
+      majorIssue: combinedMajor[0]
+        ? { title: combinedMajor[0].header, description: combinedMajor[0].description }
+        : undefined,
+      zeroIssueNote: isZero ? 'The audit review did not identify any critical or major issues.' : undefined,
+    },
   };
 }

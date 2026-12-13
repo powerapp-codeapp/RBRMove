@@ -19,6 +19,7 @@ import { SharedButton, SharedTooltip } from '../../../components/shared';
 export interface CommentUser {
   userId: string;
   name: string;
+  email?: string;
   role?: string;
   avatar?: string;
   avatarBg?: string;
@@ -57,6 +58,8 @@ interface FieldCommentPopoverProps {
   currentUser: CommentUser;
   availableUsers?: CommentUser[];
   placement?: 'up' | 'down';
+  canAddComment?: boolean;
+  readOnlyMessage?: string;
   onAddComment: (text: string, taggedUser?: CommentUser) => void;
   onResolveComment: (commentId: string) => void;
 }
@@ -70,6 +73,8 @@ export const FieldCommentPopover: React.FC<FieldCommentPopoverProps> = ({
   currentUser,
   availableUsers = [],
   placement = 'down',
+  canAddComment = true,
+  readOnlyMessage,
   onAddComment,
   onResolveComment,
 }) => {
@@ -250,9 +255,16 @@ export const FieldCommentPopover: React.FC<FieldCommentPopoverProps> = ({
           </div>
         ) : (
           comments.map((c) => {
-            const isTaggedToCurrentUser =
-              c.taggedUserId && (c.taggedUserId === currentUser.userId || c.taggedUserName === currentUser.name);
-            const canResolve = !c.taggedUserId || isTaggedToCurrentUser;
+            const normTaggedId = (c.taggedUserId || '').replace(/[{}]/g, '').trim().toLowerCase();
+            const normCurrentId = (currentUser.userId || '').replace(/[{}]/g, '').trim().toLowerCase();
+            const normTaggedName = (c.taggedUserName || '').trim().toLowerCase();
+            const normCurrentName = (currentUser.name || '').trim().toLowerCase();
+            const isTaggedToCurrentUser = Boolean(
+              c.taggedUserId &&
+                ((normTaggedId && normCurrentId && normTaggedId === normCurrentId) ||
+                  (normTaggedName && normCurrentName && normTaggedName === normCurrentName))
+            );
+            const canResolve = canAddComment && (!c.taggedUserId || isTaggedToCurrentUser);
 
             // Resolve actual role of the comment author from engagement availableUsers or currentUser (engagement-scoped)
             const authorIdLower = (c.authorId || '').replace(/[{}]/g, '').trim().toLowerCase();
@@ -420,19 +432,20 @@ export const FieldCommentPopover: React.FC<FieldCommentPopoverProps> = ({
         )}
       </div>
 
-      {/* Add New Comment Box */}
-      <div
-        style={{
-          padding: '10px 12px',
-          borderTop: '1px solid #E2E8F0',
-          backgroundColor: '#ffffff',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '7px',
-          borderBottomLeftRadius: isDrawerMode ? 0 : '7px',
-          borderBottomRightRadius: isDrawerMode ? 0 : '7px',
-        }}
-      >
+      {/* Add New Comment Box (or Read-Only / Sealed notice) */}
+      {canAddComment ? (
+        <div
+          style={{
+            padding: '10px 12px',
+            borderTop: '1px solid #E2E8F0',
+            backgroundColor: '#ffffff',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '7px',
+            borderBottomLeftRadius: isDrawerMode ? 0 : '7px',
+            borderBottomRightRadius: isDrawerMode ? 0 : '7px',
+          }}
+        >
         {/* Tag Picker Row */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'relative' }} ref={tagDropdownRef}>
           {selectedTaggedUser ? (
@@ -612,6 +625,21 @@ export const FieldCommentPopover: React.FC<FieldCommentPopoverProps> = ({
           </SharedTooltip>
         </div>
       </div>
+      ) : (
+        <div
+          style={{
+            padding: '10px 12px',
+            borderTop: '1px solid #E2E8F0',
+            backgroundColor: '#F8FAFC',
+            fontSize: '11px',
+            color: '#64748B',
+            borderBottomLeftRadius: isDrawerMode ? 0 : '7px',
+            borderBottomRightRadius: isDrawerMode ? 0 : '7px',
+          }}
+        >
+          {readOnlyMessage || 'Comments are locked in Read-Only mode.'}
+        </div>
+      )}
     </>
   );
 

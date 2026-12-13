@@ -38,7 +38,10 @@ export const Iar_issuecommentsesiar_field = {
   28: 'IBT(USD)',
   29: 'Net Income(USD)',
   30: 'Total Assets(USD)',
-  31: 'Exception - Remed Date'
+  31: 'Exception - Remed Date',
+  32: 'Accountable Contact',
+  33: 'Supporting Contacts',
+  34: 'Compliance Observer'
 } as const;
 export type Iar_issuecommentsesiar_field = keyof typeof Iar_issuecommentsesiar_field;
 export const Iar_issuecommentsesstatecode = {

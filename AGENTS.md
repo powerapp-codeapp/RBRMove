@@ -56,6 +56,7 @@ Always refer to the following project specifications located in `docs/`:
 4. [docs/UI_DESIGN_HARMONIZATION_SPEC.md](file:///d:/IAR/docs/UI_DESIGN_HARMONIZATION_SPEC.md) — Corporate Brand Standards, Colors, Typography & Standardized UI Components (`SharedTable`, `SharedAccordion`, `SharedButton`, inputs).
 5. [docs/DATAVERSE_SCHEMA_SPEC.md](file:///d:/IAR/docs/DATAVERSE_SCHEMA_SPEC.md) — Foundational Dataverse Data Model, Entities, and OptionSets.
 6. [docs/INTEGRATION_AUTOMATION_SPEC.md](file:///d:/IAR/docs/INTEGRATION_AUTOMATION_SPEC.md) — Foundational Power Automate Flow Contracts, SharePoint Folders, and ADLS Containers.
+7. [docs/EXECUTIVE_SUMMARY_REQUIREMENTS.md](file:///d:/IAR/docs/EXECUTIVE_SUMMARY_REQUIREMENTS.md) — Dedicated Executive Summary Requirements Specification (Living Document: fields, AI generation/formatting, dual-track workflows, locking, auto-save, PDF/Word exports).
 
 ---
 

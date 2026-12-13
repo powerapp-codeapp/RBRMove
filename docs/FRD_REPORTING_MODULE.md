@@ -11,7 +11,7 @@
 | **System Name** | Intelligent Audit Reporting (IAR) Platform |
 | **Target Architecture** | Power Apps Code App (React/TS), Dataverse, Power Automate, SharePoint, ADLS |
 | **Module Scope** | **Reporting Module** (Full End-to-End Implementation Across 9 Phases) |
-| **Reference Sources** | [Backup_JNJ_IAR](file:///d:/IAR/Backup_JNJ_IAR/) (Business Logic), [Backup_IAR-components](file:///d:/IAR/Backup_IAR-components/) (UI System), [UPDATED_WORKFLOW_REQUIREMENTS.md](file:///d:/IAR/docs/UPDATED_WORKFLOW_REQUIREMENTS.md) |
+| **Reference Sources** | [Backup_JNJ_IAR](file:///d:/IAR/Backup_JNJ_IAR/) (Business Logic), [Backup_IAR-components](file:///d:/IAR/Backup_IAR-components/) (UI System), [UPDATED_WORKFLOW_REQUIREMENTS.md](file:///d:/IAR/docs/UPDATED_WORKFLOW_REQUIREMENTS.md), [EXECUTIVE_SUMMARY_REQUIREMENTS.md](file:///d:/IAR/docs/EXECUTIVE_SUMMARY_REQUIREMENTS.md) |
 | **Current Status** | **Approved / Aligned to Implementation** (November 29, 2026) |
 
 ### 1.1 Business Purpose
@@ -157,7 +157,10 @@ Whenever a **Director** or **VP** calls back an issue, sends an issue backward v
 3. **Engagement Lifecycle Status** resets to **`Audit Report Inprogress`** (`822500001`).
 4. **Audit Manager Notification**: Power Automate dispatches an immediate queue arrival alert to the Audit Manager so the supervisory team can re-evaluate and re-bundle once the routed finding clears review.
 
-### 3.3 Header Notification Center (`NotificationDrawer.tsx`)
+### 3.3 Executive Summary Studio (`ExecutiveStudioView.tsx`)
+- **Dedicated Functional Specification**: All Executive Summary field definitions, AI generation/regeneration/formatting rules, dual-track IT/FinOps workflow statuses, locking (30-min auto-unlock), auto-save, Pull Summary, Zero-Issue support, and PDF/Word generation requirements are maintained in [EXECUTIVE_SUMMARY_REQUIREMENTS.md](file:///d:/IAR/docs/EXECUTIVE_SUMMARY_REQUIREMENTS.md).
+
+### 3.4 Header Notification Center (`NotificationDrawer.tsx`)
 - **Native Dataverse Persistence**: Backed by `iar_usernotificationses`.
 - **Dynamic Header Bell**: Unread counter badge updates in real time via polling hook (`useNotifications.ts`).
 - **Filter Tabs**: `All`, `Mentions` (`@mentions`), and `Queue` (queue arrivals).

@@ -259,7 +259,10 @@
             "IBT(USD)",
             "Net Income(USD)",
             "Total Assets(USD)",
-            "Exception - Remed Date"
+            "Exception - Remed Date",
+            "Accountable Contact",
+            "Supporting Contacts",
+            "Compliance Observer"
           ],
           "x-ms-enum-values": [
             1,
@@ -292,9 +295,15 @@
             28,
             29,
             30,
-            31
+            31,
+            32,
+            33,
+            34
           ],
           "Color": [
+            null,
+            null,
+            null,
             null,
             null,
             null,

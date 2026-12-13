@@ -5,6 +5,86 @@
  */
 
 export const dataSourcesInfo = {
+  "aiexecutivegeneration": {
+    "tableId": "",
+    "version": "",
+    "primaryKey": "",
+    "dataSourceType": "Connector",
+    "apis": {
+      "Run": {
+        "path": "/{connectionId}/triggers/manual/run",
+        "method": "POST",
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "input",
+            "in": "body",
+            "required": true,
+            "type": "object"
+          },
+          {
+            "name": "api-version",
+            "in": "query",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responseInfo": {
+          "200": {
+            "type": "object"
+          },
+          "default": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  },
+  "aiexecutiveregeneration": {
+    "tableId": "",
+    "version": "",
+    "primaryKey": "",
+    "dataSourceType": "Connector",
+    "apis": {
+      "Run": {
+        "path": "/{connectionId}/triggers/manual/run",
+        "method": "POST",
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "input",
+            "in": "body",
+            "required": true,
+            "type": "object"
+          },
+          {
+            "name": "api-version",
+            "in": "query",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responseInfo": {
+          "200": {
+            "type": "object"
+          },
+          "default": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  },
   "aiissueevaluation": {
     "tableId": "",
     "version": "",
@@ -172,6 +252,27 @@ export const dataSourcesInfo = {
     "dataSourceType": "Dataverse",
     "apis": {}
   },
+  "iar_aiexecutivefieldeditlogses": {
+    "tableId": "",
+    "version": "",
+    "primaryKey": "iar_aiexecutivefieldeditlogsid",
+    "dataSourceType": "Dataverse",
+    "apis": {}
+  },
+  "iar_aiexecutivefieldlogses": {
+    "tableId": "",
+    "version": "",
+    "primaryKey": "iar_aiexecutivefieldlogsid",
+    "dataSourceType": "Dataverse",
+    "apis": {}
+  },
+  "iar_aiexecutivegeneratedlogses": {
+    "tableId": "",
+    "version": "",
+    "primaryKey": "iar_aiexecutivegeneratedlogsid",
+    "dataSourceType": "Dataverse",
+    "apis": {}
+  },
   "iar_aiformattedlogses": {
     "tableId": "",
     "version": "",
@@ -218,6 +319,20 @@ export const dataSourcesInfo = {
     "tableId": "",
     "version": "",
     "primaryKey": "iar_engagementsid",
+    "dataSourceType": "Dataverse",
+    "apis": {}
+  },
+  "iar_executivereportcommentses": {
+    "tableId": "",
+    "version": "",
+    "primaryKey": "iar_executivereportcommentsid",
+    "dataSourceType": "Dataverse",
+    "apis": {}
+  },
+  "iar_executivereportses": {
+    "tableId": "",
+    "version": "",
+    "primaryKey": "iar_executivereportsid",
     "dataSourceType": "Dataverse",
     "apis": {}
   },

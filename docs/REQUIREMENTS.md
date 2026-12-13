@@ -86,7 +86,7 @@ The audit lifecycle encompasses six distinct modules:
 | **1. Pre-Planning** | Annual audit planning, portfolio assessment, risk universe analysis, resource readiness. | **Navigation Only** (Active tab & placeholder state) |
 | **2. Planning** | Scoping, initial notification letter, stakeholder alignment, engagement budgeting. | **Navigation Only** (Active tab & placeholder state) |
 | **3. Fieldwork** | Test procedure execution, sample testing, audit evidence documentation. | **Navigation Only** (Active tab & placeholder state) |
-| **4. Reporting** | **Issue synthesis, AI generation/regeneration, multi-level review approvals, executive reporting, business responses, notification engine, and final sign-off.** | **IN FULL SCOPE** (Primary focus of current development) |
+| **4. Reporting** | **Issue synthesis, AI generation/regeneration, multi-level review approvals, executive reporting ([EXECUTIVE_SUMMARY_REQUIREMENTS.md](file:///d:/IAR/docs/EXECUTIVE_SUMMARY_REQUIREMENTS.md)), business responses, notification engine, and final sign-off.** | **IN FULL SCOPE** (Primary focus of current development) |
 | **5. Wrap-up** | Remediation tracking, workpaper archival, final close-out letters, audit committee submission. | **Navigation Only** (Active tab & placeholder state) |
 | **6. Dashboards** | Executive KPI metrics, open issue heatmaps, aging analysis, cross-engagement trends. | **Navigation Only** (Active tab & placeholder state) |
 
@@ -164,5 +164,6 @@ With the architecture baseline aligned, the full suite of reporting specificatio
 - **Workpaper Structure**: Finding attributes (Header, Test Procedure, Root Cause, Impact, Recommendation, Mitigating Controls, Compliance Standards, Business Management Response).
 - **AI Synthesis Lifecycle**: Generation, iterative refinement, side-by-side candidate comparison, and field-level hybrid adoption.
 - **Workflow State Machine**: 18 issue statuses (`822500000`–`822500017`) and 5 engagement report statuses (`822500000`–`822500004`).
+- **Executive Summary Requirements (Living Specification)**: Detailed field specifications, dual-track workflows, AI synthesis, locking/auto-save, and export requirements maintained in [EXECUTIVE_SUMMARY_REQUIREMENTS.md](file:///d:/IAR/docs/EXECUTIVE_SUMMARY_REQUIREMENTS.md).
 - **Notification Engine**: Real-time polling, drawer filters (`All`, `Unread`, `Mentions`), deep-linking context, and Dataverse persistence.
 - **Power Automate & Storage Connectors**: HTTP endpoint contracts, Dataverse schema mapping, SharePoint attachment APIs, ADLS endpoints, and the SharePoint List bridge.

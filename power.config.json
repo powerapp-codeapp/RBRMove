@@ -58,6 +58,30 @@
         "workflowDisplayName": "Getting Policy Document",
         "workflowName": "9d6d0627-bbf3-f111-bcd0-7c1e520e2b9b"
       }
+    },
+    "030f55d9-72be-4371-82ac-b7d00c6280b8": {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
+      "displayName": "Logic flows",
+      "dataSources": [
+        "aiexecutiveregeneration"
+      ],
+      "workflowDetails": {
+        "workflowEntityId": "6bd8d866-43f5-f111-bcd0-7c1e520e2b9b",
+        "workflowDisplayName": "AIExecutiveReGeneration",
+        "workflowName": "2c46d0ab-c095-43b1-7ab4-49ae950555fe"
+      }
+    },
+    "2b2fe87e-bea9-428b-91fa-b7254b420001": {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
+      "displayName": "Logic flows",
+      "dataSources": [
+        "aiexecutivegeneration"
+      ],
+      "workflowDetails": {
+        "workflowEntityId": "79df1a01-43f5-f111-bcd0-7c1e520e2b9b",
+        "workflowDisplayName": "AIExecutiveGeneration",
+        "workflowName": "76cf16c2-e032-ed7d-8d92-d501b51a5980"
+      }
     }
   },
   "databaseReferences": {
@@ -256,6 +280,31 @@
         "iar_issueownerses": {
           "entitySetName": "iar_issueownerses",
           "logicalName": "iar_issueowners",
+          "isHidden": false
+        },
+        "executivereports": {
+          "entitySetName": "iar_executivereportses",
+          "logicalName": "iar_executivereports",
+          "isHidden": false
+        },
+        "executivereportcomments": {
+          "entitySetName": "iar_executivereportcommentses",
+          "logicalName": "iar_executivereportcomments",
+          "isHidden": false
+        },
+        "aiexecutivefieldlogs": {
+          "entitySetName": "iar_aiexecutivefieldlogses",
+          "logicalName": "iar_aiexecutivefieldlogs",
+          "isHidden": false
+        },
+        "aiexecutivefieldeditlogs": {
+          "entitySetName": "iar_aiexecutivefieldeditlogses",
+          "logicalName": "iar_aiexecutivefieldeditlogs",
+          "isHidden": false
+        },
+        "aiexecutivegeneratedlogs": {
+          "entitySetName": "iar_aiexecutivegeneratedlogses",
+          "logicalName": "iar_aiexecutivegeneratedlogs",
           "isHidden": false
         }
       },

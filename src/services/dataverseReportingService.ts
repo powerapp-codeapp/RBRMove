@@ -17,6 +17,7 @@ import { Iar_proceduresesService } from '../generated/services/Iar_proceduresesS
 import { Iar_taxonomiesesService } from '../generated/services/Iar_taxonomiesesService';
 import { Iar_issuelogsesService } from '../generated/services/Iar_issuelogsesService';
 import { Iar_issuecommentsesService } from '../generated/services/Iar_issuecommentsesService';
+import { Iar_executivereportsesService } from '../generated/services/Iar_executivereportsesService';
 import { AITextFormattingService } from '../generated/services/AITextFormattingService';
 import { AIIssueEvaluationService } from '../generated/services/AIIssueEvaluationService';
 import { GettingPolicyDocumentService } from '../generated/services/GettingPolicyDocumentService';
@@ -95,7 +96,7 @@ function computeAgingFromTimestamp(rawDate?: any): string {
   return `${days} ${days === 1 ? 'day' : 'days'} ${hours} Hours`;
 }
 
-function extractDataverseArray(res: any): any[] {
+export function extractDataverseArray(res: any): any[] {
   if (!res) return [];
   let target = res;
   if (typeof res === 'object' && 'status' in res) {
@@ -143,7 +144,7 @@ export const extractCleanGuid = (val?: any): string => {
  * If the host iframe bridge does not respond (e.g. running outside Power Apps host),
  * rejects cleanly after timeout instead of hanging indefinitely.
  */
-function withTimeout<T>(promise: Promise<T>, ms: number = 30000, opName: string = 'Service'): Promise<T> {
+export function withTimeout<T>(promise: Promise<T>, ms: number = 30000, opName: string = 'Service'): Promise<T> {
   const isStandalone = typeof window !== 'undefined' && window.parent === window;
   const effectiveMs = isStandalone ? Math.min(ms, 2500) : ms;
   let timer: any;
@@ -561,7 +562,8 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
       issuesRes,
       taxonomiesRes,
       issueOwnersRes,
-      issueBizOwnersRes
+      issueBizOwnersRes,
+      execReportsRes
     ] = await Promise.allSettled([
       fetchAllDataversePages((opts) => Iar_assessmentsService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_assessmentsService.getAll' }),
       fetchAllDataversePages((opts) => Iar_engagementsesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_engagementsesService.getAll' }),
@@ -575,7 +577,12 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
       fetchAllDataversePages((opts) => Iar_issuesesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_issuesesService.getAll' }),
       fetchAllDataversePages((opts) => Iar_taxonomiesesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_taxonomiesesService.getAll' }),
       fetchAllDataversePages((opts) => Iar_issueownersesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_issueownersesService.getAll' }),
-      fetchAllDataversePages((opts) => Iar_issuebusinessownersesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_issuebusinessownersesService.getAll' })
+      fetchAllDataversePages((opts) => Iar_issuebusinessownersesService.getAll(opts), { maxPageSize: 5000, opName: 'Iar_issuebusinessownersesService.getAll' }),
+      fetchAllDataversePages((opts) => Iar_executivereportsesService.getAll(opts), {
+        filter: 'statecode eq 0',
+        maxPageSize: 5000,
+        opName: 'Iar_executivereportsesService.getAll(queue)'
+      })
     ]);
 
     // Build structured diagnostics safely
@@ -622,6 +629,7 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
     const liveTaxonomies = extractDataverseArray(taxonomiesRes);
     const liveIssueOwners = extractDataverseArray(issueOwnersRes);
     const liveIssueBizOwners = extractDataverseArray(issueBizOwnersRes);
+    const liveExecReports = extractDataverseArray(execReportsRes);
 
     // We are connected to live Dataverse if the host resolved any entity successfully
     const isLiveConnected = [
@@ -835,6 +843,18 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
       }
       if (r.iar_name) {
         tmRoleByTmId.set(String(r.iar_name).toLowerCase(), r);
+      }
+    });
+
+    // Index Executive Summary reports by engagement GUID (1:1 active executive report per engagement)
+    const execReportByEngGuid = new Map<string, any>();
+    liveExecReports.forEach((er: any) => {
+      if (er.statecode !== undefined && Number(er.statecode) !== 0) return;
+      const eGuid = normalizeId(er._iar_engagementid_value || er.iar_engagementid);
+      if (!eGuid) return;
+      const prev = execReportByEngGuid.get(eGuid);
+      if (!prev || new Date(er.createdon || 0).getTime() >= new Date(prev.createdon || 0).getTime()) {
+        execReportByEngGuid.set(eGuid, er);
       }
     });
 
@@ -1625,6 +1645,29 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
           i.businessResponseRequested = isBusinessResponseRequested;
         });
 
+        const rawExec = execReportByEngGuid.get(normEngId);
+        const itExecOwnerGuid = rawExec ? normalizeId(rawExec._iar_itcurrentowner_value || rawExec.iar_itcurrentowner) : '';
+        const finExecOwnerGuid = rawExec ? normalizeId(rawExec._iar_finopscurrentowner_value || rawExec.iar_finopscurrentowner) : '';
+        const executiveReportSummary = rawExec
+          ? {
+              id: normalizeId(rawExec.iar_executivereportsid || rawExec.id),
+              execStatusCode: Number(rawExec.iar_execstatus || 1),
+              itWorkflowStatusCode: rawExec.iar_itworkflowstatus ? Number(rawExec.iar_itworkflowstatus) : undefined,
+              finOpsWorkflowStatusCode: rawExec.iar_finopsworkflowstatus ? Number(rawExec.iar_finopsworkflowstatus) : undefined,
+              itCurrentOwnerId: itExecOwnerGuid || undefined,
+              itCurrentOwnerName:
+                (itExecOwnerGuid && userById.get(itExecOwnerGuid)?.fullname) ||
+                rawExec['_iar_itcurrentowner_value@OData.Community.Display.V1.FormattedValue'] ||
+                undefined,
+              finOpsCurrentOwnerId: finExecOwnerGuid || undefined,
+              finOpsCurrentOwnerName:
+                (finExecOwnerGuid && userById.get(finExecOwnerGuid)?.fullname) ||
+                rawExec['_iar_finopscurrentowner_value@OData.Community.Display.V1.FormattedValue'] ||
+                undefined,
+              isPushedToTeamMate: Number(rawExec.iar_teammatestatus) === 2,
+            }
+          : undefined;
+
         const resolvedLeadOwner = assignedUsersList[0]?.name || 'Unassigned';
 
         const baseJob = {
@@ -1644,6 +1687,7 @@ export function fetchDataverseReportingData(): Promise<DataverseReportingPayload
           status: mappedReportStatus.status,
           subStatus: mappedReportStatus.workflowStatus,
           workflowStatus: mappedReportStatus.workflowStatus,
+          executiveReportSummary,
           businessResponseRequested: isBusinessResponseRequested,
           executionStatus: mappedReportStatus.status === 'Completed' ? 'Completed' : (mappedReportStatus.status === 'Not Started' ? 'Pending' : 'Running'),
           issuesList: engIssues,
@@ -2608,6 +2652,7 @@ export async function createDataverseIssue(
 
   // Step 2: Insert immutable audit trail entry in iar_issuelogses
   if (createdId && cleanEngId.includes('-')) {
+    flagExecutiveReportIssuesUpdated(cleanEngId).catch(() => {});
     try {
       await Iar_issuelogsesService.create({
         iar_issuelogid: `LOG-${Date.now().toString().slice(-6)}`,
@@ -2886,7 +2931,7 @@ export async function resolveTaxonomyGuidByValue(val?: string): Promise<string |
  * Updates iar_Criticality@odata.bind on iar_issueses when an issue's criticality is changed in the studio.
  */
 export async function updateIssueCriticalityInDataverse(issueId: string, criticalityVal: string, engagementId?: string): Promise<void> {
-  const { cleanIssueGuid } = await resolveIssueGuidAndEngagementGuid(issueId, engagementId);
+  const { cleanIssueGuid, cleanEngGuid } = await resolveIssueGuidAndEngagementGuid(issueId, engagementId);
   if (!isGuid(cleanIssueGuid)) return;
 
   try {
@@ -2895,6 +2940,10 @@ export async function updateIssueCriticalityInDataverse(issueId: string, critica
       await Iar_issuesesService.update(cleanIssueGuid, {
         'iar_Criticality@odata.bind': `/iar_taxonomieses(${taxGuid})`
       } as any);
+      const targetEng = isGuid(cleanEngGuid) ? cleanEngGuid : extractCleanGuid(engagementId);
+      if (isGuid(targetEng)) {
+        flagExecutiveReportIssuesUpdated(targetEng).catch(() => {});
+      }
       console.info(`[DataverseReportingService] Updated iar_Criticality on issue ${cleanIssueGuid} to ${criticalityVal} (${taxGuid})`);
     }
   } catch (err) {
@@ -3190,6 +3239,16 @@ export async function updateDataverseIssueFields(
       const baseStamp = Date.now().toString().slice(-6);
 
       if (fieldDiffs.length > 0) {
+        const trackedKeys = new Set([
+          'iar_issuetitle',
+          'iar_description',
+          'iar_criticality',
+          'iar_processarea',
+          'iar_function',
+        ]);
+        if (isGuid(cleanEngGuid) && fieldDiffs.some((d) => trackedKeys.has(d.fieldKey.toLowerCase()))) {
+          flagExecutiveReportIssuesUpdated(cleanEngGuid).catch(() => {});
+        }
         await Promise.all(
           fieldDiffs.map((diff, idx) => {
             const logPayload: any = {
@@ -3476,8 +3535,9 @@ export const FIELD_KEY_TO_OPTION_SET: Record<string, number> = {
   totalAssetsUsd: 30, // Total Assets(USD)
   exceptionRemedDate: 31, // Exception - Remed Date
   revisedRemediationDate: 31, // Exception - Remed Date (Revised Remediation Date)
-  primaryBusinessOwnerId: 4,
-  secondaryBusinessOwnerIds: 4,
+  primaryBusinessOwnerId: 32, // Accountable Contact
+  secondaryBusinessOwnerIds: 33, // Supporting Contacts
+  complianceObserverId: 34, // Compliance Observer
   businessManagementReason: 13,
   businessManagementResponse: 13,
   agreedRemediationDate: 31,
@@ -3516,6 +3576,9 @@ export const OPTION_SET_TO_FIELD_KEY: Record<number, string> = {
   29: 'netIncomeUsd',
   30: 'totalAssetsUsd',
   31: 'revisedRemediationDate',
+  32: 'primaryBusinessOwnerId',
+  33: 'secondaryBusinessOwnerIds',
+  34: 'complianceObserverId',
 };
 
 const getCaseInsensitive = (obj: any, ...keys: string[]): any => {
@@ -3618,6 +3681,16 @@ const FIELD_LABEL_TO_KEY: Record<string, string> = {
   'primary business owner': 'primaryBusinessOwnerId',
   'primarybusinessowner': 'primaryBusinessOwnerId',
   'primarybusinessownerid': 'primaryBusinessOwnerId',
+  'accountable contact': 'primaryBusinessOwnerId',
+  'accountablecontact': 'primaryBusinessOwnerId',
+  'supporting contacts': 'secondaryBusinessOwnerIds',
+  'supporting contact(s)': 'secondaryBusinessOwnerIds',
+  'supportingcontact': 'secondaryBusinessOwnerIds',
+  'supportingcontacts': 'secondaryBusinessOwnerIds',
+  'secondarybusinessownerids': 'secondaryBusinessOwnerIds',
+  'compliance observer': 'complianceObserverId',
+  'complianceobserver': 'complianceObserverId',
+  'complianceobserverid': 'complianceObserverId',
 };
 
 const resolveFieldKey = (rawField: any, rawFieldName?: any): string => {
@@ -4439,6 +4512,9 @@ export async function toggleIssueFunction(
     );
     assertDataverseSuccess(toggleRes, 'Iar_issuesesService.update(toggleIssueFunction)');
     invalidateReportingFetchCache();
+    if (isGuid(cleanEngGuid)) {
+      flagExecutiveReportIssuesUpdated(cleanEngGuid).catch(() => {});
+    }
     console.info(`[DataverseReportingService] Successfully updated iar_issueses iar_function=${nextFunctionCode}, iar_issuestatus=${targetStatusCode}, owner=${targetOwnerName}`);
 
     // 3. Log event into iar_issuelogses
@@ -4647,7 +4723,8 @@ async function resolveAuditLogLookupMaps(): Promise<{
 function mapDataverseIssueLogsToAuditTrail(
   matched: any[],
   userMap: Map<string, string>,
-  fallbackRecordId = ''
+  fallbackRecordId = '',
+  roleByUserIdMap?: Map<string, string>
 ): AuditTrailLog[] {
   const moduleLabels: Record<number, string> = {
     822500000: 'Issues',
@@ -4671,6 +4748,20 @@ function mapDataverseIssueLogsToAuditTrail(
       let actionType = 'STATE_TRANSITION';
       if (subType === 9 || logType === 1) {
         actionType = 'CREATION';
+      } else if (subType === 17) {
+        actionType = 'AUTO_UNLOCK';
+      } else if (subType === 16) {
+        actionType = 'SAVE';
+      } else if (subType === 15) {
+        actionType = 'EXEC_REGENERATED';
+      } else if (subType === 14) {
+        actionType = 'PUSH_TO_TEAMMATE';
+      } else if (subType === 13) {
+        actionType = 'COMPLETE_BOTH_FUNCTIONS';
+      } else if (subType === 12) {
+        actionType = 'SIGN_OFF';
+      } else if (subType === 11) {
+        actionType = 'PULL_SUMMARY';
       } else if (subType === 10) {
         actionType = 'BUSINESS_RESPONSE';
       } else if (subType === 7) {
@@ -4697,26 +4788,65 @@ function mapDataverseIssueLogsToAuditTrail(
         }
       }
 
+      const modCode = Number(l.iar_modules);
       return {
         logId: l.iar_issuelogsid || l.iar_issuelogid || `LOG-${idx + 1}`,
-        entityName: 'iar_issues',
-        recordId: issueGuid,
+        entityName: modCode === 822500002 ? 'iar_executivereports' : 'iar_issues',
+        recordId: issueGuid || engGuid || '',
         engagementId: engGuid || undefined,
         action: actionType,
         fieldChanged: l.iar_fieldreference || '',
         logType,
         logSubType: subType,
-        moduleName: moduleLabels[Number(l.iar_modules)] || l.iar_modulesname || 'Audit Report',
+        functionType: l.iar_functiontype ? Number(l.iar_functiontype) : undefined,
+        moduleName: moduleLabels[modCode] || l.iar_modulesname || 'Audit Report',
+        orderByExecutiveReport: l.iar_orderbyexecutivereport ? Number(l.iar_orderbyexecutivereport) : undefined,
+        orderByEngagement: l.iar_orderbyengagement ? Number(l.iar_orderbyengagement) : undefined,
         previousState: l.iar_fromdata || null,
         newState: l.iar_todata || null,
         performedByUserId: loggedById,
         performedByUserName: userName,
-        userRole: '',
+        userRole: (loggedById && roleByUserIdMap?.get(loggedById.toLowerCase())) || '',
         timestamp: l.iar_loggeddatetime || l.createdon || '',
         remarks: l.iar_workflowremarks || '',
       } as AuditTrailLog;
     })
-    .sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+    .sort((a, b) => {
+      if (a.orderByExecutiveReport && b.orderByExecutiveReport && a.orderByExecutiveReport !== b.orderByExecutiveReport) {
+        return b.orderByExecutiveReport - a.orderByExecutiveReport;
+      }
+      return new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime();
+    });
+}
+
+/**
+ * Flags iar_issuesupdateflag = true on an engagement's active Executive Report
+ * whenever a tracked Audit Report issue property changes (unless Pushed to TeamMate).
+ */
+export async function flagExecutiveReportIssuesUpdated(engagementId: string): Promise<void> {
+  const cleanEngGuid = extractCleanGuid(engagementId);
+  if (!isGuid(cleanEngGuid)) return;
+  try {
+    const res = await fetchAllDataversePages<any>(
+      (opts) => Iar_executivereportsesService.getAll(opts),
+      {
+        filter: `_iar_engagementid_value eq ${cleanEngGuid} and statecode eq 0`,
+        select: ['iar_executivereportsid', 'iar_issuesupdateflag', 'iar_teammatestatus'],
+        maxPageSize: 10,
+        opName: 'Iar_executivereportsesService.getAll(flagUpdate)',
+      }
+    );
+    const rows = extractDataverseArray(res);
+    if (rows.length === 0) return;
+    const target = rows[0];
+    if (Number(target.iar_teammatestatus) === 2 || target.iar_issuesupdateflag === true) return;
+    const execId = extractCleanGuid(target.iar_executivereportsid);
+    if (isGuid(execId)) {
+      await Iar_executivereportsesService.update(execId, { iar_issuesupdateflag: true });
+    }
+  } catch (err) {
+    console.warn('[DataverseReportingService] Unable to flag Executive Report update:', err);
+  }
 }
 
 export async function fetchAuditTrailLogsForIssue(
@@ -4765,11 +4895,13 @@ export async function fetchAuditTrailLogsForIssue(
  * Fetches live engagement-wide / report-level audit logs directly from iar_issuelogses (newest first).
  */
 export async function fetchAuditTrailLogsForEngagement(
-  engagementId: string
+  engagementId: string,
+  options?: { moduleFilter?: 'audit_and_issues' | 'executive' | 'all' }
 ): Promise<AuditTrailLog[]> {
   const { cleanEngGuid } = await resolveIssueGuidAndEngagementGuid('', engagementId);
   const targetEngGuid = (cleanEngGuid || extractCleanGuid(engagementId)).toLowerCase();
   if (!targetEngGuid) return [];
+  const modFilter = options?.moduleFilter ?? 'audit_and_issues';
 
   try {
     const [res, { userMap }] = await Promise.all([
@@ -4792,7 +4924,11 @@ export async function fetchAuditTrailLogsForEngagement(
     const allLogs = extractDataverseArray(res as any);
     const matched = allLogs.filter((l: any) => {
       const eGuid = extractCleanGuid(l._iar_engagementid_value || l.iar_engagementid).toLowerCase();
-      return eGuid === targetEngGuid;
+      if (eGuid !== targetEngGuid) return false;
+      const mod = Number(l.iar_modules || 0);
+      if (modFilter === 'executive') return mod === 822500002;
+      if (modFilter === 'audit_and_issues') return mod !== 822500002;
+      return true;
     });
 
     if (matched.length > 0) {
@@ -4802,6 +4938,60 @@ export async function fetchAuditTrailLogsForEngagement(
     console.warn('[DataverseReportingService] Failed fetching engagement audit logs from iar_issuelogses:', err);
   }
 
+  return [];
+}
+
+/**
+ * Fetches Executive Summary Audit Trail logs (iar_modules = 822500002) with
+ * actor role resolved dynamically from engagement security assignments (Q27).
+ */
+export async function fetchExecutiveAuditTrailLogs(
+  engagementId: string,
+  assignees: Array<{ id?: string; email?: string; roleName?: string; roleAbbr?: string }> = []
+): Promise<AuditTrailLog[]> {
+  const { cleanEngGuid } = await resolveIssueGuidAndEngagementGuid('', engagementId);
+  const targetEngGuid = (cleanEngGuid || extractCleanGuid(engagementId)).toLowerCase();
+  if (!targetEngGuid) return [];
+
+  try {
+    const roleMap = new Map<string, string>();
+    assignees.forEach((a) => {
+      const gid = extractCleanGuid(a.id).toLowerCase();
+      if (gid && (a.roleName || a.roleAbbr)) {
+        roleMap.set(gid, a.roleName || a.roleAbbr || '');
+      }
+    });
+
+    const [res, { userMap }] = await Promise.all([
+      fetchAllDataversePages<any>(
+        (opts) => Iar_issuelogsesService.getAll(opts),
+        {
+          filter: `_iar_engagementid_value eq ${targetEngGuid} and iar_modules eq 822500002`,
+          maxPageSize: 5000,
+          opName: 'Iar_issuelogsesService.getAll(fetchExecutiveLogs)',
+        }
+      ).then(async (filtered) => {
+        if (filtered.success) return filtered;
+        return fetchAllDataversePages<any>(
+          (opts) => Iar_issuelogsesService.getAll(opts),
+          { maxPageSize: 5000, opName: 'Iar_issuelogsesService.getAll(fetchExecutiveLogsFallback)' }
+        );
+      }),
+      resolveAuditLogLookupMaps(),
+    ]);
+
+    const allLogs = extractDataverseArray(res as any);
+    const matched = allLogs.filter((l: any) => {
+      const eGuid = extractCleanGuid(l._iar_engagementid_value || l.iar_engagementid).toLowerCase();
+      return eGuid === targetEngGuid && Number(l.iar_modules) === 822500002;
+    });
+
+    if (matched.length > 0) {
+      return mapDataverseIssueLogsToAuditTrail(matched, userMap, '', roleMap);
+    }
+  } catch (err) {
+    console.warn('[DataverseReportingService] Failed fetching executive audit logs:', err);
+  }
   return [];
 }
 
@@ -5389,6 +5579,9 @@ export async function excludeIssue(
     );
     assertDataverseSuccess(exclRes, 'Iar_issuesesService.update(excludeIssue)');
     invalidateReportingFetchCache();
+    if (isGuid(resolvedEngGuid)) {
+      flagExecutiveReportIssuesUpdated(resolvedEngGuid).catch(() => {});
+    }
     console.info(`[DataverseReportingService] Successfully updated iar_issueses for Exclude (status: 822500009)`);
 
     try {
@@ -5519,6 +5712,9 @@ export async function includeIssue(
     );
     assertDataverseSuccess(inclRes, 'Iar_issuesesService.update(includeIssue)');
     invalidateReportingFetchCache();
+    if (isGuid(resolvedIncEngGuid)) {
+      flagExecutiveReportIssuesUpdated(resolvedIncEngGuid).catch(() => {});
+    }
     console.info(`[DataverseReportingService] Successfully updated iar_issueses for Include (status: ${targetInfo.statusCode})`);
 
     try {
@@ -6328,10 +6524,26 @@ export interface ReformatFieldTextParams {
   impact?: string;
   recommendations?: string;
   technologyRelated?: boolean;
+  module?: 'issue' | 'executive';
 }
 
-function mapInputFieldToFormattedLogChoice(inputField: string): 1 | 2 | 3 | 4 | 5 | 6 {
+function mapInputFieldToFormattedLogChoice(
+  inputField: string,
+  module: 'issue' | 'executive' = 'issue'
+): 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 {
   const lower = (inputField || '').toLowerCase().trim();
+  if (module === 'executive') {
+    if (lower.includes('assessment') || lower.includes('period')) return 7;
+    if (lower.includes('sector')) return 8;
+    if (lower.includes('location')) return 9;
+    if (lower.includes('metric')) return 10;
+    if (lower.includes('objective')) return 11;
+    if (lower.includes('background')) return 12;
+    if (lower.includes('insight')) return 13;
+    if (lower.includes('process')) return 15;
+    if (lower.includes('critical') || lower.includes('major') || lower.includes('header') || lower.includes('desc')) return 14;
+    return 11;
+  }
   if (lower.includes('original')) return 1;
   if (lower.includes('title') || lower.includes('header')) return 2;
   if (lower.includes('desc') || lower.includes('narrative') || lower === 'issue') return 3;
@@ -6444,11 +6656,12 @@ export async function reformatFieldTextWithAi(params: ReformatFieldTextParams): 
 
   // Persist execution telemetry in iar_aiformattedlogses (non-blocking if optional binding unavailable)
   const resolvedContextGuid = normalizeFormattingGuid(params.formattingContextId || matchedContext?.id || '');
+  const resolvedModule = params.module === 'executive' ? 822500001 : 822500000;
   const logPayload: Record<string, any> = {
     iar_id: `FMT-${Date.now().toString().slice(-6)}`,
     iar_idreferences: (params.issueId || params.engagementId || 'DRAFT').trim(),
-    iar_module: 822500000, // Issue Generation
-    iar_fields: mapInputFieldToFormattedLogChoice(params.inputField),
+    iar_module: resolvedModule, // 822500000: Issue Generation | 822500001: Executive Summary
+    iar_fields: mapInputFieldToFormattedLogChoice(params.inputField, params.module || 'issue'),
     iar_textinput: cleanText,
     iar_airesult: generated,
     iar_isedited: false,

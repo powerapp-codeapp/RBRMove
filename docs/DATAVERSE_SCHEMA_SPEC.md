@@ -26,18 +26,20 @@ erDiagram
     iar_engagementses ||--o{ iar_securityassignmentses : "assigns"
     iar_engagementses ||--o{ iar_issueses : "identifies"
     iar_engagementses ||--o{ iar_auditreportlogs : "tracks_report_lifecycle"
-    iar_engagementses ||--o{ iar_executivesummaryreports : "summarizes"
+    iar_engagementses ||--o{ iar_executivereports : "summarizes"
     
     iar_procedureses ||--o{ iar_issueses : "tests_against"
     
-    iar_issueses ||--o{ iar_issuelogs : "logs_issue_lifecycle"
+    iar_issueses ||--o{ iar_issuelogses : "logs_issue_lifecycle"
     iar_issueses ||--o{ iar_issuecomments : "annotates_field_comments"
     iar_issueses ||--o{ iar_aiissuegenerations : "generates_ai_versions"
     iar_issueses ||--o{ iar_issuesbusinessresponses : "collects_management_cap"
     
-    iar_executivesummaryreports ||--o{ iar_summaryreportlogs : "logs_summary_lifecycle"
-    iar_executivesummaryreports ||--o{ iar_summaryreportcomments : "annotates_summary_comments"
-    iar_executivesummaryreports ||--o{ iar_aisummaryreportgenerations : "synthesizes_exec_ai"
+    iar_executivereports ||--o{ iar_executivereportcomments : "annotates_exec_comments"
+    iar_executivereports ||--o{ iar_aiexecutivegeneratedlogs : "synthesizes_exec_ai"
+    iar_aiexecutivegeneratedlogs ||--o{ iar_aiexecutivefieldlogs : "stores_exec_ai_fields"
+    iar_aiexecutivefieldlogs ||--o{ iar_aiexecutivefieldeditlogs : "tracks_exec_field_edits"
+    iar_engagementses ||--o{ iar_issuelogses : "logs_exec_and_audit_lifecycle"
 
     iar_taxonomiesmasters ||--o{ iar_taxonomieses : "categorizes"
     iar_tmroleses ||--o{ iar_securityassignmentses : "defines_role"
@@ -644,7 +646,10 @@ These 9 entities are active in the environment and have models/services in `src/
 
 ## 4. Layer 2: Upcoming Operational Dataverse Tables
 
-The following tables are on the roadmap to be created and loaded into Dataverse in subsequent phases for Executive Reporting, Auditee Canvas App collaboration, and User Activity Audit Trails:
+The following tables are on the roadmap to be created and loaded into Dataverse in subsequent phases for Executive Reporting, Auditee Canvas App collaboration, and User Activity Audit Trails.
+
+> [!NOTE]
+> The upcoming Executive Summary Dataverse table definitions (`iar_executivesummaryreports`, `iar_summaryreportlogs`, `iar_aisummaryreportgenerations`, `iar_summaryreportcomments`) will be finalized directly against the living functional spec in [EXECUTIVE_SUMMARY_REQUIREMENTS.md](file:///d:/IAR/docs/EXECUTIVE_SUMMARY_REQUIREMENTS.md) once requirements collection is completed.
 
 | Table # | Logical Name | Display Name | Primary Key | Parent Scope | Primary Purpose |
 | :---: | :--- | :--- | :--- | :--- | :--- |
@@ -726,64 +731,56 @@ The following tables are on the roadmap to be created and loaded into Dataverse 
   - `iar_tokensused`: Whole Number.
   - `iar_createdon`: Date and Time.
 
-#### 5. `iar_aisummaryreportgenerations` (AI Executive Summary Telemetry)
-- **Primary Key**: `iar_aisummaryreportgenerationid` (GUID)
+#### 5. `iar_aiexecutivegeneratedlogs`, `iar_aiexecutivefieldlogs`, `iar_aiexecutivefieldeditlogs` (Loaded Executive Summary AI Ledger)
+- **Status**: **Provisioned & Generated** (`Iar_aiexecutivegeneratedlogsesModel.ts`, `Iar_aiexecutivefieldlogsesModel.ts`, `Iar_aiexecutivefieldeditlogsesModel.ts`)
+- **Primary Entities**:
+  - **`iar_aiexecutivegeneratedlogs`** (`iar_aiexecutivegeneratedlogses`): Trigger & payload audit log (`iar_type`: `1 Generation`, `2 Regeneration`; `iar_aigeneratedstatus`: `1 Pending`, `2 Success`, `3 Failed`; `iar_EngagementID@odata.bind`; `iar_ExecutiveReportID@odata.bind`; `iar_requestpayload` & `iar_responsepayload` up to `1,000,000` chars).
+  - **`iar_aiexecutivefieldlogs`** (`iar_aiexecutivefieldlogses`): Granular AI output sections linked to `iar_AIExecutiveGenerationID@odata.bind` (`iar_fieldname`: `822500003 Process Area`, `822500005 Objective`, `822500006 Background`, `822500007 Audit Insights`, `822500008 IT Issue Major`, `822500009 IT Issue Critical`, `822500010 Fin Issue Major`, `822500011 Fin Issue Critical`).
+  - **`iar_aiexecutivefieldeditlogs`** (`iar_aiexecutivefieldeditlogses`): Auditor manual & AI formatting refinements linked to `iar_AIExecutiveFieldLogID@odata.bind` (`iar_edittype`: `1 Formatted by AI`, `2 Edited Manually`, `3 Selected Previous Version`, `4 Edited on Previous Version`).
+  - *(Note: Field-level `AITextFormatting` telemetry across `a`–`l` logs to `iar_aiformattedlogses` with `iar_module = 822500001 'Executive Summary'` and `iar_fields` `7..15`.)*
+
+#### 6. `iar_executivereports` (`iar_executivereportses` — Loaded Executive Summary Report Record)
+- **Status**: **Provisioned & Generated** (`Iar_executivereportsesModel.ts`)
+- **Primary Key**: `iar_executivereportsid` (GUID) / `iar_executivereportid` (Display ID)
+- **Lookups / Foreign Keys**:
+  - `iar_EngagementID@odata.bind` $\rightarrow$ `iar_engagementses` (1-to-1 per engagement)
+  - `iar_ITCurrentOwner@odata.bind` / `iar_FinOpsCurrentOwner@odata.bind` $\rightarrow$ `systemusers`
+  - `iar_LockedBy@odata.bind` $\rightarrow$ `systemusers` (whole-report concurrency lock)
+  - `iar_TMprocessBy@odata.bind` $\rightarrow$ `systemusers`
+- **Key Columns & OptionSets**:
+  - Manual Fields (`a`–`d`, Optional in Dataverse; required UI gate on Manager Submit to Director): `iar_assessmentperiod`, `iar_entitysector`, `iar_entitylocation`, `iar_metric` (all `100` chars).
+  - Narrative & Matrix Fields (`e`–`g`, `l`): `iar_objective` (`4000`, Opt), `iar_process` (`100,000` JSON array), `iar_background` (`4000`, Opt), `iar_auditinsights` (`4000`, Opt).
+  - IT / FinOps Issue Bundles (`h`–`k`): `iar_itissuecritical`, `iar_itissuemajor`, `iar_finissuecritical`, `iar_finissuemajor` (`1,000,000` JSON arrays of `{ header, description }`).
+  - Lifecycle & Dual-Track Workflow:
+    - `iar_execstatus` *(Req)*: `1: Not Started`, `2: In Progress`, `3: Completed`.
+    - `iar_itworkflowstatus` / `iar_finopsworkflowstatus`: `1..5 Pending [Staff..VP]`, `6..10 In Progress [Staff..VP]`, `11..15 Re-evaluation [Staff..VP]`, `16: Completed`.
+  - Locking, Delta Detection & TeamMate Seal:
+    - `iar_lockstatus` (`Boolean`), `iar_lockeddatetime` (`DateTime`) — 30-min inactivity auto-unlock.
+    - `iar_issuesupdateflag` (`Boolean`), `iar_regenerationissues` (`100,000` Option A baseline GUID snapshot), `iar_latestairesponse` (`1,000,000` last AI JSON output).
+    - `iar_teammatestatus` *(Req)*: `1: Failed`, `2: Success` (`Pushed to Teammate`), `3: Pending`; plus `iar_tmprocessedon`.
+
+#### 7. `iar_issuelogs` (`iar_issuelogses` — Unified Issues, Audit Report & Executive Report Audit Trail)
+- **Status**: **Provisioned & Refreshed** (`Iar_issuelogsesModel.ts`, `iar_issuelogses.Schema.json`)
+- **Governance Consolidation**: Unified table (`iar_summaryreportlogs` is superseded by `iar_issuelogs` with `iar_modules = 822500002 'Executive Report'`).
+- **Key Updates**:
+  - `iar_IssueID@odata.bind` is **Optional** (supports engagement-level & Zero-Issue Executive Summary logging).
+  - `iar_fromdata` and `iar_todata` expanded to `MemoType` (`100,000` chars).
+  - `iar_logsubtype`: Extended with `11: Pull Summary`, `12: Sign Off`, `13: Mark Completed for Both Functions`, `14: Push to TeamMate`, `15: Exec Summary Regenerated`, `16: Save`, `17: Auto-Unlock`.
+  - `iar_functiontype`: `1: AI Generated`, `2: Scope Modified`.
+  - Sequential Sort Index: `iar_orderbyexecutivereport` alongside `iar_orderbyengagement`, `iar_orderbyauditreport`, `iar_orderbyissue`.
+
+#### 8. `iar_executivereportcomments` (`iar_executivereportcommentses` — Loaded Executive Summary Comments)
+- **Status**: **Provisioned & Generated** (`Iar_executivereportcommentsesModel.ts`)
+- **Primary Key**: `iar_executivereportcommentsid` (GUID)
 - **Lookups / Foreign Keys**:
   - `iar_EngagementID@odata.bind` $\rightarrow$ `iar_engagementses`
-  - `iar_ExecutiveSummaryReportID@odata.bind` $\rightarrow$ `iar_executivesummaryreports`
-  - `iar_RequestedByID@odata.bind` $\rightarrow$ `systemusers`
-- **Key Columns**:
-  - `iar_versionnumber`: Whole Number.
-  - `iar_promptcontext`: Multiple Lines of Text (aggregated findings summary, overall engagement parameters).
-  - `iar_generatedsummary`: Multiple Lines of Text (AI narrative draft for leadership).
-  - `iar_synthesizedinsights`: Multiple Lines of Text / JSON (key risk themes, recurring finding patterns).
-  - `iar_adoptedsections`: Multiple Lines of Text / JSON.
-  - `iar_modelname`: Single Line of Text.
-  - `iar_createdon`: Date and Time.
-
-#### 6. `iar_executivesummaryreports` (Executive Summary Report Record)
-- **Primary Key**: `iar_executivesummaryreportid` (GUID)
-- **Lookups / Foreign Keys**:
-  - `iar_EngagementID@odata.bind` $\rightarrow$ `iar_engagementses` (1-to-1 relationship with engagement)
-  - `iar_CurrentOwnerID@odata.bind` $\rightarrow$ `systemusers`
-  - `iar_ApprovedByID@odata.bind` $\rightarrow$ `systemusers`
-- **Key Columns**:
-  - `iar_reporttitle`: Single Line of Text.
-  - `iar_executivenarrative`: Multiple Lines of Text (formal executive statement to Audit Committee / C-Suite).
-  - `iar_auditrating`: Single Line of Text / OptionSet (`Satisfactory`, `Needs Improvement`, `Unsatisfactory`).
-  - `iar_scopematrix`: Multiple Lines of Text / JSON (process areas tested, sample sizes, coverage results).
-  - `iar_keyfindingssummary`: Multiple Lines of Text (top observations rollup).
-  - `iar_reportstatus`: Integer (`Draft`, `Under Review`, `Approved`, `Distributed`).
-  - `iar_signoffdate`: Date and Time.
-
-#### 7. `iar_summaryreportlogs` (Executive Report Workflow Progression)
-- **Primary Key**: `iar_summaryreportlogid` (GUID)
-- **Lookups / Foreign Keys**:
-  - `iar_ExecutiveSummaryReportID@odata.bind` $\rightarrow$ `iar_executivesummaryreports`
-  - `iar_EngagementID@odata.bind` $\rightarrow$ `iar_engagementses`
-  - `iar_ActorUserID@odata.bind` $\rightarrow$ `systemusers`
-- **Key Columns**:
-  - `iar_fromstatus`: Single Line of Text / Integer.
-  - `iar_tostatus`: Single Line of Text / Integer.
-  - `iar_action`: Single Line of Text (`Submitted to Director`, `Director Approved`, `VP Sign-Off`).
-  - `iar_signofftier`: Single Line of Text (`Director`, `VP`).
-  - `iar_editdetails`: Multiple Lines of Text.
-  - `iar_remarks`: Multiple Lines of Text.
-  - `iar_timestamp`: Date and Time (UTC).
-
-#### 8. `iar_summaryreportcomments` (Executive Summary Collaboration)
-- **Primary Key**: `iar_summaryreportcommentid` (GUID)
-- **Lookups / Foreign Keys**:
-  - `iar_ExecutiveSummaryReportID@odata.bind` $\rightarrow$ `iar_executivesummaryreports`
-  - `iar_AuthorID@odata.bind` $\rightarrow$ `systemusers`
-  - `iar_TaggedUserID@odata.bind` $\rightarrow$ `systemusers`
-  - `iar_ResolvedByID@odata.bind` $\rightarrow$ `systemusers`
-- **Key Columns**:
-  - `iar_sectionkey`: Single Line of Text (`narrative`, `rating`, `scope`, `insights`).
-  - `iar_commenttext`: Multiple Lines of Text.
-  - `iar_isresolved`: Two Options (boolean).
-  - `iar_resolvedat`: Date and Time.
-  - `iar_createdon`: Date and Time.
+  - `iar_ExecutiveReportID@odata.bind` $\rightarrow$ `iar_executivereportses`
+  - `iar_CommentedBy@odata.bind`, `iar_TaggedTo@odata.bind`, `iar_CompletedBy@odata.bind` $\rightarrow$ `systemusers`
+- **Key Columns & OptionSets**:
+  - `iar_field`: `1: Assessment Period`, `2: Entity Sector`, `3: Entity Location`, `4: Metric`, `5: Objective`, `6: Process Area`, `7: Background`, `8: Audit Insights`, `9: IT Issue Critical`, `10: IT Issue Major`, `11: Fin Issue Critical`, `12: Fin Issue Major`.
+  - `iar_commentcompletionstatus`: `1: Pending`, `2: Done`.
+  - `iar_comment` (`4000`), `iar_commenteddatetime`, `iar_completeddatetime`.
+- *(Note: Follows identical resolution governance to `iar_issuecommentses` — tagged `@mention` comments resolvable only by `iar_TaggedTo`; untagged comments resolvable by any assigned team member.)*
 
 #### 9. `iar_businesscomments` (Business & Audit Team Two-Way Dialogue — ON HOLD)
 - **Status**: **ON HOLD** pending finalized requirements from business stakeholders.
@@ -855,18 +852,19 @@ The following tables are on the roadmap to be created and loaded into Dataverse 
 When adding the upcoming tables to the codebase as they become available in Dataverse, run the following CLI command pattern:
 
 ```powershell
-# Adding upcoming tables via Power Apps CLI
+# Provisioned / Refreshed Dataverse Tables via Power Apps CLI
 pa app add data-source --connector dataverse --table iar_issuelogs
 pa app add data-source --connector dataverse --table iar_issuecomments
-pa app add data-source --connector dataverse --table iar_auditreportlogs
-pa app add data-source --connector dataverse --table iar_aiissuegenerations
-pa app add data-source --connector dataverse --table iar_aisummaryreportgenerations
-pa app add data-source --connector dataverse --table iar_executivesummaryreports
-pa app add data-source --connector dataverse --table iar_summaryreportlogs
-pa app add data-source --connector dataverse --table iar_summaryreportcomments
-pa app add data-source --connector dataverse --table iar_businesscomments
-pa app add data-source --connector dataverse --table iar_administratorses
+pa app add data-source --connector dataverse --table iar_aiissuegeneratedlogs
+pa app add data-source --connector dataverse --table iar_executivereports
+pa app add data-source --connector dataverse --table iar_executivereportcomments
+pa app add data-source --connector dataverse --table iar_aiexecutivegeneratedlogs
+pa app add data-source --connector dataverse --table iar_aiexecutivefieldlogs
+pa app add data-source --connector dataverse --table iar_aiexecutivefieldeditlogs
+pa app add data-source --connector dataverse --table iar_aiformattedlogs
+pa app add data-source --connector dataverse --table iar_administrators
 # Note: iar_issuesbusinessresponses is consolidated into iar_issueses and iar_issuelogses (no separate table needed)
+# Note: Executive Report audit logs use unified iar_issuelogs (iar_modules = 822500002 'Executive Report')
 ```
 
 Each command automatically:

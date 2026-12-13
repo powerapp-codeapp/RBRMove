@@ -190,6 +190,7 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
         isOptionEqualToValue={(option, val) => option.value === val.value}
         placeholder="Search by name or email..."
         disabled={isFieldDisabled}
+        extraHeaderActions={renderCommentTrigger('primaryBusinessOwnerId', 'Accountable contact')}
       />
 
       {/* 3. Supporting Contact(s) */}
@@ -206,6 +207,7 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
         options={supSearch.systemUsers}
         disabled={isFieldDisabled}
         placeholder="Search Supporting Contact(s) by name or email..."
+        extraHeaderActions={renderCommentTrigger('secondaryBusinessOwnerIds', 'Supporting Contact(s)')}
       />
 
       {/* 3b. Compliance Observer */}
@@ -235,6 +237,7 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
         isOptionEqualToValue={(option, val) => option.value === val.value}
         placeholder="Search Compliance Observer by name or email..."
         disabled={isFieldDisabled}
+        extraHeaderActions={renderCommentTrigger('complianceObserverId', 'Compliance Observer')}
       />
 
       {/* 4. On-Behalf Management Response Trigger Card (hidden for Staff / read-only personas) */}

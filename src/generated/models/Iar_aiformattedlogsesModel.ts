@@ -8,7 +8,16 @@ export const Iar_aiformattedlogsesiar_fields = {
   3: 'Description',
   4: 'Root Cause',
   5: 'Impact',
-  6: 'Recommendation'
+  6: 'Recommendation',
+  7: 'Assessment Period',
+  8: 'Entity Sector',
+  9: 'Entity Location',
+  10: 'Metric',
+  11: 'Objective',
+  12: 'Background',
+  13: 'Audit Insights',
+  14: 'IT/Fin Issue Critical/Major',
+  15: 'Process Area'
 } as const;
 export type Iar_aiformattedlogsesiar_fields = keyof typeof Iar_aiformattedlogsesiar_fields;
 export const Iar_aiformattedlogsesiar_module = {

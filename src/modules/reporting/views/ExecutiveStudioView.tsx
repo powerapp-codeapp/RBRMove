@@ -1,80 +1,490 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   Plus,
   Minus,
   Download,
   Send,
   GitBranch,
+  GitCompareArrows,
   History,
-  Sparkles,
   CheckCircle2,
   FileText,
-  ZoomIn,
-  ZoomOut,
-  Printer,
-  X,
   PanelLeftOpen,
-  PanelRightClose,
   PanelRightOpen,
   MessageSquare,
   Eye,
+  Save,
+  Lock,
+  Unlock,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Clock,
+  Loader2,
 } from 'lucide-react';
 import { useEngagement } from '../../../context/EngagementContext';
+import { useNavigation } from '../../../context/NavigationContext';
 import { useUserSession } from '../../../context/UserSessionContext';
-import { generateExecutiveSummaryData, type ExecutiveSummaryData } from '../utils/execReportData';
-import { getUserRoleOnEngagement, isUserAssignedToEngagement } from '../utils/reportingWorkflowEngine';
+import {
+  convertRecordToExecutiveSummaryData,
+  createEmptyExecutiveRecord,
+  type ExecutiveSummaryData,
+} from '../utils/execReportData';
+import {
+  getRoleDetails,
+  getUserRoleOnEngagement,
+  isUserAssignedToEngagement,
+} from '../utils/reportingWorkflowEngine';
+import {
+  analyzeEngagementExecAssignments,
+  analyzeExecutivePreFlight,
+  decodeExecTrackStatus,
+  doesEngagementHaveCriticalIssues,
+  evaluateExecutiveTrackPermissions,
+  EXEC_COMPARE_SECTION_SPECS,
+  mapRoleNameToExecTrackTier,
+  validateManualFieldsForManagerSubmit,
+  type ExecutiveCompareSectionKey,
+} from '../utils/executiveWorkflowEngine';
 import {
   PageHeader,
-  SharedSelectButton,
-  SharedTextInput,
-  SharedTextArea,
-  SharedFieldLabel,
   SharedButton,
+  SharedSelectButton,
+  SharedAiTextInput,
+  SharedAiRichTextInput,
+  SharedTooltip,
   SharedToast,
+  type AiFormattingMenuOption,
+  type AiRewriteAction,
 } from '../../../components/shared';
+import { ExecutiveProcessMatrixEditor } from '../components/executive/ExecutiveProcessMatrixEditor';
+import { ExecutiveIssueBundleSection } from '../components/executive/ExecutiveIssueBundleSection';
+import { ExecutiveReportPreviewPane } from '../components/executive/ExecutiveReportPreviewPane';
+import { ExecutivePreFlightPromptDialog } from '../components/executive/ExecutivePreFlightPromptDialog';
+import { ExecutiveAiCompareModal } from '../components/executive/ExecutiveAiCompareModal';
+import {
+  ExecutiveWorkflowActionModal,
+  type ExecutiveWorkflowModalAction,
+} from '../components/executive/ExecutiveWorkflowActionModal';
+import { useInactivityLockWatchdog } from '../hooks/useInactivityLockWatchdog';
 import { WorkflowModal } from '../components/WorkflowModal';
 import { IssueLogsDialog } from '../components/IssueLogsDialog';
 import { FieldCommentPopover, type CommentUser } from '../components/FieldCommentPopover';
-import type { IssueComment, AuditTrailLog } from '../../../types/dataverse.types';
-import { Iar_engagementsesService } from '../../../generated/services/Iar_engagementsesService';
-import { extractCleanGuid } from '../../../services/dataverseReportingService';
+import { UnsavedLeaveConfirmModal } from '../components/UnsavedLeaveConfirmModal';
+import type {
+  AuditTrailLog,
+  ExecutiveAiFieldChoiceCode,
+  ExecutiveComment,
+  ExecutiveCommentFieldCode,
+  ExecutiveIssueEligibilityItem,
+  ExecutivePersonaTier,
+  ExecutivePreFlightAnalysis,
+  ExecutiveSummaryRecord,
+  ExecutiveTrack,
+  IssueComment,
+} from '../../../types/dataverse.types';
+import {
+  extractCleanGuid,
+  fetchAiFormattingContexts,
+  isGuid,
+  reformatFieldTextWithAi,
+} from '../../../services/dataverseReportingService';
+import {
+  acquireExecutiveLock,
+  createExecutiveComment,
+  fetchExecutiveComments,
+  fetchExecutiveReportByEngagement,
+  fetchLatestExecutiveAiFieldLogs,
+  logExecutiveAiFieldEdit,
+  logExecutiveAuditEvent,
+  pushExecutiveReportToTeamMate,
+  releaseExecutiveLock,
+  resolveExecutiveComment,
+  runExecutiveAiGenerationOrRegeneration,
+  saveExecutiveAiFieldRemark,
+  saveExecutiveReportDraft,
+  transitionExecutiveTrackWorkflow,
+} from '../../../services/executiveReportService';
+import {
+  downloadExecutiveReportDocx,
+  downloadExecutiveReportPdf,
+} from '../utils/executiveReportExport';
+
+const EXEC_COMMENT_FIELD_META: Record<
+  string,
+  { code: ExecutiveCommentFieldCode; label: string; section: 'scope' | 'insights' | 'issues' }
+> = {
+  scope_assessmentPeriod: { code: 1, label: 'Assessment Period', section: 'scope' },
+  scope_entitySector: { code: 2, label: 'Entity Sector', section: 'scope' },
+  scope_entityLocation: { code: 3, label: 'Entity Location', section: 'scope' },
+  scope_metric: { code: 4, label: 'Metric', section: 'scope' },
+  scope_objective: { code: 5, label: 'Objective', section: 'scope' },
+  processMatrix: { code: 6, label: 'Process Area', section: 'scope' },
+  scope_background: { code: 7, label: 'Background', section: 'scope' },
+  insights_narrative: { code: 8, label: 'Audit Insights', section: 'insights' },
+  issues_it_critical: { code: 9, label: 'IT Issue Critical', section: 'issues' },
+  issues_it_major: { code: 10, label: 'IT Issue Major', section: 'issues' },
+  issues_finops_critical: { code: 11, label: 'Fin Issue Critical', section: 'issues' },
+  issues_finops_major: { code: 12, label: 'Fin Issue Major', section: 'issues' },
+};
+
+const CODE_TO_EXEC_FIELD_KEY: Record<ExecutiveCommentFieldCode, string> = {
+  1: 'scope_assessmentPeriod',
+  2: 'scope_entitySector',
+  3: 'scope_entityLocation',
+  4: 'scope_metric',
+  5: 'scope_objective',
+  6: 'processMatrix',
+  7: 'scope_background',
+  8: 'insights_narrative',
+  9: 'issues_it_critical',
+  10: 'issues_it_major',
+  11: 'issues_finops_critical',
+  12: 'issues_finops_major',
+};
+
+function mapExecCommentToIssueComment(c: ExecutiveComment): IssueComment {
+  return {
+    commentId: c.commentId,
+    issueId: c.executiveReportId,
+    fieldKey: CODE_TO_EXEC_FIELD_KEY[c.fieldCode] || 'scope_objective',
+    content: c.content,
+    authorId: c.authorId,
+    authorName: c.authorName,
+    taggedUserId: c.taggedUserId || undefined,
+    taggedUserName: c.taggedUserName || undefined,
+    isResolved: c.isResolved,
+    resolvedById: c.resolvedById || undefined,
+    resolvedByName: c.resolvedByName || undefined,
+    resolvedAt: c.resolvedAt || undefined,
+    createdAt: c.createdAt,
+  };
+}
 
 export const ExecutiveStudioView: React.FC = () => {
-  const { selectedEngagementId, setActiveReportingView, activeEngagement } = useEngagement();
+  const {
+    selectedEngagementId,
+    setActiveReportingView,
+    activeEngagement,
+    executiveTransitionState,
+    setExecutiveTransitionState,
+  } = useEngagement();
+  const { setCurrentPhase, registerBeforePhaseChangeGuard } = useNavigation();
   const { currentUser, isAdmin, isImpersonating } = useUserSession();
   const effectiveIsAdmin = !isImpersonating && Boolean(currentUser?.isAdmin || isAdmin);
 
-  const isAssignedToThisEngagement = useMemo(() => {
-    if (!activeEngagement) return true;
-    return isUserAssignedToEngagement(activeEngagement, currentUser.email, currentUser.userId, currentUser.name);
-  }, [activeEngagement, currentUser.email, currentUser.userId, currentUser.name]);
+  const isEngagementHydrated = useMemo(() => {
+    if (!activeEngagement) return false;
+    if (!selectedEngagementId) return true;
+    const selNorm = (extractCleanGuid(selectedEngagementId) || selectedEngagementId).toLowerCase();
+    const engNorm = (
+      extractCleanGuid((activeEngagement as any).id || (activeEngagement as any).reportId) ||
+      String((activeEngagement as any).id || '')
+    ).toLowerCase();
+    return Boolean(engNorm && engNorm === selNorm);
+  }, [activeEngagement, selectedEngagementId]);
 
-  const isUnassignedAdmin = effectiveIsAdmin && !isAssignedToThisEngagement;
+  const isAssignedToThisEngagement = useMemo(() => {
+    if (!isEngagementHydrated || !activeEngagement) return false;
+    return isUserAssignedToEngagement(activeEngagement, currentUser.email, currentUser.userId, currentUser.name);
+  }, [isEngagementHydrated, activeEngagement, currentUser.email, currentUser.userId, currentUser.name]);
+
+  const isUnassignedAdmin = isEngagementHydrated && effectiveIsAdmin && !isAssignedToThisEngagement;
 
   // Dynamically resolve user's role on this active engagement (FRD Section 2.3)
   const userRole = useMemo(() => {
-    if (activeEngagement) {
+    if (isEngagementHydrated && activeEngagement) {
       const assignedRole = getUserRoleOnEngagement(activeEngagement, currentUser.email, currentUser.userId, currentUser.name);
       if (assignedRole) return assignedRole;
     }
     if (isUnassignedAdmin) {
       return 'Global Audit Administrator';
     }
-    return currentUser?.role || '';
-  }, [activeEngagement, currentUser.email, currentUser.userId, currentUser.name, currentUser?.role, isUnassignedAdmin]);
+    return '';
+  }, [isEngagementHydrated, activeEngagement, currentUser.email, currentUser.userId, currentUser.name, isUnassignedAdmin]);
 
-  const [execData, setExecData] = useState<ExecutiveSummaryData>(() =>
-    generateExecutiveSummaryData(activeEngagement || { id: selectedEngagementId || 'REP-2026-881' })
+  const initialEngId = selectedEngagementId || (activeEngagement as any)?.id || '';
+  const initialEngName =
+    (activeEngagement as any)?.engagementName ||
+    (activeEngagement as any)?.fileName ||
+    'Executive Summary';
+
+  const [execRecord, setExecRecord] = useState<ExecutiveSummaryRecord>(() =>
+    executiveTransitionState?.record ||
+    createEmptyExecutiveRecord(initialEngId, initialEngName)
+  );
+  const [isLoadingExecRecord, setIsLoadingExecRecord] = useState<boolean>(false);
+  const [aiFormattingOptions, setAiFormattingOptions] = useState<AiFormattingMenuOption[]>([]);
+  const [aiFieldLogIds, setAiFieldLogIds] = useState<Partial<Record<ExecutiveAiFieldChoiceCode, string>>>(
+    () => executiveTransitionState?.fieldLogIdMap || {}
+  );
+  const [aiRemarks, setAiRemarks] = useState<Partial<Record<ExecutiveAiFieldChoiceCode, string>>>({});
+
+  // Post-Regeneration Compare Modal State (Phase 3C)
+  const [previousRecordBeforeRegen, setPreviousRecordBeforeRegen] = useState<ExecutiveSummaryRecord | null>(
+    () => executiveTransitionState?.previousRecordBeforeRegen || null
+  );
+  const [regenEligibleIssuesUsed, setRegenEligibleIssuesUsed] = useState<ExecutiveIssueEligibilityItem[]>(
+    () => executiveTransitionState?.eligibleIssuesUsed || []
+  );
+  const [regenRemovedCount, setRegenRemovedCount] = useState<number>(
+    () => executiveTransitionState?.removedIssueCount || 0
+  );
+  const [hasPendingPostRegenCompare, setHasPendingPostRegenCompare] = useState<boolean>(
+    () => Boolean(executiveTransitionState?.hasPendingPostRegenCompare)
+  );
+  const [isCompareModalOpen, setIsCompareModalOpen] = useState(false);
+  const [isApplyingCompare, setIsApplyingCompare] = useState(false);
+
+  // Direct Entry Pre-Flight Prompt (e.g. entering from AuditReportStudioView when ungenerated or stale)
+  const [directPreFlightState, setDirectPreFlightState] = useState<{
+    engagementName: string;
+    existingRecord: ExecutiveSummaryRecord | null;
+    analysis: ExecutivePreFlightAnalysis;
+    callerIsStaff: boolean;
+  } | null>(null);
+  const [isRunningDirectAi, setIsRunningDirectAi] = useState(false);
+  const [directPreFlightError, setDirectPreFlightError] = useState<string | null>(null);
+
+  const [isDirty, setIsDirty] = useState(false);
+  const savedBaselineRef = useRef<ExecutiveSummaryRecord>(execRecord);
+  const latestRecordRef = useRef<ExecutiveSummaryRecord>(execRecord);
+  const isDirtyRef = useRef(false);
+  const lockAcquirePendingRef = useRef(false);
+
+  const execData: ExecutiveSummaryData = useMemo(
+    () => convertRecordToExecutiveSummaryData(execRecord, initialEngName),
+    [execRecord, initialEngName]
   );
 
+  const latestTransitionRef = useRef(executiveTransitionState);
+  const fetchedRemoteEngRef = useRef<{ engNorm: string; record: ExecutiveSummaryRecord | null } | null>(null);
+  const preFlightCheckedEngRef = useRef<string>('');
+
   useEffect(() => {
-    if (activeEngagement) {
-      setExecData(generateExecutiveSummaryData(activeEngagement));
+    latestTransitionRef.current = executiveTransitionState;
+    if (!executiveTransitionState) return;
+    const engId = selectedEngagementId || (activeEngagement as any)?.id || '';
+    const currentNorm = (extractCleanGuid(engId) || String(engId)).toLowerCase();
+    const transNorm = (
+      extractCleanGuid(executiveTransitionState.engagementId) ||
+      executiveTransitionState.engagementId
+    ).toLowerCase();
+    if (transNorm && transNorm === currentNorm) {
+      setExecRecord(executiveTransitionState.record);
+      savedBaselineRef.current = executiveTransitionState.record;
+      fetchedRemoteEngRef.current = { engNorm: currentNorm, record: executiveTransitionState.record };
+      preFlightCheckedEngRef.current = currentNorm;
+      setIsDirty(false);
+      setIsLoadingExecRecord(false);
+      setAiFieldLogIds(executiveTransitionState.fieldLogIdMap || {});
+      setPreviousRecordBeforeRegen(executiveTransitionState.previousRecordBeforeRegen || null);
+      setRegenEligibleIssuesUsed(executiveTransitionState.eligibleIssuesUsed || []);
+      setRegenRemovedCount(executiveTransitionState.removedIssueCount || 0);
+      setHasPendingPostRegenCompare(Boolean(executiveTransitionState.hasPendingPostRegenCompare));
+      setDirectPreFlightState(null);
     }
-  }, [activeEngagement?.id]);
+  }, [executiveTransitionState, selectedEngagementId, activeEngagement]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const engId = selectedEngagementId || (activeEngagement as any)?.id || '';
+    const cleanGuid = extractCleanGuid(engId);
+    const engName =
+      (activeEngagement as any)?.engagementName ||
+      (activeEngagement as any)?.fileName ||
+      'Executive Summary';
+
+    fetchAiFormattingContexts()
+      .then((contexts) => {
+        if (cancelled) return;
+        setAiFormattingOptions(
+          contexts.map((c) => ({
+            id: c.id,
+            formattingId: c.formattingId,
+            action: c.action,
+            label: c.label,
+            instruction: c.instruction,
+          }))
+        );
+      })
+      .catch(() => {});
+
+    // Skip remote overwrite if AuditQueueView handed off a completed AI result for this engagement
+    const activeTransition = latestTransitionRef.current;
+    const transNorm = activeTransition?.engagementId
+      ? (extractCleanGuid(activeTransition.engagementId) || activeTransition.engagementId).toLowerCase()
+      : '';
+    const currentNorm = (cleanGuid || String(engId)).toLowerCase();
+
+    if (activeTransition && transNorm && transNorm === currentNorm) {
+      setIsLoadingExecRecord(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    // Do not wipe already-fetched Dataverse record when activeEngagement finishes rehydrating for the same engagement
+    if (fetchedRemoteEngRef.current && fetchedRemoteEngRef.current.engNorm === currentNorm) {
+      if (engName && engName !== 'Executive Summary') {
+        setExecRecord((prev) => (prev.engagementName === engName ? prev : { ...prev, engagementName: engName }));
+      }
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const emptySeed = createEmptyExecutiveRecord(cleanGuid || engId, engName);
+    setExecRecord(emptySeed);
+    savedBaselineRef.current = emptySeed;
+    setIsDirty(false);
+    setAiFieldLogIds({});
+    setAiRemarks({});
+    preFlightCheckedEngRef.current = '';
+
+    if (cleanGuid && cleanGuid.includes('-')) {
+      setIsLoadingExecRecord(true);
+      fetchExecutiveReportByEngagement(cleanGuid, engName)
+        .then((remoteRecord) => {
+          if (cancelled) return;
+          fetchedRemoteEngRef.current = { engNorm: currentNorm, record: remoteRecord };
+          if (remoteRecord) {
+            setExecRecord(remoteRecord);
+            savedBaselineRef.current = remoteRecord;
+            setIsDirty(false);
+            if (isGuid(remoteRecord.id)) {
+              fetchLatestExecutiveAiFieldLogs(remoteRecord.id)
+                .then(({ fieldLogIdMap, remarksMap }) => {
+                  if (cancelled) return;
+                  if (Object.keys(fieldLogIdMap).length > 0) {
+                    setAiFieldLogIds(fieldLogIdMap);
+                  }
+                  if (Object.keys(remarksMap).length > 0) {
+                    setAiRemarks(remarksMap);
+                  }
+                })
+                .catch(() => {});
+            }
+          }
+        })
+        .catch((err) => {
+          console.warn('[ExecutiveStudioView] Notice fetching executive record:', err);
+          if (!cancelled) {
+            setToastMessage({
+              title: 'Load Notice',
+              message: err?.message || 'Unable to load Executive Summary from Dataverse.',
+              severity: 'error',
+            });
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setIsLoadingExecRecord(false);
+          }
+        });
+    } else {
+      fetchedRemoteEngRef.current = { engNorm: currentNorm, record: null };
+      setIsLoadingExecRecord(false);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeEngagement?.id, selectedEngagementId]);
+
+  // Evaluate direct-entry Pre-Flight once BOTH Dataverse Executive record & activeEngagement assignees have loaded
+  useEffect(() => {
+    if (!isEngagementHydrated || !activeEngagement || isLoadingExecRecord) return;
+    const engId = selectedEngagementId || (activeEngagement as any)?.id || '';
+    const cleanGuid = extractCleanGuid(engId);
+    const currentNorm = (cleanGuid || String(engId)).toLowerCase();
+    if (!currentNorm || !fetchedRemoteEngRef.current || fetchedRemoteEngRef.current.engNorm !== currentNorm) {
+      return;
+    }
+    if (preFlightCheckedEngRef.current === currentNorm) return;
+    preFlightCheckedEngRef.current = currentNorm;
+
+    if (isUnassignedAdmin) {
+      if (!fetchedRemoteEngRef.current.record) {
+        setToastMessage({
+          title: 'Administrator Oversight (Read-Only)',
+          message:
+            'This Executive Summary has not been generated yet. Use Impersonate User to generate on behalf of an assigned team member.',
+          severity: 'warning',
+        });
+      }
+      return;
+    }
+    const activeTransition = latestTransitionRef.current;
+    const transNorm = activeTransition?.engagementId
+      ? (extractCleanGuid(activeTransition.engagementId) || activeTransition.engagementId).toLowerCase()
+      : '';
+    if (activeTransition && transNorm === currentNorm) return;
+
+    const remoteRecord = fetchedRemoteEngRef.current.record;
+    const assignees = Array.isArray((activeEngagement as any).assignedUsers)
+      ? (activeEngagement as any).assignedUsers
+      : [];
+    const issues = Array.isArray((activeEngagement as any).issuesList)
+      ? (activeEngagement as any).issuesList
+      : [];
+    const analysis = analyzeExecutivePreFlight({
+      assignees,
+      issues,
+      existingRecord: remoteRecord,
+    });
+    if (!analysis.hasAnyAssignments || analysis.isFirstGeneration || analysis.requiresRegeneration) {
+      const engName =
+        (activeEngagement as any)?.engagementName ||
+        (activeEngagement as any)?.fileName ||
+        'Executive Summary';
+      const roleOnEng = getUserRoleOnEngagement(
+        activeEngagement,
+        currentUser.email,
+        currentUser.userId,
+        currentUser.name
+      );
+      const callerIsStaff = roleOnEng ? getRoleDetails(roleOnEng).baseRole === 'auditor' : false;
+      setDirectPreFlightState({
+        engagementName: engName,
+        existingRecord: remoteRecord,
+        analysis,
+        callerIsStaff,
+      });
+    }
+  }, [
+    isEngagementHydrated,
+    activeEngagement,
+    isLoadingExecRecord,
+    isUnassignedAdmin,
+    selectedEngagementId,
+    currentUser.email,
+    currentUser.userId,
+    currentUser.name,
+  ]);
 
   // Section Accordion State
   const [expandedSection, setExpandedSection] = useState<'scope' | 'insights' | 'issues' | null>('scope');
+
+  // Dual-Track / Concurrency Lock / Auto-Save State (Phase 3D)
+  const [selectedUserTrack, setSelectedUserTrack] = useState<ExecutiveTrack | null>(null);
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
+  const [isSubmittingWorkflow, setIsSubmittingWorkflow] = useState(false);
+  const [isSigningOff, setIsSigningOff] = useState(false);
+  const [isPushingToTeamMate, setIsPushingToTeamMate] = useState(false);
+  const [workflowActionModal, setWorkflowActionModal] = useState<{
+    action: ExecutiveWorkflowModalAction;
+    track: ExecutiveTrack;
+    callerTier: ExecutivePersonaTier | null;
+    availableTiers: ExecutivePersonaTier[];
+    defaultTargetTier: ExecutivePersonaTier | null;
+  } | null>(null);
+  const [isExecutingModalAction, setIsExecutingModalAction] = useState(false);
+  const [workflowModalError, setWorkflowModalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    latestRecordRef.current = execRecord;
+    isDirtyRef.current = isDirty;
+  }, [execRecord, isDirty]);
 
   // Resizable Splitter State (Default: 55% Pane 1, 45% Pane 2)
   const [leftWidth, setLeftWidth] = useState<number>(55);
@@ -91,35 +501,10 @@ export const ExecutiveStudioView: React.FC = () => {
   const [isWorkflowModalOpen, setIsWorkflowModalOpen] = useState(false);
   const [isLogsModalOpen, setIsLogsModalOpen] = useState(false);
 
-  // Field Level & Row Level Comments State
+  // Field Level & Section Comments State (Live Dataverse iar_executivereportcommentses)
   const [activeCommentField, setActiveCommentField] = useState<string | null>(null);
   const [popoverPlacement, setPopoverPlacement] = useState<'up' | 'down'>('down');
-  const [comments, setComments] = useState<IssueComment[]>([
-    {
-      commentId: 'COMM-EXEC-01',
-      issueId: 'EXEC-2026-881',
-      fieldKey: 'scope_assessmentPeriod',
-      content: 'Please verify if the Suzhou plant review period includes Q2 financial close.',
-      authorId: 'USR-002',
-      authorName: 'Sarah Jenkins',
-      isResolved: false,
-      createdAt: new Date(Date.now() - 3600000 * 2).toISOString(),
-      taggedUserName: currentUser?.name || 'Current Auditor',
-      taggedUserId: currentUser?.userId || 'USR-001',
-    },
-    {
-      commentId: 'COMM-EXEC-02',
-      issueId: 'EXEC-2026-881',
-      fieldKey: 'processMatrix_row_0',
-      content: 'Confirmed Costar lease discrepancies with regional finance controller.',
-      authorId: 'USR-003',
-      authorName: 'Brian Cox',
-      isResolved: true,
-      resolvedByName: currentUser?.name || 'Current Auditor',
-      resolvedById: currentUser?.userId || 'USR-001',
-      createdAt: new Date(Date.now() - 3600000 * 5).toISOString(),
-    },
-  ]);
+  const [comments, setComments] = useState<IssueComment[]>([]);
 
   const [auditLogs, setAuditLogs] = useState<AuditTrailLog[]>([]);
 
@@ -153,8 +538,14 @@ export const ExecutiveStudioView: React.FC = () => {
             .toUpperCase() ||
           'U';
         engagementMembers.push({
-          userId: u.userId || u.id || u.email || `ENG-USR-${idx + 1}`,
+          userId:
+            extractCleanGuid(u.systemUserId || u.userId || u.id || '') ||
+            u.userId ||
+            u.id ||
+            u.email ||
+            `ENG-USR-${idx + 1}`,
           name: cleanName,
+          email: u.email || undefined,
           role: u.roleName || u.roleAbbr || u.roleId || 'Auditor',
           avatar: initials,
           avatarBg: colors[engagementMembers.length % colors.length],
@@ -164,58 +555,96 @@ export const ExecutiveStudioView: React.FC = () => {
         return engagementMembers;
       }
     }
-    return [
-      { userId: 'USR-001', name: currentUser?.name || 'Current Auditor', role: currentUser?.role || 'Auditor', avatar: 'CA', avatarBg: '#000099' },
-      { userId: 'USR-002', name: 'Sarah Jenkins', role: 'IT Audit Manager', avatar: 'SJ', avatarBg: '#eb1700' },
-      { userId: 'USR-003', name: 'Brian Cox', role: 'IT Audit Director', avatar: 'BC', avatarBg: '#059669' },
-      { userId: 'USR-004', name: 'Elena Rostova', role: 'VP Global Audit', avatar: 'ER', avatarBg: '#0D9488' },
-    ];
-  }, [activeEngagement, currentUser]);
+    return [];
+  }, [activeEngagement]);
 
-  const currentCommentUser: CommentUser = useMemo(
-    () => ({
-      userId: currentUser?.userId || 'USR-001',
-      name: currentUser?.name || 'Current Auditor',
-      role: currentUser?.role || 'Internal Audit',
-      avatar: (currentUser?.name || 'CA').split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase(),
-      avatarBg: '#000099',
-    }),
-    [currentUser]
+  // Hydrate live field comments from iar_executivereportcommentses whenever persisted Executive Report loads
+  useEffect(() => {
+    if (!isGuid(execRecord.id)) {
+      setComments([]);
+      return;
+    }
+    let active = true;
+    fetchExecutiveComments(execRecord.id)
+      .then((liveComments) => {
+        if (active) {
+          setComments(liveComments.map(mapExecCommentToIssueComment));
+        }
+      })
+      .catch((err) => {
+        console.warn('[ExecutiveStudioView] Notice loading executive comments:', err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [execRecord.id]);
+
+  // Expand target accordion automatically when deep-linked from NotificationDrawer
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ engagementId?: string; fieldKey?: string }>).detail;
+      if (!detail?.fieldKey) return;
+      const needle = detail.fieldKey.trim().toLowerCase();
+      const matched = Object.entries(EXEC_COMMENT_FIELD_META).find(
+        ([k, meta]) => k.toLowerCase() === needle || meta.label.toLowerCase() === needle
+      );
+      if (matched) {
+        setExpandedSection(matched[1].section);
+      }
+    };
+    window.addEventListener('iar:focus-exec-field', handler);
+    return () => window.removeEventListener('iar:focus-exec-field', handler);
+  }, []);
+
+  // Track status helpers (computed safely for status strip)
+  const itTrackDisplay = useMemo(
+    () => decodeExecTrackStatus(execRecord.itWorkflowStatusCode, 'IT'),
+    [execRecord.itWorkflowStatusCode]
   );
+  const finTrackDisplay = useMemo(
+    () => decodeExecTrackStatus(execRecord.finOpsWorkflowStatusCode, 'FinOps'),
+    [execRecord.finOpsWorkflowStatusCode]
+  );
+  const bothTracksCompleted =
+    Number(execRecord.itWorkflowStatusCode) === 16 &&
+    Number(execRecord.finOpsWorkflowStatusCode) === 16;
 
-  // Role Detection: Director & VP
-  const roleLower = (userRole || '').toLowerCase();
-  const isDirector = roleLower.includes('director');
-  const isVP = roleLower.includes('vp');
-  const isDirectorOrVP = isDirector || isVP;
+  const hasAnyIssueBundles = useMemo(() => {
+    return (
+      (execRecord.criticalIssuesIT?.length || 0) > 0 ||
+      (execRecord.majorIssuesIT?.length || 0) > 0 ||
+      (execRecord.criticalIssuesFinOps?.length || 0) > 0 ||
+      (execRecord.majorIssuesFinOps?.length || 0) > 0
+    );
+  }, [execRecord]);
 
   // Check if zero-issue mode (FRD zero-issue executive summary)
   const isZeroIssue = useMemo(() => {
-    if (execData?.isZeroIssue) return true;
-    const engAny = activeEngagement as any;
-    if (engAny) {
-      const activeIssues = Array.isArray(engAny.issuesList)
-        ? engAny.issuesList.filter((iss: any) => iss.status !== 'Excluded' && iss.status !== 822500009)
-        : [];
-      return activeIssues.length === 0;
+    if (!hasAnyIssueBundles && execData?.isZeroIssue) {
+      const engAny = activeEngagement as any;
+      if (engAny && Array.isArray(engAny.issuesList)) {
+        const activeIssues = engAny.issuesList.filter(
+          (iss: any) => iss.status !== 'Excluded' && iss.status !== 822500009
+        );
+        return activeIssues.length === 0;
+      }
+      return true;
     }
     return false;
-  }, [execData, activeEngagement]);
+  }, [hasAnyIssueBundles, execData?.isZeroIssue, activeEngagement]);
 
   useEffect(() => {
-    if (isZeroIssue && expandedSection === 'issues') {
+    if (!hasAnyIssueBundles && expandedSection === 'issues') {
       setExpandedSection('scope');
     }
-  }, [isZeroIssue, expandedSection]);
+  }, [hasAnyIssueBundles, expandedSection]);
 
-  // Check if report has even one critical issue
+  // Check if report has even one active (non-excluded) critical issue
   const hasCriticalIssues = useMemo(() => {
     if (isZeroIssue) return false;
     const engAny = activeEngagement as any;
     if (engAny?.issuesList && engAny.issuesList.length > 0) {
-      return engAny.issuesList.some(
-        (iss: any) => (iss.criticality || iss.severity || '').toLowerCase() === 'critical'
-      );
+      return doesEngagementHaveCriticalIssues(engAny.issuesList);
     }
     if (execData?.scopeSummary?.processMatrix) {
       return execData.scopeSummary.processMatrix.some((r) => (r.critical || 0) > 0);
@@ -223,25 +652,7 @@ export const ExecutiveStudioView: React.FC = () => {
     return false;
   }, [isZeroIssue, activeEngagement, execData]);
 
-  const isPushDisabled = isDirector && !isVP && hasCriticalIssues;
-
-  // Submission Role Config
-  const roleConfig = useMemo(() => {
-    if (isUnassignedAdmin) {
-      return { hasReportSubmission: false, reportSubmitLabel: '' };
-    }
-    const r = roleLower;
-    if (r.includes('auditor') || r.includes('coordinator') || r.includes('business')) {
-      return { hasReportSubmission: false, reportSubmitLabel: '' };
-    }
-    if (r.includes('vp')) {
-      return { hasReportSubmission: true, reportSubmitLabel: 'Sign-Off' };
-    }
-    if (r.includes('director')) {
-      return { hasReportSubmission: true, reportSubmitLabel: 'Submit to VP' };
-    }
-    return { hasReportSubmission: true, reportSubmitLabel: 'Submit to Director' };
-  }, [roleLower, isUnassignedAdmin]);
+  // Zero unused legacy submission config cleanly replaced by activeTrackPerms in Phase 3D
 
   // Splitter mouse move & mouse up listeners
   useEffect(() => {
@@ -287,13 +698,13 @@ export const ExecutiveStudioView: React.FC = () => {
   const recordFieldChange = (fieldName: string, oldVal: any, newVal: any) => {
     const newLog: AuditTrailLog = {
       logId: `EXEC-LIVE-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      entityName: 'cr_executive_report',
+      entityName: 'iar_executivereports',
       recordId: execData.id,
       action: 'FIELD_EDIT',
       previousState: String(oldVal ?? '-'),
       newState: String(newVal ?? '-'),
-      performedByUserId: currentUser?.userId || 'USR-001',
-      performedByUserName: currentUser?.name || 'Current Auditor',
+      performedByUserId: currentUser?.userId || '',
+      performedByUserName: currentUser?.name || 'Auditor',
       userRole: currentUser?.role || 'Internal Auditor',
       timestamp: new Date().toISOString(),
       remarks: `Modified ${fieldName}`,
@@ -301,237 +712,898 @@ export const ExecutiveStudioView: React.FC = () => {
     setAuditLogs((prev) => [newLog, ...prev]);
   };
 
-  // Field change handlers
-  const handleScopeChange = (field: string, val: string) => {
-    const oldVal = (execData.scopeSummary as any)[field];
-    if (oldVal !== val) {
-      recordFieldChange(`Scope Summary — ${field}`, oldVal, val);
+  // Unified field update handler on ExecutiveSummaryRecord (a-l)
+  const updateExecRecordField = <K extends keyof ExecutiveSummaryRecord>(
+    fieldKey: K,
+    label: string,
+    val: ExecutiveSummaryRecord[K]
+  ) => {
+    const oldVal = execRecord[fieldKey];
+    const serializedOld = typeof oldVal === 'object' ? JSON.stringify(oldVal) : String(oldVal ?? '');
+    const serializedNew = typeof val === 'object' ? JSON.stringify(val) : String(val ?? '');
+    if (serializedOld !== serializedNew) {
+      recordFieldChange(label, serializedOld, serializedNew);
     }
-    setExecData((prev) => ({
+    setExecRecord((prev) => ({
       ...prev,
-      scopeSummary: {
-        ...prev.scopeSummary,
-        [field]: val,
-      },
+      [fieldKey]: val,
     }));
+    setIsDirty(true);
   };
 
-  // Process Matrix Row Update with automatic total and grand total recalculation
-  const handleProcessMatrixChange = (index: number, field: string, val: any) => {
-    setExecData((prev) => {
-      const newMatrix = [...prev.scopeSummary.processMatrix];
-      const targetRow = { ...newMatrix[index] };
-
-      if (['critical', 'major', 'minor'].includes(field)) {
-        const numVal = Math.max(0, parseInt(val, 10) || 0);
-        (targetRow as any)[field] = numVal;
-        targetRow.total = (targetRow.critical || 0) + (targetRow.major || 0) + (targetRow.minor || 0);
-      } else {
-        (targetRow as any)[field] = val;
-      }
-      newMatrix[index] = targetRow;
-
-      const oldVal = (prev.scopeSummary.processMatrix[index] as any)?.[field];
-      if (oldVal !== val) {
-        recordFieldChange(`Process Matrix — ${targetRow.processTitle || 'Process'} (${field})`, oldVal, val);
-      }
-
-      // Recalculate Grand Total row (last row) if editing regular rows
-      if (index < newMatrix.length - 1) {
-        const grandTotalRow = { ...newMatrix[newMatrix.length - 1] };
-        let grandCrit = 0;
-        let grandMaj = 0;
-        let grandMin = 0;
-        let grandAll = 0;
-        for (let i = 0; i < newMatrix.length - 1; i++) {
-          grandCrit += newMatrix[i].critical || 0;
-          grandMaj += newMatrix[i].major || 0;
-          grandMin += newMatrix[i].minor || 0;
-          grandAll += newMatrix[i].total || 0;
-        }
-        grandTotalRow.critical = grandCrit;
-        grandTotalRow.major = grandMaj;
-        grandTotalRow.minor = grandMin;
-        grandTotalRow.total = grandAll;
-        newMatrix[newMatrix.length - 1] = grandTotalRow;
-      }
-
-      return {
-        ...prev,
-        scopeSummary: {
-          ...prev.scopeSummary,
-          processMatrix: newMatrix,
-        },
-      };
-    });
-  };
-
-  const handleAddProcessRow = () => {
-    setExecData((prev) => {
-      const newMatrix = [...prev.scopeSummary.processMatrix];
-      const grandTotalRow = newMatrix.pop() || {
-        processTitle: 'Grand Total',
-        critical: 0,
-        major: 0,
-        minor: 0,
-        total: 0,
-      };
-      newMatrix.push({
-        processTitle: 'New Operational Process',
-        critical: 0,
-        major: 0,
-        minor: 0,
-        total: 0,
-      });
-      newMatrix.push(grandTotalRow);
-      recordFieldChange('Process Matrix', 'Added Row', 'New Operational Process');
-      return {
-        ...prev,
-        scopeSummary: {
-          ...prev.scopeSummary,
-          processMatrix: newMatrix,
-        },
-      };
-    });
-  };
-
-  const handleRemoveProcessRow = (idx: number) => {
-    setExecData((prev) => {
-      if (prev.scopeSummary.processMatrix.length <= 2) return prev;
-      const removedRow = prev.scopeSummary.processMatrix[idx];
-      const newMatrix = prev.scopeSummary.processMatrix.filter((_, i) => i !== idx);
-
-      // Recalculate Grand Total row
-      const grandTotalRow = { ...newMatrix[newMatrix.length - 1] };
-      let grandCrit = 0;
-      let grandMaj = 0;
-      let grandMin = 0;
-      let grandAll = 0;
-      for (let i = 0; i < newMatrix.length - 1; i++) {
-        grandCrit += newMatrix[i].critical || 0;
-        grandMaj += newMatrix[i].major || 0;
-        grandMin += newMatrix[i].minor || 0;
-        grandAll += newMatrix[i].total || 0;
-      }
-      grandTotalRow.critical = grandCrit;
-      grandTotalRow.major = grandMaj;
-      grandTotalRow.minor = grandMin;
-      grandTotalRow.total = grandAll;
-      newMatrix[newMatrix.length - 1] = grandTotalRow;
-
-      recordFieldChange('Process Matrix', `Removed ${removedRow?.processTitle || 'Row'}`, 'Row Deleted');
-
-      return {
-        ...prev,
-        scopeSummary: {
-          ...prev.scopeSummary,
-          processMatrix: newMatrix,
-        },
-      };
-    });
-  };
-
-  // Section 2 Handlers
-  const handleInsightsOverallChange = (val: string) => {
-    const oldVal = execData.auditInsights.overallText;
-    if (oldVal !== val) {
-      recordFieldChange('Audit Insights Summary', oldVal, val);
-    }
-    setExecData((prev) => ({
-      ...prev,
-      auditInsights: {
-        ...prev.auditInsights,
-        overallText: val,
-      },
-    }));
-  };
-
-  // Section 3 Handlers
-  const handleIssueChange = (issueType: 'criticalIssue' | 'majorIssue', field: 'title' | 'description', val: string) => {
-    const oldVal = (execData.criticalMajorSection[issueType] as any)?.[field];
-    if (oldVal !== val) {
-      recordFieldChange(`${issueType === 'criticalIssue' ? 'Critical Issue' : 'Major Issue'} — ${field}`, oldVal, val);
-    }
-    setExecData((prev) => ({
-      ...prev,
-      criticalMajorSection: {
-        ...prev.criticalMajorSection,
-        [issueType]: {
-          ...prev.criticalMajorSection[issueType],
-          [field]: val,
-        },
-      },
-    }));
-  };
-
-  // Generate Executive Summary AI Synthesis
-  const handleGenerateExecSummary = () => {
-    setToastMessage({
-      title: 'AI Synthesis In Progress',
-      message: 'Synthesizing executive summary insights from completed audit workpapers...',
-      severity: 'info',
-    });
-
-    setTimeout(() => {
-      setExecData((prev) => ({
-        ...prev,
-        auditInsights: {
-          ...prev.auditInsights,
-          overallText: `for the processes reviewed, ${
-            hasCriticalIssues ? '1 critical, 1 major and 6 minor' : '0 critical, 2 major and 4 minor'
-          } findings were identified, 0 of which were repeated`,
-          narrativeHtml: `<p>The audit findings highlight significant deficiencies in the accuracy and management of lease-related data and user access reviews within the organization's systems. Inaccurate documentation of lease modification and renewal dates has led to financial misstatements, including an understatement of lease liabilities by USD 1.28M, which could impact financial reporting integrity and compliance.</p><p>Furthermore, the incomplete user access review process, which excludes dormant users with active access, poses a risk to system security and access control. This gap in oversight increases the likelihood of unauthorized access and compromises the organization's ability to maintain robust access governance.</p><p>These issues collectively underscore broader risks to operational efficiency, financial accuracy, and security governance, which may adversely affect the organization's ability to achieve strategic objectives and maintain stakeholder trust.</p>`,
-        },
-      }));
-      setToastMessage({
-        title: 'Executive Summary Generated',
-        message: 'Intelligent executive summary synthesis applied successfully to all sections.',
-        severity: 'success',
-      });
-    }, 1000);
-  };
-
-  // Submit / Sign-Off Handler
-  const handleSubmit = async () => {
-    const isVPUser = roleLower.includes('vp');
-    const isDirectorUser = roleLower.includes('director');
-    const canSignOff = isVPUser || (isDirectorUser && !hasCriticalIssues);
-
+  // AI formatting handler for Executive Summary fields (Q4 / Phase 3B)
+  const handleAiFormatExecField = async (
+    inputField: string,
+    action: AiRewriteAction,
+    inputText: string,
+    option?: AiFormattingMenuOption
+  ): Promise<string> => {
     try {
-      const engId = selectedEngagementId || (activeEngagement as any)?.id;
-      const cleanEngId = extractCleanGuid(engId);
-      if (cleanEngId && cleanEngId.includes('-')) {
-        const targetReportStatus = canSignOff ? 822500003 : 822500002;
-        await Iar_engagementsesService.update(cleanEngId, {
-          iar_reportstatus: targetReportStatus as any,
+      const engGuid = extractCleanGuid(selectedEngagementId || (activeEngagement as any)?.id || '');
+      const result = await reformatFieldTextWithAi({
+        auditableEntity: (activeEngagement as any)?.auditableEntity || initialEngName,
+        engagementId: engGuid || execRecord.engagementId,
+        jobId: (activeEngagement as any)?.jobId || execRecord.executiveReportId,
+        issueId: execRecord.id || engGuid || 'EXEC-DRAFT',
+        inputField,
+        inputText,
+        action,
+        instruction: option?.instruction,
+        formattingContextId: option?.id,
+        module: 'executive',
+      });
+      const aiFormatFieldMap: Record<string, ExecutiveAiFieldChoiceCode> = {
+        Objective: 822500005,
+        'Process Breakdown Matrix': 822500003,
+        Background: 822500006,
+        'Audit Insights': 822500007,
+        'Major Issues - IT': 822500008,
+        'Critical Issues - IT': 822500009,
+        'Major Issues - FinOps': 822500010,
+        'Critical Issues - FinOps': 822500011,
+      };
+      const matchedAiCode = aiFormatFieldMap[inputField];
+      if (matchedAiCode && aiFieldLogIds[matchedAiCode]) {
+        void logExecutiveAiFieldEdit({
+          aiExecutiveFieldLogId: aiFieldLogIds[matchedAiCode],
+          fieldCode: matchedAiCode,
+          editType: 1, // 1: Formatted by AI
+          fromText: inputText,
+          editedText: result,
         });
       }
-    } catch (err) {
-      console.warn('[ExecutiveStudioView] Notice updating engagement reportstatus:', err);
+      setToastMessage({
+        title: 'AI Formatting Applied',
+        message: `Refined "${inputField}". Review inline changes and click Accept to apply.`,
+        severity: 'info',
+      });
+      return result;
+    } catch (err: any) {
+      setToastMessage({
+        title: 'AI Formatting Notice',
+        message: err?.message || 'Unable to format text via AITextFormatting service.',
+        severity: 'warning',
+      });
+      throw err;
     }
+  };
 
+  // AI feedback remark handler persisted to iar_aiexecutivefieldlogses (Q26)
+  const handleSaveAiFeedback = async (
+    fieldCode: ExecutiveAiFieldChoiceCode,
+    fieldLabel: string,
+    remark: string
+  ) => {
+    const fieldLogId = aiFieldLogIds[fieldCode];
+    if (!fieldLogId) {
+      setToastMessage({
+        title: 'AI Feedback Unavailable',
+        message: `Unable to save feedback for "${fieldLabel}": no AI generation field log found in Dataverse.`,
+        severity: 'warning',
+      });
+      return;
+    }
+    const saved = await saveExecutiveAiFieldRemark(fieldLogId, remark);
+    if (!saved) {
+      setToastMessage({
+        title: 'AI Feedback Failed',
+        message: `Unable to save feedback for "${fieldLabel}" in Dataverse.`,
+        severity: 'error',
+      });
+      return;
+    }
+    setAiRemarks((prev) => ({ ...prev, [fieldCode]: remark }));
     setToastMessage({
-      title: canSignOff ? 'Executive Sign-Off Executed' : 'Executive Report Submitted',
-      message: canSignOff
-        ? 'Executive Summary officially signed off and archived to permanent regulatory repository.'
-        : isDirectorUser
-        ? 'Executive Summary submitted to Vice President for final sign-off.'
-        : 'Executive Summary submitted to Director for review.',
+      title: 'AI Feedback Saved',
+      message: `Saved feedback on "${fieldLabel}".`,
       severity: 'success',
     });
   };
 
-  // Helper to format matrix values: if 0, return '-' (unless it is the All column of total issues row where '0' is expected)
-  const formatMatrixVal = (
-    val: number | string | undefined | null,
-    isAllColumn = false,
-    isTotalRow = false
-  ) => {
-    if (isTotalRow && isAllColumn) {
-      return val !== null && val !== undefined && val !== '' ? val : '0';
+  const clearPendingPostRegenCompare = useCallback(() => {
+    setHasPendingPostRegenCompare(false);
+    setExecutiveTransitionState(null);
+  }, [setExecutiveTransitionState]);
+
+  const engagementAssignees = useMemo(
+    () => (Array.isArray((activeEngagement as any)?.assignedUsers) ? (activeEngagement as any).assignedUsers : []),
+    [activeEngagement]
+  );
+
+  const assignmentProfile = useMemo(
+    () => analyzeEngagementExecAssignments(engagementAssignees),
+    [engagementAssignees]
+  );
+
+  const effectiveCurrentUserGuid = useMemo(() => {
+    const rawId = extractCleanGuid(currentUser?.userId);
+    if (isGuid(rawId)) return rawId;
+    const myEmail = (currentUser?.email || '').toLowerCase().trim();
+    const match = engagementAssignees.find(
+      (a: any) => (a.email || '').toLowerCase().trim() === myEmail && isGuid(extractCleanGuid(a.id))
+    );
+    return match ? extractCleanGuid(match.id) : currentUser?.userId || '';
+  }, [currentUser?.userId, currentUser?.email, engagementAssignees]);
+
+  const currentCommentUser: CommentUser = useMemo(
+    () => ({
+      userId: effectiveCurrentUserGuid || currentUser?.userId || '',
+      name: currentUser?.name || 'Auditor',
+      email: currentUser?.email || undefined,
+      role: userRole || currentUser?.role || 'Internal Audit',
+      avatar: (currentUser?.name || 'CA').split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase(),
+      avatarBg: '#000099',
+    }),
+    [effectiveCurrentUserGuid, currentUser, userRole]
+  );
+
+  const callerTrackRoles = useMemo(() => {
+    const roles: Array<{ track: ExecutiveTrack; tier: ExecutivePersonaTier; roleName: string }> = [];
+    const myEmail = (currentUser?.email || '').toLowerCase().trim();
+    const myId = extractCleanGuid(effectiveCurrentUserGuid).toLowerCase();
+
+    for (const a of engagementAssignees) {
+      const aEmail = (a.email || '').toLowerCase().trim();
+      const aId = extractCleanGuid(a.id).toLowerCase();
+      if ((myEmail && aEmail === myEmail) || (myId && aId === myId)) {
+        const mapped = mapRoleNameToExecTrackTier(a.roleName || a.roleAbbr || a.roleId);
+        if (mapped) {
+          roles.push({ track: mapped.track, tier: mapped.tier, roleName: a.roleName || mapped.roleLabel });
+        }
+      }
     }
-    if (val === 0 || val === '0' || val === null || val === undefined || val === '') return '-';
-    return val;
+
+    return roles;
+  }, [engagementAssignees, currentUser?.email, effectiveCurrentUserGuid]);
+
+  const itTrackPerms = useMemo(
+    () =>
+      evaluateExecutiveTrackPermissions({
+        track: 'IT',
+        record: execRecord,
+        profile: assignmentProfile,
+        userRoles: callerTrackRoles,
+        currentUserId: effectiveCurrentUserGuid,
+        isAdminReadOnly: isUnassignedAdmin,
+        hasCriticalIssues,
+      }),
+    [execRecord, assignmentProfile, callerTrackRoles, effectiveCurrentUserGuid, isUnassignedAdmin, hasCriticalIssues]
+  );
+
+  const finTrackPerms = useMemo(
+    () =>
+      evaluateExecutiveTrackPermissions({
+        track: 'FinOps',
+        record: execRecord,
+        profile: assignmentProfile,
+        userRoles: callerTrackRoles,
+        currentUserId: effectiveCurrentUserGuid,
+        isAdminReadOnly: isUnassignedAdmin,
+        hasCriticalIssues,
+      }),
+    [execRecord, assignmentProfile, callerTrackRoles, effectiveCurrentUserGuid, isUnassignedAdmin, hasCriticalIssues]
+  );
+
+  const hasItRole = callerTrackRoles.some((r) => r.track === 'IT');
+  const hasFinOpsRole = callerTrackRoles.some((r) => r.track === 'FinOps');
+
+  const activeTrack: ExecutiveTrack = useMemo(() => {
+    if (selectedUserTrack === 'IT' && hasItRole) return 'IT';
+    if (selectedUserTrack === 'FinOps' && hasFinOpsRole) return 'FinOps';
+    if (itTrackPerms.canEdit) return 'IT';
+    if (finTrackPerms.canEdit) return 'FinOps';
+    if (hasItRole) return 'IT';
+    if (hasFinOpsRole) return 'FinOps';
+    return 'IT';
+  }, [selectedUserTrack, hasItRole, hasFinOpsRole, itTrackPerms.canEdit, finTrackPerms.canEdit]);
+
+  const activeTrackPerms = activeTrack === 'IT' ? itTrackPerms : finTrackPerms;
+
+  const isStudioEditable = useMemo(() => {
+    if (
+      !isEngagementHydrated ||
+      isLoadingExecRecord ||
+      isUnassignedAdmin ||
+      execRecord.isPushedToTeamMate ||
+      activeTrackPerms.isLockedByOther ||
+      !isGuid(execRecord.id)
+    ) {
+      return false;
+    }
+    return activeTrackPerms.canEdit;
+  }, [
+    isEngagementHydrated,
+    isLoadingExecRecord,
+    isUnassignedAdmin,
+    execRecord.isPushedToTeamMate,
+    execRecord.id,
+    activeTrackPerms.isLockedByOther,
+    activeTrackPerms.canEdit,
+  ]);
+
+  const isLockedByCurrentUser = useMemo(() => {
+    if (!execRecord.isLocked || !isGuid(execRecord.id)) return false;
+    return !activeTrackPerms.isLockedByOther && isStudioEditable;
+  }, [execRecord.isLocked, execRecord.id, activeTrackPerms.isLockedByOther, isStudioEditable]);
+
+  const canSelectCompareVersion =
+    isEngagementHydrated &&
+    !isUnassignedAdmin &&
+    !execRecord.isPushedToTeamMate &&
+    (itTrackPerms.canEdit || finTrackPerms.canEdit);
+
+  const actorUserPayload = useMemo(
+    () => ({
+      userId: effectiveCurrentUserGuid || currentUser?.userId,
+      name: currentUser?.name,
+      email: currentUser?.email,
+      roleName: userRole,
+    }),
+    [effectiveCurrentUserGuid, currentUser?.userId, currentUser?.name, currentUser?.email, userRole]
+  );
+
+  const performSaveDraft = useCallback(
+    async (isAutoSave: boolean): Promise<ExecutiveSummaryRecord | null> => {
+      const latest = latestRecordRef.current;
+      if (!isGuid(latest.id)) {
+        if (!isAutoSave) {
+          setToastMessage({
+            title: 'Save Unavailable',
+            message: 'A persisted Dataverse Executive Summary record is required before saving.',
+            severity: 'warning',
+          });
+        }
+        return null;
+      }
+
+      if (!isAutoSave) setIsSavingDraft(true);
+      try {
+        const updated = await saveExecutiveReportDraft({
+          previousRecord: savedBaselineRef.current,
+          nextRecord: latest,
+          activeTrack,
+          actorUser: actorUserPayload,
+          isAutoSave,
+          aiFieldLogIdMap: aiFieldLogIds,
+        });
+        setExecRecord(updated);
+        savedBaselineRef.current = updated;
+        setIsDirty(false);
+        clearPendingPostRegenCompare();
+        if (!isAutoSave) {
+          setToastMessage({
+            title: 'Executive Summary Saved',
+            message: 'Changes saved and activity logged to audit trail.',
+            severity: 'success',
+          });
+        }
+        return updated;
+      } catch (err: any) {
+        if (!isAutoSave) {
+          setToastMessage({
+            title: 'Save Validation Error',
+            message: err?.message || 'Unable to save Executive Summary.',
+            severity: 'error',
+          });
+        }
+        return null;
+      } finally {
+        if (!isAutoSave) setIsSavingDraft(false);
+      }
+    },
+    [activeTrack, actorUserPayload, aiFieldLogIds, clearPendingPostRegenCompare]
+  );
+
+  const handleAcquireEditLockOnFocus = useCallback(async () => {
+    const latest = latestRecordRef.current;
+    if (!isStudioEditable || !isGuid(latest.id)) return;
+    if (isLockedByCurrentUser || lockAcquirePendingRef.current) return;
+
+    lockAcquirePendingRef.current = true;
+    try {
+      const locked = await acquireExecutiveLock({
+        record: latest,
+        actorUser: actorUserPayload,
+        activeTrack,
+      });
+      setExecRecord((prev) => ({
+        ...prev,
+        isLocked: locked.isLocked,
+        lockedByUserId: locked.lockedByUserId,
+        lockedByName: locked.lockedByName,
+        lockedDateTime: locked.lockedDateTime,
+        itWorkflowStatusCode: locked.itWorkflowStatusCode,
+        itWorkflowStatusLabel: locked.itWorkflowStatusLabel,
+        finOpsWorkflowStatusCode: locked.finOpsWorkflowStatusCode,
+        finOpsWorkflowStatusLabel: locked.finOpsWorkflowStatusLabel,
+      }));
+      savedBaselineRef.current = {
+        ...savedBaselineRef.current,
+        isLocked: locked.isLocked,
+        lockedByUserId: locked.lockedByUserId,
+        lockedByName: locked.lockedByName,
+        lockedDateTime: locked.lockedDateTime,
+        itWorkflowStatusCode: locked.itWorkflowStatusCode,
+        itWorkflowStatusLabel: locked.itWorkflowStatusLabel,
+        finOpsWorkflowStatusCode: locked.finOpsWorkflowStatusCode,
+        finOpsWorkflowStatusLabel: locked.finOpsWorkflowStatusLabel,
+      };
+    } catch (err: any) {
+      setToastMessage({
+        title: 'Summary Locked',
+        message: err?.message || 'Another reviewer currently holds the editing lock.',
+        severity: 'warning',
+      });
+      const cleanEng = extractCleanGuid(latest.engagementId || selectedEngagementId || '');
+      if (isGuid(cleanEng)) {
+        const refreshed = await fetchExecutiveReportByEngagement(cleanEng, initialEngName).catch(() => null);
+        if (refreshed) {
+          setExecRecord(refreshed);
+          savedBaselineRef.current = refreshed;
+          setIsDirty(false);
+        }
+      }
+    } finally {
+      lockAcquirePendingRef.current = false;
+    }
+  }, [isStudioEditable, isLockedByCurrentUser, actorUserPayload, activeTrack, selectedEngagementId, initialEngName]);
+
+  const handleReleaseEditLock = useCallback(
+    async (isAutoUnlock = false) => {
+      const latest = latestRecordRef.current;
+      if (!isGuid(latest.id) || !latest.isLocked) return;
+      try {
+        if (isAutoUnlock && isDirtyRef.current) {
+          await performSaveDraft(true);
+        }
+        const unlocked = await releaseExecutiveLock({
+          record: latestRecordRef.current,
+          actorUser: actorUserPayload,
+          isAutoUnlock,
+        });
+        setExecRecord(unlocked);
+        savedBaselineRef.current = unlocked;
+      } catch (err) {
+        console.warn('[ExecutiveStudioView] Lock release notice:', err);
+      }
+    },
+    [actorUserPayload, performSaveDraft]
+  );
+
+  // 30-Minute Inactivity Auto-Unlock Watchdog (Q33: 29m idle + 60s countdown)
+  const {
+    isWarningOpen: isInactivityWarningOpen,
+    secondsRemaining: inactivitySecondsRemaining,
+    handleKeepWorking: handleKeepWorkingInactivity,
+    handleManualUnlock: handleManualUnlockInactivity,
+  } = useInactivityLockWatchdog({
+    isLockedByCurrentUser,
+    issueId: isGuid(execRecord.id) ? execRecord.id : null,
+    idleWarningMs: 29 * 60 * 1000,
+    countdownDurationSec: 60,
+    onAutoUnlock: async () => {
+      await handleReleaseEditLock(true);
+      setToastMessage({
+        title: 'Auto-Unlocked',
+        message: 'Executive Summary automatically unlocked after 30 minutes of inactivity.',
+        severity: 'info',
+      });
+    },
+  });
+
+  // 5-Minute Periodic Auto-Save when Dirty & Locked/Editable (Q25)
+  useEffect(() => {
+    if (!isStudioEditable || !isGuid(execRecord.id)) return;
+    const interval = setInterval(() => {
+      if (isDirtyRef.current) {
+        void performSaveDraft(true);
+      }
+    }, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [isStudioEditable, execRecord.id, performSaveDraft]);
+
+  // Leave-Screen Unsaved Changes Confirmation & Clean Lock Release
+  const [pendingLeaveConfirm, setPendingLeaveConfirm] = useState<{ proceed: () => void } | null>(null);
+  const [isResolvingLeaveConfirm, setIsResolvingLeaveConfirm] = useState(false);
+  const [leaveConfirmError, setLeaveConfirmError] = useState<string | null>(null);
+
+  const isStudioEditableRef = useRef(isStudioEditable);
+  const isLockedByCurrentUserRef = useRef(isLockedByCurrentUser);
+  const actorUserPayloadRef = useRef(actorUserPayload);
+  const activeTrackRef = useRef(activeTrack);
+  const aiFieldLogIdsRef = useRef(aiFieldLogIds);
+  useEffect(() => {
+    isStudioEditableRef.current = isStudioEditable;
+    isLockedByCurrentUserRef.current = isLockedByCurrentUser;
+    actorUserPayloadRef.current = actorUserPayload;
+    activeTrackRef.current = activeTrack;
+    aiFieldLogIdsRef.current = aiFieldLogIds;
+  }, [isStudioEditable, isLockedByCurrentUser, actorUserPayload, activeTrack, aiFieldLogIds]);
+
+  const releaseExecLockForExit = useCallback(async (recordOverride?: ExecutiveSummaryRecord) => {
+    const rec = recordOverride || latestRecordRef.current;
+    if (!rec.isLocked || !isGuid(rec.id)) return;
+    await releaseExecutiveLock({
+      record: rec,
+      actorUser: actorUserPayloadRef.current,
+    }).catch(() => {});
+    isLockedByCurrentUserRef.current = false;
+  }, []);
+
+  const handleNavigateOut = useCallback(
+    async (targetView: 'queue' | 'audit-studio') => {
+      const rec = latestRecordRef.current;
+      const lockedByMe = Boolean(rec.isLocked && isLockedByCurrentUserRef.current && isGuid(rec.id));
+      if (lockedByMe && isDirtyRef.current && isStudioEditableRef.current) {
+        setLeaveConfirmError(null);
+        setPendingLeaveConfirm({
+          proceed: () => setActiveReportingView(targetView),
+        });
+        return;
+      }
+      if (lockedByMe) {
+        await releaseExecLockForExit(rec);
+      }
+      setActiveReportingView(targetView);
+    },
+    [releaseExecLockForExit, setActiveReportingView]
+  );
+
+  // Guard Top Phase Navigation (Pre-Planning, Planning, Fieldwork, Wrap-up)
+  useEffect(() => {
+    registerBeforePhaseChangeGuard((nextPhase) => {
+      const rec = latestRecordRef.current;
+      const lockedByMe = Boolean(rec.isLocked && isLockedByCurrentUserRef.current && isGuid(rec.id));
+      if (lockedByMe && isDirtyRef.current && isStudioEditableRef.current) {
+        setLeaveConfirmError(null);
+        setPendingLeaveConfirm({
+          proceed: () => {
+            registerBeforePhaseChangeGuard(null);
+            setCurrentPhase(nextPhase);
+          },
+        });
+        return true;
+      }
+      if (lockedByMe) {
+        void releaseExecLockForExit(rec);
+      }
+      return false;
+    });
+    return () => registerBeforePhaseChangeGuard(null);
+  }, [registerBeforePhaseChangeGuard, setCurrentPhase, releaseExecLockForExit]);
+
+  const handleConfirmDiscardAndLeave = async () => {
+    if (!pendingLeaveConfirm) return;
+    setIsResolvingLeaveConfirm(true);
+    setLeaveConfirmError(null);
+    try {
+      const baseline = savedBaselineRef.current;
+      isDirtyRef.current = false;
+      setIsDirty(false);
+      setExecRecord(baseline);
+      await releaseExecLockForExit(latestRecordRef.current);
+      const next = pendingLeaveConfirm.proceed;
+      setPendingLeaveConfirm(null);
+      next();
+    } finally {
+      setIsResolvingLeaveConfirm(false);
+    }
+  };
+
+  const handleConfirmSaveAndLeave = async () => {
+    if (!pendingLeaveConfirm) return;
+    setIsResolvingLeaveConfirm(true);
+    setLeaveConfirmError(null);
+    try {
+      const saved = await performSaveDraft(false);
+      if (!saved) {
+        setLeaveConfirmError('Unable to save changes to Dataverse. Please fix any validation issues or discard changes.');
+        return;
+      }
+      isDirtyRef.current = false;
+      await releaseExecLockForExit(saved);
+      const next = pendingLeaveConfirm.proceed;
+      setPendingLeaveConfirm(null);
+      next();
+    } catch (err: any) {
+      setLeaveConfirmError(err?.message || 'Unable to save changes before leaving.');
+    } finally {
+      setIsResolvingLeaveConfirm(false);
+    }
+  };
+
+  // Browser tab close / refresh warning when locked with unsaved edits + lock release on unload/unmount
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      const rec = latestRecordRef.current;
+      if (isLockedByCurrentUserRef.current && isDirtyRef.current && isStudioEditableRef.current && isGuid(rec.id)) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    const handlePageHide = () => {
+      const rec = latestRecordRef.current;
+      if (rec.isLocked && isLockedByCurrentUserRef.current && isGuid(rec.id)) {
+        void releaseExecutiveLock({
+          record: rec,
+          actorUser: actorUserPayloadRef.current,
+        }).catch(() => {});
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, []);
+
+  // Release whole-report lock if component unmounts or selected engagement changes
+  useEffect(() => {
+    return () => {
+      const rec = latestRecordRef.current;
+      if (!isGuid(rec.id)) return;
+      if (rec.isLocked && isLockedByCurrentUserRef.current) {
+        void releaseExecutiveLock({
+          record: rec,
+          actorUser: actorUserPayloadRef.current,
+        }).catch(() => {});
+      }
+    };
+  }, [selectedEngagementId]);
+
+  const handleConfirmDirectPreFlight = async (
+    selectedEligibleIssues: ExecutiveIssueEligibilityItem[]
+  ) => {
+    if (!directPreFlightState) return;
+    const engId = selectedEngagementId || (activeEngagement as any)?.id || '';
+    const cleanGuid = extractCleanGuid(engId);
+    if (!cleanGuid || !cleanGuid.includes('-')) return;
+
+    const mode: 'generate' | 'regenerate' = directPreFlightState.analysis.isFirstGeneration
+      ? 'generate'
+      : 'regenerate';
+    const assignees = Array.isArray((activeEngagement as any)?.assignedUsers)
+      ? (activeEngagement as any).assignedUsers
+      : [];
+
+    setIsRunningDirectAi(true);
+    setDirectPreFlightError(null);
+    try {
+      const res = await runExecutiveAiGenerationOrRegeneration({
+        mode,
+        engagementId: cleanGuid,
+        engagementName: directPreFlightState.engagementName,
+        assignees,
+        selectedEligibleIssues,
+        existingRecord: directPreFlightState.existingRecord,
+        actorUser: {
+          userId: currentUser?.userId,
+          name: currentUser?.name,
+          email: currentUser?.email,
+          roleName: userRole,
+        },
+      });
+      setExecRecord(res.record);
+      savedBaselineRef.current = res.record;
+      fetchedRemoteEngRef.current = { engNorm: cleanGuid.toLowerCase(), record: res.record };
+      preFlightCheckedEngRef.current = cleanGuid.toLowerCase();
+      setIsDirty(false);
+      setAiFieldLogIds(res.fieldLogIdMap);
+      setAiRemarks({});
+      setPreviousRecordBeforeRegen(res.previousRecordBeforeRegen);
+      setRegenEligibleIssuesUsed(selectedEligibleIssues);
+      setRegenRemovedCount(directPreFlightState.analysis.removedCount);
+      setHasPendingPostRegenCompare(mode === 'regenerate');
+      setDirectPreFlightState(null);
+      setToastMessage({
+        title: mode === 'generate' ? 'Executive Summary Generated' : 'Executive Summary Regenerated',
+        message:
+          mode === 'generate'
+            ? 'Initial Executive Summary created and all engagement reviewers notified.'
+            : 'Regenerated Executive Summary applied cleanly and all engagement reviewers notified.',
+        severity: 'success',
+      });
+    } catch (err: any) {
+      setDirectPreFlightError(err?.message || 'Unable to execute Executive Summary AI flow.');
+    } finally {
+      setIsRunningDirectAi(false);
+    }
+  };
+
+  const handleApplyCompareSelections = async (
+    selections: Partial<Record<ExecutiveCompareSectionKey, 'previous' | 'current'>>
+  ) => {
+    if (!previousRecordBeforeRegen) {
+      setIsCompareModalOpen(false);
+      return;
+    }
+
+    setIsApplyingCompare(true);
+    try {
+      const updatedDraft: ExecutiveSummaryRecord = { ...execRecord };
+      for (const spec of EXEC_COMPARE_SECTION_SPECS) {
+        const chosen = selections[spec.key] || 'current';
+        const prevVal = previousRecordBeforeRegen[spec.key];
+        const currVal = execRecord[spec.key];
+        const serialize = (v: any) => (typeof v === 'string' ? v : JSON.stringify(v || []));
+        if (serialize(prevVal) === serialize(currVal)) continue;
+
+        if (chosen === 'previous') {
+          (updatedDraft as any)[spec.key] = prevVal;
+          await logExecutiveAiFieldEdit({
+            aiExecutiveFieldLogId: aiFieldLogIds[spec.fieldCode],
+            fieldCode: spec.fieldCode,
+            editType: 3, // 3: Keep Previous
+            fromText: serialize(currVal),
+            editedText: serialize(prevVal),
+          });
+        } else {
+          await logExecutiveAiFieldEdit({
+            aiExecutiveFieldLogId: aiFieldLogIds[spec.fieldCode],
+            fieldCode: spec.fieldCode,
+            editType: 4, // 4: Use Current
+            fromText: serialize(prevVal),
+            editedText: serialize(currVal),
+          });
+        }
+      }
+
+      const anyPrev = Object.values(selections).some((v) => v === 'previous');
+      setExecRecord(updatedDraft);
+      if (anyPrev) setIsDirty(true);
+      setIsCompareModalOpen(false);
+      setToastMessage({
+        title: 'Compare Selection Applied',
+        message: 'Selected versions applied to your active Executive Summary draft.',
+        severity: 'success',
+      });
+    } finally {
+      setIsApplyingCompare(false);
+    }
+  };
+
+  const executeWorkflowTransition = async (params: {
+    action: 'submit' | 'sign_off' | 'complete_both' | 'pull' | 'call_back' | 'send_to';
+    track: ExecutiveTrack;
+    targetTierOverride?: ExecutivePersonaTier;
+    remarks?: string;
+  }) => {
+    const latest = latestRecordRef.current;
+    if (!isGuid(latest.id)) {
+      throw new Error('A valid Dataverse Executive Summary record GUID is required for workflow transitions.');
+    }
+
+    // Flush dirty field changes before changing queue ownership
+    let workingRecord = latest;
+    if (
+      isDirtyRef.current &&
+      isStudioEditable &&
+      (params.action === 'submit' || params.action === 'sign_off' || params.action === 'send_to')
+    ) {
+      const saved = await performSaveDraft(true);
+      if (!saved) return;
+      workingRecord = saved;
+    }
+
+    const updated = await transitionExecutiveTrackWorkflow({
+      record: workingRecord,
+      action: params.action,
+      track: params.track,
+      assignees: engagementAssignees,
+      actorUser: actorUserPayload,
+      targetTierOverride: params.targetTierOverride,
+      remarks: params.remarks,
+    });
+    setExecRecord(updated);
+    savedBaselineRef.current = updated;
+    setIsDirty(false);
+    clearPendingPostRegenCompare();
+
+    const actionLabels: Record<typeof params.action, string> = {
+      submit: `${params.track} Executive Summary Submitted`,
+      sign_off: `${params.track} Executive Summary Signed Off`,
+      complete_both: 'Executive Summary Completed (IT & FinOps)',
+      pull: `${params.track} Executive Summary Pulled Forward`,
+      call_back: `${params.track} Executive Summary Called Back`,
+      send_to: `${params.track} Executive Summary Routed`,
+    };
+    setToastMessage({
+      title: actionLabels[params.action],
+      message: 'Workflow state updated, logged to audit trail, and notifications dispatched.',
+      severity: 'success',
+    });
+  };
+
+  // Primary Submit Button Handler (Enforces Q23 Manager Gate & Unassigned Upper Confirmation)
+  const handlePrimarySubmit = async () => {
+    if (activeTrackPerms.currentTrackStage.tier === 'Manager') {
+      const check = validateManualFieldsForManagerSubmit(execRecord);
+      if (!check.valid) {
+        setExpandedSection('scope');
+        setToastMessage({
+          title: 'Mandatory Scope Fields Required',
+          message: `Audit Manager must complete: ${check.missingLabels.join(', ')} before submitting.`,
+          severity: 'error',
+        });
+        return;
+      }
+    }
+
+    if (activeTrackPerms.submit.willAutoCompleteMissingUpper) {
+      setWorkflowModalError(null);
+      setWorkflowActionModal({
+        action: 'submit_complete_confirm',
+        track: activeTrack,
+        callerTier: activeTrackPerms.currentTrackStage.tier,
+        availableTiers: [],
+        defaultTargetTier: null,
+      });
+      return;
+    }
+
+    setIsSubmittingWorkflow(true);
+    try {
+      await executeWorkflowTransition({ action: 'submit', track: activeTrack });
+    } catch (err: any) {
+      setToastMessage({
+        title: 'Submit Failed',
+        message: err?.message || 'Unable to submit Executive Summary.',
+        severity: 'error',
+      });
+    } finally {
+      setIsSubmittingWorkflow(false);
+    }
+  };
+
+  // Dedicated Direct Sign-Off Handler
+  const handlePrimarySignOff = async () => {
+    setIsSigningOff(true);
+    try {
+      await executeWorkflowTransition({ action: 'sign_off', track: activeTrack });
+    } catch (err: any) {
+      setToastMessage({
+        title: 'Sign-Off Failed',
+        message: err?.message || 'Unable to execute Sign-Off.',
+        severity: 'error',
+      });
+    } finally {
+      setIsSigningOff(false);
+    }
+  };
+
+  // VP-Only Push to TeamMate Permanent Seal (Q21)
+  const handlePrimaryPushToTeamMate = async () => {
+    if (!isGuid(execRecord.id)) return;
+    setIsPushingToTeamMate(true);
+    try {
+      const updated = await pushExecutiveReportToTeamMate({
+        record: execRecord,
+        assignees: engagementAssignees,
+        actorUser: actorUserPayload,
+      });
+      setExecRecord(updated);
+      savedBaselineRef.current = updated;
+      setIsDirty(false);
+      clearPendingPostRegenCompare();
+      setToastMessage({
+        title: 'Pushed to TeamMate',
+        message: 'Executive Summary and Audit Report are now permanently sealed as Pushed to Teammate.',
+        severity: 'success',
+      });
+    } catch (err: any) {
+      setToastMessage({
+        title: 'Push to TeamMate Failed',
+        message: err?.message || 'Unable to complete Push to TeamMate.',
+        severity: 'error',
+      });
+    } finally {
+      setIsPushingToTeamMate(false);
+    }
+  };
+
+  const handleConfirmWorkflowActionModal = async (payload: {
+    targetTier?: ExecutivePersonaTier;
+    remarks: string;
+  }) => {
+    if (!workflowActionModal) return;
+    setIsExecutingModalAction(true);
+    setWorkflowModalError(null);
+    try {
+      const mappedAction =
+        workflowActionModal.action === 'submit_complete_confirm' ? 'submit' : workflowActionModal.action;
+      await executeWorkflowTransition({
+        action: mappedAction,
+        track: workflowActionModal.track,
+        targetTierOverride:
+          mappedAction === 'pull' || mappedAction === 'call_back'
+            ? workflowActionModal.callerTier || payload.targetTier
+            : payload.targetTier,
+        remarks: payload.remarks,
+      });
+      setWorkflowActionModal(null);
+    } catch (err: any) {
+      setWorkflowModalError(err?.message || 'Unable to execute workflow action.');
+    } finally {
+      setIsExecutingModalAction(false);
+    }
+  };
+
+  const execCompleted =
+    bothTracksCompleted || Number(execRecord.execStatusCode) === 3;
+
+  const canCommentOnExecutive = !execRecord.isPushedToTeamMate && !isUnassignedAdmin;
+
+  const handleDownloadExecutiveReport = async (format: 'pdf' | 'docx') => {
+    const engTitle =
+      (activeEngagement as any)?.engagementName ||
+      (activeEngagement as any)?.fileName ||
+      initialEngName;
+    const entityName =
+      (activeEngagement as any)?.auditableEntity ||
+      (activeEngagement as any)?.plant ||
+      execData.auditableEntity ||
+      engTitle;
+
+    try {
+      const result =
+        format === 'pdf'
+          ? downloadExecutiveReportPdf({
+              execData,
+              engagementTitle: engTitle,
+              auditableEntityName: entityName,
+            })
+          : await downloadExecutiveReportDocx({
+              execData,
+              engagementTitle: engTitle,
+              auditableEntityName: entityName,
+            });
+
+      if (result.downloaded && isGuid(execRecord.engagementId)) {
+        void logExecutiveAuditEvent({
+          engagementId: execRecord.engagementId,
+          logType: 2,
+          logSubType: 6, // 6: Report Download
+          fieldReference: 'Executive Summary Export',
+          fromData: execRecord.execStatusLabel || 'In Progress',
+          toData: format === 'pdf' ? `PDF (${result.fileName})` : `Word (${result.fileName})`,
+          actorUser: actorUserPayload,
+          remarks: `Downloaded ${format.toUpperCase()} Executive Summary`,
+        });
+      }
+
+      setToastMessage({
+        title: format === 'pdf' ? 'PDF Downloaded' : 'Word Document Downloaded',
+        message: `Saved ${result.fileName || 'Executive Summary'} cleanly.`,
+        severity: 'success',
+      });
+    } catch (err: any) {
+      setToastMessage({
+        title: 'Export Failed',
+        message: err?.message || `Unable to export ${format.toUpperCase()} report.`,
+        severity: 'error',
+      });
+    }
   };
 
   // Field Level & Row Level Comments Trigger Renderer
@@ -685,37 +1757,120 @@ export const ExecutiveStudioView: React.FC = () => {
           currentUser={currentCommentUser}
           availableUsers={availableUsers}
           placement={popoverPlacement}
+          canAddComment={canCommentOnExecutive}
+          readOnlyMessage={
+            execRecord.isPushedToTeamMate
+              ? 'Comments are locked after Push to TeamMate.'
+              : 'Administrator Oversight Mode (Read-Only): Use Impersonate User to post comments.'
+          }
           onAddComment={(text, taggedUser) => {
-            const newComment: IssueComment = {
-              commentId: `COMM-${Date.now()}`,
-              issueId: execData.id,
-              fieldKey,
-              content: text,
-              authorId: currentUser?.userId || 'USR-001',
-              authorName: currentUser?.name || 'Current Auditor',
-              isResolved: false,
-              createdAt: new Date().toISOString(),
-              taggedUserId: taggedUser?.userId,
-              taggedUserName: taggedUser?.name,
+            const meta = EXEC_COMMENT_FIELD_META[fieldKey] || {
+              code: 5 as ExecutiveCommentFieldCode,
+              label: fieldLabel,
+              section: 'scope' as const,
             };
-            setComments((prev) => [...prev, newComment]);
-            setToastMessage({ message: `Comment posted on ${fieldLabel}`, severity: 'info' });
+            const cleanExecId = extractCleanGuid(execRecord.id);
+            const cleanEngId = extractCleanGuid(execRecord.engagementId || selectedEngagementId || '');
+            const activeQueueOwners: Array<{ userId?: string; email?: string; name?: string }> = [];
+            if (itTrackDisplay.family !== 'Completed' && execRecord.itCurrentOwnerId) {
+              const itMatch = engagementAssignees.find(
+                (a: any) =>
+                  extractCleanGuid(a.systemUserId || a.userId || a.id).toLowerCase() ===
+                  execRecord.itCurrentOwnerId?.toLowerCase()
+              );
+              activeQueueOwners.push({
+                userId: execRecord.itCurrentOwnerId,
+                email: itMatch?.email,
+                name: execRecord.itCurrentOwnerName || itMatch?.displayName || itMatch?.name,
+              });
+            }
+            if (finTrackDisplay.family !== 'Completed' && execRecord.finOpsCurrentOwnerId) {
+              const finMatch = engagementAssignees.find(
+                (a: any) =>
+                  extractCleanGuid(a.systemUserId || a.userId || a.id).toLowerCase() ===
+                  execRecord.finOpsCurrentOwnerId?.toLowerCase()
+              );
+              activeQueueOwners.push({
+                userId: execRecord.finOpsCurrentOwnerId,
+                email: finMatch?.email,
+                name: execRecord.finOpsCurrentOwnerName || finMatch?.displayName || finMatch?.name,
+              });
+            }
+
+            if (!isGuid(cleanExecId) || !isGuid(cleanEngId)) {
+              setToastMessage({
+                title: 'Comment Unavailable',
+                message: 'Please wait for the Executive Summary record to finish loading from Dataverse.',
+                severity: 'warning',
+              });
+              return;
+            }
+            void createExecutiveComment({
+              executiveReportId: cleanExecId,
+              engagementId: cleanEngId,
+              engagementName: initialEngName,
+              fieldCode: meta.code,
+              content: text,
+              actorUser: actorUserPayload,
+              taggedUser: taggedUser
+                ? {
+                    userId: taggedUser.userId,
+                    email: taggedUser.email,
+                    name: taggedUser.name,
+                  }
+                : null,
+              activeQueueOwners,
+            })
+              .then((savedComment) => {
+                setComments((prev) => [mapExecCommentToIssueComment(savedComment), ...prev]);
+                setToastMessage({
+                  title: 'Comment Posted',
+                  message: `Saved comment on ${fieldLabel} and notified reviewers.`,
+                  severity: 'success',
+                });
+              })
+              .catch((err: any) => {
+                setToastMessage({
+                  title: 'Comment Failed',
+                  message: err?.message || 'Unable to save comment to Dataverse.',
+                  severity: 'error',
+                });
+              });
           }}
           onResolveComment={(commentId) => {
-            setComments((prev) =>
-              prev.map((c) =>
-                c.commentId === commentId
-                  ? {
-                      ...c,
-                      isResolved: true,
-                      resolvedById: currentUser?.userId || 'USR-001',
-                      resolvedByName: currentUser?.name || 'Current Auditor',
-                      resolvedAt: new Date().toISOString(),
-                    }
-                  : c
-              )
-            );
-            setToastMessage({ message: 'Comment resolved', severity: 'success' });
+            const cleanCmtId = extractCleanGuid(commentId);
+            if (!isGuid(cleanCmtId)) {
+              setToastMessage({
+                title: 'Resolve Failed',
+                message: 'Valid Dataverse comment GUID is required.',
+                severity: 'error',
+              });
+              return;
+            }
+            void resolveExecutiveComment(cleanCmtId, actorUserPayload)
+              .then(() => {
+                setComments((prev) =>
+                  prev.map((c) =>
+                    c.commentId === commentId
+                      ? {
+                          ...c,
+                          isResolved: true,
+                          resolvedById: currentCommentUser.userId,
+                          resolvedByName: currentCommentUser.name,
+                          resolvedAt: new Date().toISOString(),
+                        }
+                      : c
+                  )
+                );
+                setToastMessage({ title: 'Comment Resolved', message: 'Marked comment as done.', severity: 'success' });
+              })
+              .catch((err: any) => {
+                setToastMessage({
+                  title: 'Resolve Failed',
+                  message: err?.message || 'Unable to resolve comment in Dataverse.',
+                  severity: 'error',
+                });
+              });
           }}
         />
       </div>
@@ -734,11 +1889,11 @@ export const ExecutiveStudioView: React.FC = () => {
     >
       {/* Studio Header Toolbar */}
       <PageHeader
-        onBack={() => setActiveReportingView('queue')}
+        onBack={() => void handleNavigateOut('queue')}
         backTitle="Back to Reporting Queue"
         title={`Executive Summary — ${(activeEngagement as any)?.fileName || (activeEngagement as any)?.engagement || execData.fileName}`}
         actions={
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             {isUnassignedAdmin && (
               <div
                 style={{
@@ -759,91 +1914,555 @@ export const ExecutiveStudioView: React.FC = () => {
                 <span>Administrator Oversight (Read-Only)</span>
               </div>
             )}
+
+            {hasPendingPostRegenCompare && previousRecordBeforeRegen && (
+              <SharedTooltip title="Compare Regenerated vs. Previous Version" placement="bottom">
+                <button
+                  type="button"
+                  onClick={() => setIsCompareModalOpen(true)}
+                  aria-label="Compare Regenerated vs. Previous Version"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '5px',
+                    height: '30px',
+                    padding: '0 10px',
+                    borderRadius: '6px',
+                    backgroundColor: '#EFF6FF',
+                    border: '1px solid #BFDBFE',
+                    color: '#000099',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <GitCompareArrows size={14} color="#000099" />
+                  <span>Compare</span>
+                </button>
+              </SharedTooltip>
+            )}
+
+            {/* Primary Save Button */}
+            {!execRecord.isPushedToTeamMate &&
+              isEngagementHydrated &&
+              isGuid(execRecord.id) &&
+              activeTrackPerms.hasRoleOnTrack &&
+              !isUnassignedAdmin && (
+                <SharedTooltip
+                  title={
+                    !activeTrackPerms.canSave
+                      ? activeTrackPerms.lockedByOtherMessage ||
+                        `Read-only (${activeTrack} track is currently in ${activeTrackPerms.currentTrackStage.label})`
+                      : isDirty
+                        ? 'Save draft changes to Dataverse'
+                        : 'Save Executive Summary draft'
+                  }
+                  placement="bottom"
+                >
+                  <span>
+                    <SharedButton
+                      variant="outline"
+                      size="small"
+                      disabled={isSavingDraft || !activeTrackPerms.canSave}
+                      startIcon={
+                        isSavingDraft ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <Save size={13} />
+                        )
+                      }
+                      onClick={() => void performSaveDraft(false)}
+                    >
+                      {isSavingDraft ? 'Saving...' : isDirty ? 'Save*' : 'Save'}
+                    </SharedButton>
+                  </span>
+                </SharedTooltip>
+              )}
+
+            {/* Primary Submit Button (Dynamic Next Assigned Tier + Manager a-d Gate) */}
+            {activeTrackPerms.submit.visible && (
+              <SharedTooltip
+                title={activeTrackPerms.submit.disabledTooltip || activeTrackPerms.submit.label}
+                placement="bottom"
+              >
+                <span>
+                  <SharedButton
+                    variant="primary"
+                    size="small"
+                    disabled={!activeTrackPerms.submit.enabled || isSubmittingWorkflow}
+                    startIcon={
+                      isSubmittingWorkflow ? (
+                        <Loader2 size={13} className="animate-spin" />
+                      ) : (
+                        <Send size={13} />
+                      )
+                    }
+                    onClick={() => void handlePrimarySubmit()}
+                  >
+                    {isSubmittingWorkflow ? 'Submitting...' : activeTrackPerms.submit.label}
+                  </SharedButton>
+                </span>
+              </SharedTooltip>
+            )}
+
+            {/* Primary Sign Off Button (Director with 0 Crit or missing VP; VP anytime active) */}
+            {activeTrackPerms.signOff.visible && (
+              <SharedTooltip
+                title={activeTrackPerms.signOff.disabledTooltip || `Sign Off ${activeTrack} Track`}
+                placement="bottom"
+              >
+                <span>
+                  <SharedButton
+                    variant="primary"
+                    size="small"
+                    disabled={!activeTrackPerms.signOff.enabled || isSigningOff}
+                    startIcon={
+                      isSigningOff ? (
+                        <Loader2 size={13} className="animate-spin" />
+                      ) : (
+                        <CheckCircle2 size={13} />
+                      )
+                    }
+                    onClick={() => void handlePrimarySignOff()}
+                  >
+                    {isSigningOff ? 'Signing Off...' : 'Sign Off'}
+                  </SharedButton>
+                </span>
+              </SharedTooltip>
+            )}
+
+            {/* VP-Only Permanent Push to TeamMate Action */}
+            {activeTrackPerms.pushToTeamMate.visible && (
+              <SharedTooltip
+                title={
+                  activeTrackPerms.pushToTeamMate.disabledTooltip ||
+                  'Finalize and seal report to TeamMate'
+                }
+                placement="bottom"
+              >
+                <span>
+                  <SharedButton
+                    variant={execRecord.isPushedToTeamMate ? 'outline' : 'primary'}
+                    size="small"
+                    disabled={!activeTrackPerms.pushToTeamMate.enabled || isPushingToTeamMate}
+                    startIcon={
+                      isPushingToTeamMate ? (
+                        <Loader2 size={13} className="animate-spin" />
+                      ) : (
+                        <Send size={13} />
+                      )
+                    }
+                    onClick={() => void handlePrimaryPushToTeamMate()}
+                  >
+                    {execRecord.isPushedToTeamMate
+                      ? 'Pushed to Teammate'
+                      : isPushingToTeamMate
+                        ? 'Pushing...'
+                        : 'Push to TeamMate'}
+                  </SharedButton>
+                </span>
+              </SharedTooltip>
+            )}
+
             <SharedSelectButton
               label="Report Actions"
               size="small"
-              menuWidth={230}
+              menuWidth={250}
               title="Executive Report Actions"
-            items={[
-              ...(roleConfig.hasReportSubmission
-                ? [
-                    {
-                      key: 'submit-report',
-                      label: roleConfig.reportSubmitLabel,
-                      icon: roleLower.includes('vp') ? (
-                        <CheckCircle2 style={{ width: '14px', height: '14px', color: '#000099' }} />
-                      ) : (
-                        <Send style={{ width: '14px', height: '14px', color: '#000099' }} />
-                      ),
-                      onClick: handleSubmit,
-                      dividerAfter: true,
-                    },
-                  ]
-                : []),
-              {
-                key: 'generate-summary',
-                label: 'Generate Executive Summary',
-                icon: <Sparkles style={{ width: '14px', height: '14px', color: '#eb1700' }} />,
-                onClick: handleGenerateExecSummary,
-              },
-              {
-                key: 'download-pdf',
-                label: 'Download Report',
-                icon: <Download style={{ width: '14px', height: '14px', color: '#000099' }} />,
-                onClick: () => window.print(),
-              },
-              ...(isDirectorOrVP
-                ? [
-                    {
-                      key: 'push-teammate',
-                      label: isPushDisabled ? 'Push to Teammate (Sign-off gate)' : 'Push to Teammate',
-                      disabled: isPushDisabled,
-                      icon: (
-                        <Send
-                          style={{
-                            width: '14px',
-                            height: '14px',
-                            color: isPushDisabled ? '#94A3B8' : '#7C3AED',
-                          }}
-                        />
-                      ),
-                      onClick: () => {
-                        if (!isPushDisabled) {
-                          setToastMessage({
-                            title: 'Push to Teammate Initiated',
-                            message: `Executive summary review for ${
-                              (activeEngagement as any)?.fileName || execData.fileName
-                            } has been initiated and pushed to teammate.`,
-                            severity: 'success',
+              items={[
+                ...(activeTrackPerms.pullSummary.visible
+                  ? [
+                      {
+                        key: 'pull-summary',
+                        label: 'Pull Summary',
+                        disabled: !activeTrackPerms.pullSummary.enabled,
+                        title:
+                          activeTrackPerms.pullSummary.disabledTooltip ||
+                          `Pull ${activeTrack} summary forward into your queue`,
+                        icon: (
+                          <ArrowDownLeft
+                            style={{
+                              width: '14px',
+                              height: '14px',
+                              color: activeTrackPerms.pullSummary.enabled ? '#000099' : '#94A3B8',
+                            }}
+                          />
+                        ),
+                        onClick: () => {
+                          setWorkflowModalError(null);
+                          setWorkflowActionModal({
+                            action: 'pull',
+                            track: activeTrack,
+                            callerTier: activeTrackPerms.callerHighestTier,
+                            availableTiers: activeTrackPerms.pullSummary.availableLowerTiers,
+                            defaultTargetTier: activeTrackPerms.pullSummary.activeLowerTier,
                           });
-                        }
+                        },
                       },
-                    },
-                  ]
-                : []),
-              {
-                key: 'audit-report',
-                label: 'Audit Report',
-                icon: <FileText style={{ width: '14px', height: '14px', color: '#000099' }} />,
-                onClick: () => setActiveReportingView('audit-studio'),
-              },
-              {
-                key: 'workflow-stages',
-                label: 'Workflow',
-                icon: <GitBranch style={{ width: '14px', height: '14px', color: '#000099' }} />,
-                onClick: () => setIsWorkflowModalOpen(true),
-              },
-              {
-                key: 'track-changes',
-                label: 'Track Changes',
-                icon: <History style={{ width: '14px', height: '14px', color: '#eb1700' }} />,
-                onClick: () => setIsLogsModalOpen(true),
-              },
-            ]}
-          />
+                    ]
+                  : []),
+                ...(activeTrackPerms.callBack.visible
+                  ? [
+                      {
+                        key: 'callback-summary',
+                        label: 'Callback',
+                        disabled: !activeTrackPerms.callBack.enabled,
+                        title:
+                          activeTrackPerms.callBack.disabledTooltip ||
+                          `Call back ${activeTrack} summary for re-evaluation`,
+                        icon: (
+                          <ArrowUpRight
+                            style={{
+                              width: '14px',
+                              height: '14px',
+                              color: activeTrackPerms.callBack.enabled ? '#B45309' : '#94A3B8',
+                            }}
+                          />
+                        ),
+                        onClick: () => {
+                          setWorkflowModalError(null);
+                          setWorkflowActionModal({
+                            action: 'call_back',
+                            track: activeTrack,
+                            callerTier: activeTrackPerms.callerHighestTier,
+                            availableTiers: [],
+                            defaultTargetTier: null,
+                          });
+                        },
+                      },
+                    ]
+                  : []),
+                ...(activeTrackPerms.sendTo.visible
+                  ? [
+                      {
+                        key: 'send-to-summary',
+                        label: 'Send To',
+                        disabled: !activeTrackPerms.sendTo.enabled,
+                        title:
+                          activeTrackPerms.sendTo.disabledTooltip ||
+                          `Route ${activeTrack} summary within ${activeTrack} function`,
+                        icon: (
+                          <Send
+                            style={{
+                              width: '14px',
+                              height: '14px',
+                              color: activeTrackPerms.sendTo.enabled ? '#000099' : '#94A3B8',
+                            }}
+                          />
+                        ),
+                        onClick: () => {
+                          setWorkflowModalError(null);
+                          setWorkflowActionModal({
+                            action: 'send_to',
+                            track: activeTrack,
+                            callerTier: activeTrackPerms.callerHighestTier,
+                            availableTiers: activeTrackPerms.sendTo.eligibleTargets,
+                            defaultTargetTier: activeTrackPerms.sendTo.eligibleTargets[0] || null,
+                          });
+                        },
+                      },
+                    ]
+                  : []),
+                ...(activeTrackPerms.completeBoth.visible
+                  ? [
+                      {
+                        key: 'complete-both-functions',
+                        label: 'Mark Completed for Both Functions',
+                        disabled: !activeTrackPerms.completeBoth.enabled,
+                        title:
+                          activeTrackPerms.completeBoth.disabledTooltip ||
+                          'Complete Executive Summary for both IT and FinOps functions',
+                        icon: (
+                          <CheckCircle2
+                            style={{
+                              width: '14px',
+                              height: '14px',
+                              color: activeTrackPerms.completeBoth.enabled ? '#15803D' : '#94A3B8',
+                            }}
+                          />
+                        ),
+                        onClick: () => {
+                          setWorkflowModalError(null);
+                          setWorkflowActionModal({
+                            action: 'complete_both',
+                            track: activeTrack,
+                            callerTier: activeTrackPerms.callerHighestTier,
+                            availableTiers: [],
+                            defaultTargetTier: null,
+                          });
+                        },
+                        dividerAfter: true,
+                      },
+                    ]
+                  : []),
+                {
+                  key: 'download-pdf',
+                  label: 'Download PDF',
+                  icon: <Download style={{ width: '14px', height: '14px', color: '#eb1700' }} />,
+                  onClick: () => void handleDownloadExecutiveReport('pdf'),
+                },
+                ...(execCompleted
+                  ? [
+                      {
+                        key: 'download-docx',
+                        label: 'Download Word (.docx)',
+                        icon: <Download style={{ width: '14px', height: '14px', color: '#000099' }} />,
+                        onClick: () => void handleDownloadExecutiveReport('docx'),
+                      },
+                    ]
+                  : []),
+                {
+                  key: 'audit-report',
+                  label: 'Audit Report',
+                  icon: <FileText style={{ width: '14px', height: '14px', color: '#000099' }} />,
+                  onClick: () => void handleNavigateOut('audit-studio'),
+                },
+                {
+                  key: 'workflow-stages',
+                  label: 'Workflow',
+                  icon: <GitBranch style={{ width: '14px', height: '14px', color: '#000099' }} />,
+                  onClick: () => setIsWorkflowModalOpen(true),
+                },
+                {
+                  key: 'track-changes',
+                  label: 'Track Changes',
+                  icon: <History style={{ width: '14px', height: '14px', color: '#eb1700' }} />,
+                  onClick: () => setIsLogsModalOpen(true),
+                },
+              ]}
+            />
           </div>
         }
       />
+
+      {/* Concurrent Dual-Track Workflow & Whole-Report Lock Status Strip */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '10px',
+          padding: '8px 24px',
+          backgroundColor: '#F8FAFC',
+          borderBottom: '1px solid #E2E8F0',
+          flexShrink: 0,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          {isLoadingExecRecord && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '3px 10px',
+                borderRadius: '9999px',
+                fontSize: '11.5px',
+                fontWeight: 700,
+                backgroundColor: '#EFF6FF',
+                border: '1px solid #BFDBFE',
+                color: '#000099',
+              }}
+            >
+              <Loader2 size={12} className="animate-spin" />
+              Loading Executive Summary...
+            </span>
+          )}
+          {bothTracksCompleted ? (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                padding: '3px 10px',
+                borderRadius: '9999px',
+                fontSize: '11.5px',
+                fontWeight: 700,
+                backgroundColor: '#DCFCE7',
+                border: '1px solid #86EFAC',
+                color: '#166534',
+              }}
+            >
+              <CheckCircle2 size={13} />
+              Completed (IT &amp; FinOps)
+            </span>
+          ) : (
+            <>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '3px 10px',
+                  borderRadius: '9999px',
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  backgroundColor:
+                    itTrackDisplay.family === 'Completed'
+                      ? '#DCFCE7'
+                      : itTrackDisplay.family === 'In Progress' || itTrackDisplay.family === 'Re-evaluation'
+                        ? '#FEF3C7'
+                        : '#EFF6FF',
+                  border: `1px solid ${
+                    itTrackDisplay.family === 'Completed'
+                      ? '#86EFAC'
+                      : itTrackDisplay.family === 'In Progress' || itTrackDisplay.family === 'Re-evaluation'
+                        ? '#FDE68A'
+                        : '#BFDBFE'
+                  }`,
+                  color:
+                    itTrackDisplay.family === 'Completed'
+                      ? '#166534'
+                      : itTrackDisplay.family === 'In Progress' || itTrackDisplay.family === 'Re-evaluation'
+                        ? '#92400E'
+                        : '#1E40AF',
+                }}
+              >
+                <span>IT Track: {itTrackDisplay.label}</span>
+                {execRecord.itCurrentOwnerName && itTrackDisplay.family !== 'Completed' && (
+                  <span style={{ fontWeight: 500, opacity: 0.85 }}>
+                    ({execRecord.itCurrentOwnerName})
+                  </span>
+                )}
+              </span>
+
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '3px 10px',
+                  borderRadius: '9999px',
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  backgroundColor:
+                    finTrackDisplay.family === 'Completed'
+                      ? '#DCFCE7'
+                      : finTrackDisplay.family === 'In Progress' || finTrackDisplay.family === 'Re-evaluation'
+                        ? '#FEF3C7'
+                        : '#ECFDF5',
+                  border: `1px solid ${
+                    finTrackDisplay.family === 'Completed'
+                      ? '#86EFAC'
+                      : finTrackDisplay.family === 'In Progress' || finTrackDisplay.family === 'Re-evaluation'
+                        ? '#FDE68A'
+                        : '#A7F3D0'
+                  }`,
+                  color:
+                    finTrackDisplay.family === 'Completed'
+                      ? '#166534'
+                      : finTrackDisplay.family === 'In Progress' || finTrackDisplay.family === 'Re-evaluation'
+                        ? '#92400E'
+                        : '#065F46',
+                }}
+              >
+                <span>FinOps Track: {finTrackDisplay.label}</span>
+                {execRecord.finOpsCurrentOwnerName && finTrackDisplay.family !== 'Completed' && (
+                  <span style={{ fontWeight: 500, opacity: 0.85 }}>
+                    ({execRecord.finOpsCurrentOwnerName})
+                  </span>
+                )}
+              </span>
+            </>
+          )}
+
+          {execRecord.isPushedToTeamMate && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                padding: '3px 10px',
+                borderRadius: '9999px',
+                fontSize: '11.5px',
+                fontWeight: 700,
+                backgroundColor: '#F3E8FF',
+                border: '1px solid #D8B4FE',
+                color: '#6B21A8',
+              }}
+            >
+              Pushed to Teammate
+            </span>
+          )}
+
+          {hasItRole && hasFinOpsRole && !bothTracksCompleted && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', marginLeft: '6px' }}>
+              <span style={{ fontSize: '11px', color: '#64748B', fontWeight: 600 }}>Acting Track:</span>
+              {(['IT', 'FinOps'] as ExecutiveTrack[]).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setSelectedUserTrack(t)}
+                  style={{
+                    padding: '2px 8px',
+                    borderRadius: '4px',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    backgroundColor: activeTrack === t ? '#000099' : '#FFFFFF',
+                    color: activeTrack === t ? '#FFFFFF' : '#334155',
+                    border: '1px solid #CBD5E1',
+                  }}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Whole-Report Lock Status Pill */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          {execRecord.isLocked && (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '3px 10px',
+                borderRadius: '9999px',
+                fontSize: '11.5px',
+                fontWeight: 600,
+                backgroundColor: activeTrackPerms.isLockedByOther ? '#FEF2F2' : '#EFF6FF',
+                border: `1px solid ${activeTrackPerms.isLockedByOther ? '#FECACA' : '#BFDBFE'}`,
+                color: activeTrackPerms.isLockedByOther ? '#991B1B' : '#1E40AF',
+              }}
+            >
+              <Lock size={12} />
+              <span>
+                {activeTrackPerms.isLockedByOther
+                  ? `Locked for editing by ${execRecord.lockedByName || 'another user'} (Read-Only)`
+                  : 'Editing Lock Held by You (Auto-saves every 5m & unlocks at 30m idle)'}
+              </span>
+              {isLockedByCurrentUser && (
+                <button
+                  type="button"
+                  onClick={() => void handleReleaseEditLock(false)}
+                  title="Release Editing Lock"
+                  style={{
+                    background: '#FFFFFF',
+                    border: '1px solid #93C5FD',
+                    borderRadius: '4px',
+                    padding: '1px 6px',
+                    fontSize: '10.5px',
+                    fontWeight: 700,
+                    color: '#1E40AF',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '3px',
+                  }}
+                >
+                  <Unlock size={10} />
+                  Unlock
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* Main Studio Body: Left Form Panel | Resizable Splitter | Right Live HTML PDF Preview */}
       <div
@@ -996,274 +2615,171 @@ export const ExecutiveStudioView: React.FC = () => {
 
                 {expandedSection === 'scope' && (
                   <div id="scope-section-content" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                    {/* Assessment Period */}
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                        <SharedFieldLabel label="Assessment Period" style={{ marginBottom: 0 }} />
-                        {renderFieldCommentTrigger('scope_assessmentPeriod', 'Assessment Period')}
-                      </div>
-                      <SharedTextInput
-                        value={execData.scopeSummary.assessmentPeriod || ''}
-                        onChange={(val) => handleScopeChange('assessmentPeriod', val)}
-                        placeholder="e.g. Q1 2026 – Q2 2026 (Jan 1, 2026 – Jun 30, 2026)"
-                        size="small"
+                    {/* a. Assessment Period */}
+                    <div id="field-Assessment Period">
+                      <SharedAiTextInput
+                        label="Assessment Period"
+                        value={execRecord.assessmentPeriod}
+                        onChange={(val) => updateExecRecordField('assessmentPeriod', 'Assessment Period', val)}
+                        placeholder=""
+                        maxLength={100}
+                        readOnly={!isStudioEditable}
+                        onFocus={() => void handleAcquireEditLockOnFocus()}
+                        aiOptions={aiFormattingOptions}
+                        onAiRewrite={(action, text, option) =>
+                          handleAiFormatExecField(
+                            'Assessment Period',
+                            action,
+                            text || execRecord.assessmentPeriod,
+                            option
+                          )
+                        }
+                        extraHeaderActions={renderFieldCommentTrigger('scope_assessmentPeriod', 'Assessment Period')}
                       />
                     </div>
 
-                    {/* Entity Sector & Entity Location */}
+                    {/* b. Entity Sector & c. Entity Location */}
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                          <SharedFieldLabel label="Entity Sector" style={{ marginBottom: 0 }} />
-                          {renderFieldCommentTrigger('scope_entitySector', 'Entity Sector')}
-                        </div>
-                        <SharedTextInput
-                          value={execData.scopeSummary.entitySector}
-                          onChange={(val) => handleScopeChange('entitySector', val)}
-                          placeholder="e.g. MedTech / Supply Chain & Operations"
-                          size="small"
-                        />
-                      </div>
-
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                          <SharedFieldLabel label="Entity Location" style={{ marginBottom: 0 }} />
-                          {renderFieldCommentTrigger('scope_entityLocation', 'Entity Location')}
-                        </div>
-                        <SharedTextInput
-                          value={execData.scopeSummary.entityLocation}
-                          onChange={(val) => handleScopeChange('entityLocation', val)}
-                          placeholder="e.g. Suzhou Plant & Regional Operations Hub"
-                          size="small"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Metric */}
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                        <SharedFieldLabel label="Metric" style={{ marginBottom: 0 }} />
-                        {renderFieldCommentTrigger('scope_metric', 'Metric')}
-                      </div>
-                      <SharedTextInput
-                        value={execData.scopeSummary.metric}
-                        onChange={(val) => handleScopeChange('metric', val)}
-                        placeholder="e.g. GxP Compliance, SOX 404 Controls & IT Access Security"
-                        size="small"
-                      />
-                    </div>
-
-                    {/* Objective */}
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                        <SharedFieldLabel label="Objective" style={{ marginBottom: 0 }} />
-                        {renderFieldCommentTrigger('scope_objective', 'Objective')}
-                      </div>
-                      <SharedTextArea
-                        value={
-                          execData.scopeSummary.objectiveText !== undefined
-                            ? execData.scopeSummary.objectiveText
-                            : execData.scopeSummary.objectiveBullets && execData.scopeSummary.objectiveBullets.length > 0
-                            ? execData.scopeSummary.objectiveBullets.join('\n')
-                            : (execData.scopeSummary.objectiveHtml || '')
-                                .replace(/<\/li><li>/g, '\n')
-                                .replace(/<[^>]*>/g, '')
-                                .trim()
-                        }
-                        onChange={(val) => {
-                          if (isZeroIssue || execData.scopeSummary.objectiveText !== undefined) {
-                            handleScopeChange('objectiveText', val);
-                          } else {
-                            const bullets = val.split('\n').map((b) => b.trim()).filter(Boolean);
-                            const html = `<ul>${bullets.map((b) => `<li>${b}</li>`).join('')}</ul>`;
-                            handleScopeChange('objectiveHtml', html);
-                            setExecData((prev) => ({
-                              ...prev,
-                              scopeSummary: {
-                                ...prev.scopeSummary,
-                                objectiveBullets: bullets,
-                                objectiveHtml: html,
-                              },
-                            }));
+                      <div id="field-Entity Sector">
+                        <SharedAiTextInput
+                          label="Entity Sector"
+                          value={execRecord.entitySector}
+                          onChange={(val) => updateExecRecordField('entitySector', 'Entity Sector', val)}
+                          placeholder=""
+                          maxLength={100}
+                          readOnly={!isStudioEditable}
+                          onFocus={() => void handleAcquireEditLockOnFocus()}
+                          aiOptions={aiFormattingOptions}
+                          onAiRewrite={(action, text, option) =>
+                            handleAiFormatExecField(
+                              'Entity Sector',
+                              action,
+                              text || execRecord.entitySector,
+                              option
+                            )
                           }
-                        }}
-                        placeholder="Enter audit objective bullet points (one per line)..."
-                        rows={3}
-                        showCharCount
+                          extraHeaderActions={renderFieldCommentTrigger('scope_entitySector', 'Entity Sector')}
+                        />
+                      </div>
+
+                      <div id="field-Entity Location">
+                        <SharedAiTextInput
+                          label="Entity Location"
+                          value={execRecord.entityLocation}
+                          onChange={(val) => updateExecRecordField('entityLocation', 'Entity Location', val)}
+                          placeholder=""
+                          maxLength={100}
+                          readOnly={!isStudioEditable}
+                          onFocus={() => void handleAcquireEditLockOnFocus()}
+                          aiOptions={aiFormattingOptions}
+                          onAiRewrite={(action, text, option) =>
+                            handleAiFormatExecField(
+                              'Entity Location',
+                              action,
+                              text || execRecord.entityLocation,
+                              option
+                            )
+                          }
+                          extraHeaderActions={renderFieldCommentTrigger('scope_entityLocation', 'Entity Location')}
+                        />
+                      </div>
+                    </div>
+
+                    {/* d. Metric */}
+                    <div id="field-Metric">
+                      <SharedAiTextInput
+                        label="Metric"
+                        value={execRecord.metric}
+                        onChange={(val) => updateExecRecordField('metric', 'Metric', val)}
+                        placeholder=""
+                        maxLength={100}
+                        readOnly={!isStudioEditable}
+                        onFocus={() => void handleAcquireEditLockOnFocus()}
+                        aiOptions={aiFormattingOptions}
+                        onAiRewrite={(action, text, option) =>
+                          handleAiFormatExecField('Metric', action, text || execRecord.metric, option)
+                        }
+                        extraHeaderActions={renderFieldCommentTrigger('scope_metric', 'Metric')}
                       />
                     </div>
 
-                    {/* Process Breakdown Matrix Table Editor with Add/Delete, Row Comments & Grand Total */}
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                        <SharedFieldLabel label="Process Breakdown Matrix" style={{ marginBottom: 0 }} />
-                        <SharedButton
-                          variant="outline"
-                          size="small"
-                          startIcon={<Plus size={12} />}
-                          onClick={handleAddProcessRow}
-                          style={{ minHeight: 'var(--control-min-height-compact, 1.625rem)', fontSize: 'var(--type-caption-size, 11px)', padding: '0 8px' }}
-                        >
-                          Add Row
-                        </SharedButton>
-                      </div>
-
-                      <div style={{ width: '100%', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--type-table-header-size, 11px)', border: '1px solid #CBD5E1', borderRadius: '6px', overflow: 'hidden', minWidth: '420px' }}>
-                          <thead>
-                            <tr style={{ backgroundColor: '#F8FAFC', color: 'var(--type-table-header-color, #475569)', fontFamily: 'var(--type-font-family, "jj-circular", Arial, sans-serif)' }}>
-                              <th className="type-table-header" style={{ padding: '8px 8px', textAlign: 'left', fontWeight: 'var(--type-table-header-weight, 700)' as any, textTransform: 'uppercase', letterSpacing: '0.04em', fontSize: 'var(--type-table-header-size, 11px)' }}>Process Title</th>
-                              <th className="type-table-header" style={{ padding: '8px 4px', textAlign: 'center', fontWeight: 'var(--type-table-header-weight, 700)' as any, width: '52px', color: '#D8001D', textTransform: 'uppercase', fontSize: 'var(--type-table-header-size, 11px)' }}>Crit</th>
-                              <th className="type-table-header" style={{ padding: '8px 4px', textAlign: 'center', fontWeight: 'var(--type-table-header-weight, 700)' as any, width: '52px', color: '#D97706', textTransform: 'uppercase', fontSize: 'var(--type-table-header-size, 11px)' }}>Maj</th>
-                              <th className="type-table-header" style={{ padding: '8px 4px', textAlign: 'center', fontWeight: 'var(--type-table-header-weight, 700)' as any, width: '52px', color: '#047857', textTransform: 'uppercase', fontSize: 'var(--type-table-header-size, 11px)' }}>Min</th>
-                              <th className="type-table-header" style={{ padding: '8px 4px', textAlign: 'center', fontWeight: 'var(--type-table-header-weight, 700)' as any, width: '48px', textTransform: 'uppercase', fontSize: 'var(--type-table-header-size, 11px)' }}>ALL</th>
-                              <th className="type-table-header" style={{ padding: '8px 4px', textAlign: 'center', fontWeight: 'var(--type-table-header-weight, 700)' as any, width: '56px', color: '#475569', textTransform: 'uppercase', fontSize: 'var(--type-table-header-size, 11px)' }} title="Row Level Comments">💬 Note</th>
-                              <th style={{ width: '28px' }}></th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {execData.scopeSummary.processMatrix.map((row, idx) => {
-                              const isGrandTotal = idx === execData.scopeSummary.processMatrix.length - 1;
-                              return (
-                                <tr
-                                  key={idx}
-                                  style={{
-                                    borderBottom: '1px solid #E2E8F0',
-                                    backgroundColor: isGrandTotal ? '#F8FAFC' : '#ffffff',
-                                    fontWeight: isGrandTotal ? 800 : 'normal',
-                                    fontFamily: 'var(--type-font-family, "jj-circular", Arial, sans-serif)',
-                                  }}
-                                >
-                                  <td style={{ padding: '4px 6px' }}>
-                                    {isGrandTotal ? (
-                                      <span style={{ fontWeight: 800, color: '#0F172A', fontSize: 'var(--type-table-row-size, 12px)', fontFamily: 'var(--type-font-family, "jj-circular", Arial, sans-serif)' }}>
-                                        {row.processTitle}
-                                      </span>
-                                    ) : (
-                                      <SharedTextInput
-                                        value={row.processTitle}
-                                        onChange={(val) => handleProcessMatrixChange(idx, 'processTitle', val)}
-                                        placeholder="Process title..."
-                                        size="small"
-                                      />
-                                    )}
-                                  </td>
-                                  <td style={{ padding: '4px 2px', textAlign: 'center', width: '52px' }}>
-                                    {isGrandTotal ? (
-                                      <span style={{ fontWeight: 800, fontSize: 'var(--type-table-row-size, 12px)', color: '#D8001D', fontFamily: 'var(--type-font-family, "jj-circular", Arial, sans-serif)' }}>
-                                        {row.critical}
-                                      </span>
-                                    ) : (
-                                      <SharedTextInput
-                                        type="number"
-                                        value={String(row.critical ?? 0)}
-                                        onChange={(val) => handleProcessMatrixChange(idx, 'critical', val)}
-                                        size="small"
-                                        inputClassName="text-center font-bold text-xs"
-                                      />
-                                    )}
-                                  </td>
-                                  <td style={{ padding: '4px 2px', textAlign: 'center', width: '52px' }}>
-                                    {isGrandTotal ? (
-                                      <span style={{ fontWeight: 800, fontSize: 'var(--type-table-row-size, 12px)', color: '#D97706', fontFamily: 'var(--type-font-family, "jj-circular", Arial, sans-serif)' }}>
-                                        {row.major}
-                                      </span>
-                                    ) : (
-                                      <SharedTextInput
-                                        type="number"
-                                        value={String(row.major ?? 0)}
-                                        onChange={(val) => handleProcessMatrixChange(idx, 'major', val)}
-                                        size="small"
-                                        inputClassName="text-center font-bold text-xs"
-                                      />
-                                    )}
-                                  </td>
-                                  <td style={{ padding: '4px 2px', textAlign: 'center', width: '52px' }}>
-                                    {isGrandTotal ? (
-                                      <span style={{ fontWeight: 800, fontSize: 'var(--type-table-row-size, 12px)', color: '#047857', fontFamily: 'var(--type-font-family, "jj-circular", Arial, sans-serif)' }}>
-                                        {row.minor}
-                                      </span>
-                                    ) : (
-                                      <SharedTextInput
-                                        type="number"
-                                        value={String(row.minor ?? 0)}
-                                        onChange={(val) => handleProcessMatrixChange(idx, 'minor', val)}
-                                        size="small"
-                                        inputClassName="text-center font-bold text-xs"
-                                      />
-                                    )}
-                                  </td>
-                                  <td style={{ padding: '4px 6px', textAlign: 'center', fontWeight: 800, color: isGrandTotal ? '#0F172A' : '#475569', fontSize: 'var(--type-table-row-size, 12px)', width: '48px', fontFamily: 'var(--type-font-family, "jj-circular", Arial, sans-serif)' }}>
-                                    {row.total}
-                                  </td>
-                                  {/* Row-Level Comment Trigger */}
-                                  <td style={{ padding: '4px 2px', textAlign: 'center', width: '56px' }}>
-                                    {!isGrandTotal && renderFieldCommentTrigger(`processMatrix_row_${idx}`, row.processTitle || `Row ${idx + 1}`, true)}
-                                  </td>
-                                  <td style={{ padding: '2px', textAlign: 'center', width: '28px' }}>
-                                    {!isGrandTotal && execData.scopeSummary.processMatrix.length > 2 && (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleRemoveProcessRow(idx)}
-                                        aria-label={`Delete process row ${row.processTitle || idx + 1}`}
-                                        style={{
-                                          border: 'none',
-                                          background: 'transparent',
-                                          color: '#94A3B8',
-                                          cursor: 'pointer',
-                                          padding: '3px',
-                                          borderRadius: '4px',
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          justifyContent: 'center',
-                                          transition: 'color 0.15s ease',
-                                        }}
-                                        title="Delete process row"
-                                        onMouseEnter={(e) => (e.currentTarget.style.color = '#eb1700')}
-                                        onMouseLeave={(e) => (e.currentTarget.style.color = '#94A3B8')}
-                                      >
-                                        <X style={{ width: '13px', height: '13px' }} />
-                                      </button>
-                                    )}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
+                    {/* e. Objective (AI Rich Text + Feedback) */}
+                    <div id="field-Objective">
+                      <SharedAiRichTextInput
+                        label="Objective"
+                        value={execRecord.objective}
+                        onChange={(val) => updateExecRecordField('objective', 'Objective', val)}
+                        placeholder=""
+                        rows={3}
+                        readOnly={!isStudioEditable}
+                        onFocus={() => void handleAcquireEditLockOnFocus()}
+                        aiOptions={aiFormattingOptions}
+                        onAiRewrite={(action, selected, option) =>
+                          handleAiFormatExecField(
+                            'Objective',
+                            action,
+                            selected || execRecord.objective,
+                            option
+                          )
+                        }
+                        showFeedback
+                        remark={aiRemarks[822500005] || ''}
+                        onRemarkChange={(remark) =>
+                          handleSaveAiFeedback(822500005, 'Objective', remark)
+                        }
+                        extraHeaderActions={renderFieldCommentTrigger('scope_objective', 'Objective')}
+                      />
                     </div>
 
-                    {/* Background */}
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                        <SharedFieldLabel label="Background" style={{ marginBottom: 0 }} />
-                        {renderFieldCommentTrigger('scope_background', 'Background')}
-                      </div>
-                      <SharedTextArea
-                        value={
-                          (execData.scopeSummary.background || '')
-                            .replace(/<\/p>\s*<p>/gi, '\n\n')
-                            .replace(/<br\s*\/?>/gi, '\n')
-                            .replace(/<[^>]*>/g, '')
-                            .trim()
+                    {/* f. Process Breakdown Matrix (Editable Process Area text, AI counts, whole-matrix Comment + Feedback, no AI formatting) */}
+                    <div id="field-Process Area">
+                      <ExecutiveProcessMatrixEditor
+                        rows={execRecord.processBreakdown}
+                        onChange={(nextRows) =>
+                          updateExecRecordField('processBreakdown', 'Process Breakdown Matrix', nextRows)
                         }
-                        onChange={(val) => {
-                          const paras = val.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-                          const html = paras.map((p) => `<p>${p}</p>`).join('');
-                          handleScopeChange('background', html);
-                        }}
-                        placeholder="Enter background section narrative..."
-                        rows={6}
-                        showCharCount
-                        maxLength={5000}
+                        readOnly={!isStudioEditable}
+                        onFocusField={() => void handleAcquireEditLockOnFocus()}
+                        headerCommentTrigger={renderFieldCommentTrigger('processMatrix', 'Process Breakdown Matrix')}
+                        remark={aiRemarks[822500003] || ''}
+                        onRemarkChange={(remark) =>
+                          handleSaveAiFeedback(822500003, 'Process Breakdown Matrix', remark)
+                        }
+                      />
+                    </div>
+
+                    {/* g. Background (AI Rich Text + Feedback) */}
+                    <div id="field-Background">
+                      <SharedAiRichTextInput
+                        label="Background"
+                        value={execRecord.background}
+                        onChange={(val) => updateExecRecordField('background', 'Background', val)}
+                        placeholder=""
+                        rows={4}
+                        readOnly={!isStudioEditable}
+                        onFocus={() => void handleAcquireEditLockOnFocus()}
+                        aiOptions={aiFormattingOptions}
+                        onAiRewrite={(action, selected, option) =>
+                          handleAiFormatExecField(
+                            'Background',
+                            action,
+                            selected || execRecord.background,
+                            option
+                          )
+                        }
+                        showFeedback
+                        remark={aiRemarks[822500006] || ''}
+                        onRemarkChange={(remark) =>
+                          handleSaveAiFeedback(822500006, 'Background', remark)
+                        }
+                        extraHeaderActions={renderFieldCommentTrigger('scope_background', 'Background')}
                       />
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* SECTION 2 ACCORDION: Audit Insights (Page 2) */}
+              {/* SECTION 2 ACCORDION: l. Audit Insights (Single Rich Text + Feedback + Comment) */}
               <div
                 style={{
                   backgroundColor: '#ffffff',
@@ -1312,7 +2828,7 @@ export const ExecutiveStudioView: React.FC = () => {
                       fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
                       fontSize: 'var(--type-section-title-size, 13px)',
                       fontWeight: 'var(--type-section-title-weight, 700)' as any,
-                      color: 'var(--type-section-title-color, #0F172A)'
+                      color: 'var(--type-section-title-color, #0F172A)',
                     }}
                   >
                     Audit Insights
@@ -1322,198 +2838,190 @@ export const ExecutiveStudioView: React.FC = () => {
 
                 {expandedSection === 'insights' && (
                   <div id="insights-section-content" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                    {/* Overall Summary Line */}
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                        <SharedFieldLabel label="Overall Summary Line" style={{ marginBottom: 0 }} />
-                        {renderFieldCommentTrigger('insights_overall', 'Overall Line')}
-                      </div>
-                      <SharedTextInput
-                        value={execData.auditInsights.overallText}
-                        onChange={(val) => handleInsightsOverallChange(val)}
-                        placeholder="for the processes reviewed, 1 critical, 1 major and 6 minor findings were identified..."
-                        size="small"
-                      />
-                    </div>
-
-                    {/* Audit Insights Narrative */}
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                        <SharedFieldLabel label="Audit Insights Narrative" style={{ marginBottom: 0 }} />
-                        {renderFieldCommentTrigger('insights_narrative', 'Audit Insights')}
-                      </div>
-                      <SharedTextArea
-                        value={
-                          execData.auditInsights.paragraphs && execData.auditInsights.paragraphs.length > 0
-                            ? execData.auditInsights.paragraphs.join('\n\n')
-                            : (execData.auditInsights.narrativeHtml || '')
-                                .replace(/<\/p><p>/g, '\n\n')
-                                .replace(/<[^>]*>/g, '')
-                                .trim()
-                        }
-                        onChange={(val) => {
-                          const paras = val.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-                          const html = paras.map((p) => `<p>${p}</p>`).join('');
-                          setExecData((prev) => ({
-                            ...prev,
-                            auditInsights: {
-                              ...prev.auditInsights,
-                              paragraphs: paras,
-                              narrativeHtml: html,
-                            },
-                          }));
-                          recordFieldChange('Audit Insights Narrative', execData.auditInsights.overallText, val);
-                        }}
-                        placeholder="Enter audit insights narrative paragraphs (separate paragraphs with blank lines)..."
+                    <div id="field-Audit Insights">
+                      <SharedAiRichTextInput
+                        label="Audit Insights"
+                        value={execRecord.auditInsights}
+                        onChange={(val) => updateExecRecordField('auditInsights', 'Audit Insights', val)}
+                        placeholder=""
                         rows={6}
-                        showCharCount
-                        maxLength={5000}
+                        readOnly={!isStudioEditable}
+                        onFocus={() => void handleAcquireEditLockOnFocus()}
+                        aiOptions={aiFormattingOptions}
+                        onAiRewrite={(action, selected, option) =>
+                          handleAiFormatExecField(
+                            'Audit Insights',
+                            action,
+                            selected || execRecord.auditInsights,
+                            option
+                          )
+                        }
+                        showFeedback
+                        remark={aiRemarks[822500007] || ''}
+                        onRemarkChange={(remark) =>
+                          handleSaveAiFeedback(822500007, 'Audit Insights', remark)
+                        }
+                        extraHeaderActions={renderFieldCommentTrigger('insights_narrative', 'Audit Insights')}
                       />
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* SECTION 3 ACCORDION: Critical Issues / Major Issues (Page 2) - Hidden for zero-issue audits */}
-              {!isZeroIssue && (
-              <div
-                style={{
-                  backgroundColor: '#ffffff',
-                  borderRadius: '8px',
-                  border: '1px solid #E2E8F0',
-                  boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
-                  overflow: expandedSection === 'issues' ? 'visible' : 'hidden',
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => setExpandedSection(expandedSection === 'issues' ? null : 'issues')}
-                  aria-expanded={expandedSection === 'issues'}
-                  aria-controls="issues-section-content"
+              {/* SECTION 3 ACCORDION: h-k Critical & Major Issues (4 Function-Bucket Cards; hidden when 0 bundles exist) */}
+              {hasAnyIssueBundles && (
+                <div
                   style={{
-                    border: 'none',
-                    borderBottom: 'none',
-                    background: expandedSection === 'issues' ? '#EFF6FF' : '#ffffff',
-                    color: '#0F172A',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: 'var(--type-section-title-size, 13px)',
-                    fontFamily: '"jj-circular", Arial, Helvetica, sans-serif',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '12px 16px',
-                    width: '100%',
-                    textAlign: 'left',
-                    borderTopLeftRadius: '8px',
-                    borderTopRightRadius: '8px',
-                    borderBottomLeftRadius: expandedSection === 'issues' ? '0' : '8px',
-                    borderBottomRightRadius: expandedSection === 'issues' ? '0' : '8px',
-                    transition: 'all 0.15s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.backgroundColor = expandedSection === 'issues' ? '#E0EEFF' : '#F8FAFC';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.backgroundColor = expandedSection === 'issues' ? '#EFF6FF' : '#ffffff';
+                    backgroundColor: '#ffffff',
+                    borderRadius: '8px',
+                    border: '1px solid #E2E8F0',
+                    boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
+                    overflow: expandedSection === 'issues' ? 'visible' : 'hidden',
                   }}
                 >
-                  <span
-                    className="type-section-title"
+                  <button
+                    type="button"
+                    onClick={() => setExpandedSection(expandedSection === 'issues' ? null : 'issues')}
+                    aria-expanded={expandedSection === 'issues'}
+                    aria-controls="issues-section-content"
                     style={{
-                      fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
+                      border: 'none',
+                      borderBottom: 'none',
+                      background: expandedSection === 'issues' ? '#EFF6FF' : '#ffffff',
+                      color: '#0F172A',
+                      cursor: 'pointer',
+                      fontWeight: 700,
                       fontSize: 'var(--type-section-title-size, 13px)',
-                      fontWeight: 'var(--type-section-title-weight, 700)' as any,
-                      color: 'var(--type-section-title-color, #0F172A)'
+                      fontFamily: '"jj-circular", Arial, Helvetica, sans-serif',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '12px 16px',
+                      width: '100%',
+                      textAlign: 'left',
+                      borderTopLeftRadius: '8px',
+                      borderTopRightRadius: '8px',
+                      borderBottomLeftRadius: expandedSection === 'issues' ? '0' : '8px',
+                      borderBottomRightRadius: expandedSection === 'issues' ? '0' : '8px',
+                      transition: 'all 0.15s ease',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.backgroundColor = expandedSection === 'issues' ? '#E0EEFF' : '#F8FAFC';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = expandedSection === 'issues' ? '#EFF6FF' : '#ffffff';
                     }}
                   >
-                    Critical Issues / Major Issues
-                  </span>
-                  {expandedSection === 'issues' ? <Minus size={16} color="#0F172A" /> : <Plus size={16} color="#0F172A" />}
-                </button>
+                    <span
+                      className="type-section-title"
+                      style={{
+                        fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
+                        fontSize: 'var(--type-section-title-size, 13px)',
+                        fontWeight: 'var(--type-section-title-weight, 700)' as any,
+                        color: 'var(--type-section-title-color, #0F172A)',
+                      }}
+                    >
+                      Critical Issues / Major Issues
+                    </span>
+                    {expandedSection === 'issues' ? <Minus size={16} color="#0F172A" /> : <Plus size={16} color="#0F172A" />}
+                  </button>
 
-                {expandedSection === 'issues' && (
-                  <div id="issues-section-content" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                    {/* Critical Issue */}
-                    {execData.criticalMajorSection.criticalIssue && (
-                      <div style={{ backgroundColor: '#FEF2F2', padding: '14px', borderRadius: '6px', border: '1px solid #FECDD3' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '10px' }}>
-                          <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#D8001D' }} />
-                          <span style={{ fontSize: 'var(--type-table-header-size, 11px)', fontWeight: 800, color: '#991B1B', textTransform: 'uppercase', letterSpacing: '0.05em', fontFamily: '"jj-circular", Arial, Helvetica, sans-serif' }}>
-                            Critical Issue
-                          </span>
-                        </div>
-
-                        <div style={{ marginBottom: '10px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                            <SharedFieldLabel label="Title" style={{ marginBottom: 0, color: '#7F1D1D' }} />
-                            {renderFieldCommentTrigger('criticalIssue_title', 'Critical Issue Title')}
-                          </div>
-                          <SharedTextInput
-                            value={execData.criticalMajorSection.criticalIssue.title}
-                            onChange={(val) => handleIssueChange('criticalIssue', 'title', val)}
-                            placeholder="Enter critical issue title..."
-                            size="small"
-                          />
-                        </div>
-
-                        <div>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                            <SharedFieldLabel label="Description" style={{ marginBottom: 0, color: '#7F1D1D' }} />
-                            {renderFieldCommentTrigger('criticalIssue_description', 'Critical Issue Description')}
-                          </div>
-                          <SharedTextArea
-                            rows={3}
-                            value={execData.criticalMajorSection.criticalIssue.description}
-                            onChange={(val) => handleIssueChange('criticalIssue', 'description', val)}
-                            placeholder="Enter detailed critical issue description..."
-                            showCharCount
-                          />
-                        </div>
+                  {expandedSection === 'issues' && (
+                    <div id="issues-section-content" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                      {/* h. Critical Issues - IT */}
+                      <div id="field-IT Issue Critical">
+                        <ExecutiveIssueBundleSection
+                          sectionTitle="Critical Issues — IT"
+                          severityTone="critical"
+                          items={execRecord.criticalIssuesIT}
+                          onChange={(nextItems) =>
+                            updateExecRecordField('criticalIssuesIT', 'Critical Issues - IT', nextItems)
+                          }
+                          aiOptions={aiFormattingOptions}
+                          onAiFormatField={(_boxKind, action, text, option) =>
+                            handleAiFormatExecField('Critical Issues - IT', action, text, option)
+                          }
+                          remark={aiRemarks[822500009] || ''}
+                          onRemarkChange={(remark) =>
+                            handleSaveAiFeedback(822500009, 'Critical Issues - IT', remark)
+                          }
+                          headerCommentTrigger={renderFieldCommentTrigger('issues_it_critical', 'Critical Issues - IT')}
+                          onFocusField={() => void handleAcquireEditLockOnFocus()}
+                          readOnly={!isStudioEditable}
+                        />
                       </div>
-                    )}
 
-                    {/* Major Issue */}
-                    {execData.criticalMajorSection.majorIssue && (
-                      <div style={{ backgroundColor: '#FFFBEB', padding: '14px', borderRadius: '6px', border: '1px solid #FDE68A' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '10px' }}>
-                          <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#D97706' }} />
-                          <span style={{ fontSize: 'var(--type-table-header-size, 11px)', fontWeight: 800, color: '#92400E', textTransform: 'uppercase', letterSpacing: '0.05em', fontFamily: '"jj-circular", Arial, Helvetica, sans-serif' }}>
-                            Major Issue
-                          </span>
-                        </div>
-
-                        <div style={{ marginBottom: '10px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                            <SharedFieldLabel label="Title" style={{ marginBottom: 0, color: '#78350F' }} />
-                            {renderFieldCommentTrigger('majorIssue_title', 'Major Issue Title')}
-                          </div>
-                          <SharedTextInput
-                            value={execData.criticalMajorSection.majorIssue.title}
-                            onChange={(val) => handleIssueChange('majorIssue', 'title', val)}
-                            placeholder="Enter major issue title..."
-                            size="small"
-                          />
-                        </div>
-
-                        <div>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                            <SharedFieldLabel label="Description" style={{ marginBottom: 0, color: '#78350F' }} />
-                            {renderFieldCommentTrigger('majorIssue_description', 'Major Issue Description')}
-                          </div>
-                          <SharedTextArea
-                            rows={3}
-                            value={execData.criticalMajorSection.majorIssue.description}
-                            onChange={(val) => handleIssueChange('majorIssue', 'description', val)}
-                            placeholder="Enter detailed major issue description..."
-                            showCharCount
-                          />
-                        </div>
+                      {/* i. Major Issues - IT */}
+                      <div id="field-IT Issue Major">
+                        <ExecutiveIssueBundleSection
+                          sectionTitle="Major Issues — IT"
+                          severityTone="major"
+                          items={execRecord.majorIssuesIT}
+                          onChange={(nextItems) =>
+                            updateExecRecordField('majorIssuesIT', 'Major Issues - IT', nextItems)
+                          }
+                          aiOptions={aiFormattingOptions}
+                          onAiFormatField={(_boxKind, action, text, option) =>
+                            handleAiFormatExecField('Major Issues - IT', action, text, option)
+                          }
+                          remark={aiRemarks[822500008] || ''}
+                          onRemarkChange={(remark) =>
+                            handleSaveAiFeedback(822500008, 'Major Issues - IT', remark)
+                          }
+                          headerCommentTrigger={renderFieldCommentTrigger('issues_it_major', 'Major Issues - IT')}
+                          onFocusField={() => void handleAcquireEditLockOnFocus()}
+                          readOnly={!isStudioEditable}
+                        />
                       </div>
-                    )}
-                  </div>
-                )}
-              </div>
+
+                      {/* j. Critical Issues - FinOps */}
+                      <div id="field-Fin Issue Critical">
+                        <ExecutiveIssueBundleSection
+                          sectionTitle="Critical Issues — FinOps"
+                          severityTone="critical"
+                          items={execRecord.criticalIssuesFinOps}
+                          onChange={(nextItems) =>
+                            updateExecRecordField('criticalIssuesFinOps', 'Critical Issues - FinOps', nextItems)
+                          }
+                          aiOptions={aiFormattingOptions}
+                          onAiFormatField={(_boxKind, action, text, option) =>
+                            handleAiFormatExecField('Critical Issues - FinOps', action, text, option)
+                          }
+                          remark={aiRemarks[822500011] || ''}
+                          onRemarkChange={(remark) =>
+                            handleSaveAiFeedback(822500011, 'Critical Issues - FinOps', remark)
+                          }
+                          headerCommentTrigger={renderFieldCommentTrigger('issues_finops_critical', 'Critical Issues - FinOps')}
+                          onFocusField={() => void handleAcquireEditLockOnFocus()}
+                          readOnly={!isStudioEditable}
+                        />
+                      </div>
+
+                      {/* k. Major Issues - FinOps */}
+                      <div id="field-Fin Issue Major">
+                        <ExecutiveIssueBundleSection
+                          sectionTitle="Major Issues — FinOps"
+                          severityTone="major"
+                          items={execRecord.majorIssuesFinOps}
+                          onChange={(nextItems) =>
+                            updateExecRecordField('majorIssuesFinOps', 'Major Issues - FinOps', nextItems)
+                          }
+                          aiOptions={aiFormattingOptions}
+                          onAiFormatField={(_boxKind, action, text, option) =>
+                            handleAiFormatExecField('Major Issues - FinOps', action, text, option)
+                          }
+                          remark={aiRemarks[822500010] || ''}
+                          onRemarkChange={(remark) =>
+                            handleSaveAiFeedback(822500010, 'Major Issues - FinOps', remark)
+                          }
+                          headerCommentTrigger={renderFieldCommentTrigger('issues_finops_major', 'Major Issues - FinOps')}
+                          onFocusField={() => void handleAcquireEditLockOnFocus()}
+                          readOnly={!isStudioEditable}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           </div>
@@ -1642,7 +3150,7 @@ export const ExecutiveStudioView: React.FC = () => {
               flex: 1,
               width: isLeftCollapsed ? '100%' : `${100 - leftWidth}%`,
               height: '100%',
-              backgroundColor: '#E8EDF2', // Matching Audit Report Pane 3
+              backgroundColor: '#E8EDF2',
               padding: '20px',
               overflowY: 'auto',
               display: 'flex',
@@ -1655,868 +3163,141 @@ export const ExecutiveStudioView: React.FC = () => {
               transition: isDraggingSplitter ? 'none' : 'width 0.2s ease',
             }}
           >
-            {/* Wrapper for PDF Pages */}
-            <div
-              style={{
-                width: '100%',
-                maxWidth: `${(860 * previewZoom) / 100}px`,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '20px',
-                flexShrink: 0,
-                marginBottom: '20px',
-              }}
-            >
-              {/* ################################################################# */}
-              {/* PAGE 1: EXACT MATCH TO BACKUP_JNJ_IAR                             */}
-              {/* ################################################################# */}
-              <div
-                style={{
-                  width: '100%',
-                  borderRadius: '4px',
-                  overflow: 'hidden',
-                  border: '1px solid #D8D8D8',
-                  boxShadow: '0 2px 8px rgba(0, 0, 0, 0.05)',
-                  backgroundColor: '#ffffff',
-                  display: 'flex',
-                  flexDirection: 'column',
-                }}
-              >
-                {/* Red PDF Document Header Bar */}
-                <div
-                  style={{
-                    backgroundColor: '#D8001D',
-                    color: '#ffffff',
-                    padding: '8px 16px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexShrink: 0,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-                    <FileText style={{ width: '16px', height: '16px', color: '#ffffff', flexShrink: 0 }} />
-                    <span
-                      style={{
-                        fontSize: 'var(--type-section-title-size, 13px)',
-                        fontWeight: 800,
-                        letterSpacing: '0.3px',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {(activeEngagement as any)?.fileName || execData.fileName}
-                    </span>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        backgroundColor: 'rgba(0, 0, 0, 0.2)',
-                        borderRadius: '16px',
-                        padding: '2px 8px',
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setPreviewZoom((z) => Math.max(70, z - 10))}
-                        aria-label="Zoom Out"
-                        title="Zoom Out"
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          color: '#ffffff',
-                          cursor: 'pointer',
-                          padding: '2px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          borderRadius: '2px',
-                        }}
-                      >
-                        <ZoomOut style={{ width: '13px', height: '13px' }} />
-                      </button>
-                      <span
-                        style={{
-                          fontSize: 'var(--type-caption-size, 11px)',
-                          fontWeight: 800,
-                          minWidth: '34px',
-                          textAlign: 'center',
-                          color: '#ffffff',
-                        }}
-                      >
-                        {previewZoom}%
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setPreviewZoom((z) => Math.min(130, z + 10))}
-                        aria-label="Zoom In"
-                        title="Zoom In"
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          color: '#ffffff',
-                          cursor: 'pointer',
-                          padding: '2px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          borderRadius: '2px',
-                        }}
-                      >
-                        <ZoomIn style={{ width: '13px', height: '13px' }} />
-                      </button>
-                      <div
-                        style={{
-                          width: '1px',
-                          height: '12px',
-                          backgroundColor: 'rgba(255, 255, 255, 0.4)',
-                          margin: '0 2px',
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => window.print()}
-                        aria-label="Print Report"
-                        title="Print Report"
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          color: '#ffffff',
-                          cursor: 'pointer',
-                          padding: '2px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          borderRadius: '2px',
-                        }}
-                      >
-                        <Printer style={{ width: '13px', height: '13px' }} />
-                      </button>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setIsRightCollapsed(true)}
-                      aria-label="Collapse Report Preview"
-                      title="Collapse Report Preview"
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        padding: '4px',
-                        color: '#ffffff',
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        borderRadius: '4px',
-                        transition: 'background-color 0.15s ease',
-                        flexShrink: 0,
-                      }}
-                      onMouseEnter={(e) =>
-                        (e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.2)')
-                      }
-                      onMouseLeave={(e) =>
-                        (e.currentTarget.style.backgroundColor = 'transparent')
-                      }
-                    >
-                      <PanelRightClose style={{ width: '16px', height: '16px' }} />
-                    </button>
-                  </div>
-                </div>
-
-                <div
-                  style={{
-                    width: '100%',
-                    backgroundColor: '#ffffff',
-                    padding: `${(36 * previewZoom) / 100}px ${(36 * previewZoom) / 100}px ${(28 * previewZoom) / 100}px`,
-                    boxSizing: 'border-box',
-                    fontFamily: 'Arial, Helvetica, sans-serif',
-                    color: '#000000',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    minHeight: `${(1000 * previewZoom) / 100}px`,
-                    position: 'relative',
-                  }}
-                >
-                {/* Document Title */}
-                <div style={{ marginBottom: '18px' }}>
-                  <div
-                    className="type-page-title"
-                    style={{
-                      fontSize: 'var(--type-page-title-size, 16px)',
-                      fontWeight: 800,
-                      color: '#000000',
-                      textAlign: 'left',
-                      lineHeight: 'var(--type-page-title-leading, 1.2)',
-                      letterSpacing: '-0.2px',
-                    }}
-                  >
-                    {execData.fileName}
-                  </div>
-                </div>
-
-                {/* 1. SCOPE SUMMARY BOX */}
-                <div style={{ marginBottom: '16px' }}>
-                  {/* Scope Summary Banner Header */}
-                  <div
-                    className="type-section-title"
-                    style={{
-                      backgroundColor: '#8F8F8F',
-                      border: '1px solid #000000',
-                      borderBottom: 'none',
-                      color: '#ffffff',
-                      fontWeight: 700,
-                      fontSize: 'var(--type-section-title-size, 13px)',
-                      textAlign: 'center',
-                      padding: '5px 10px',
-                      letterSpacing: '0.2px',
-                    }}
-                  >
-                    Scope Summary
-                  </div>
-
-                  {/* Scope Summary Table */}
-                  <table
-                    style={{
-                      width: '100%',
-                      borderCollapse: 'collapse',
-                      fontSize: 'var(--type-table-row-size, 11px)',
-                      border: '1px solid #000000',
-                      tableLayout: 'fixed',
-                    }}
-                  >
-                    <tbody>
-                      {execData.scopeSummary.assessmentPeriod && (
-                        <tr>
-                          <td style={{ width: '160px', padding: '5px 8px', fontWeight: 700, color: '#000000', border: '1px solid #000000', verticalAlign: 'top' }}>
-                            Assessment Period:
-                          </td>
-                          <td style={{ padding: '5px 8px', color: '#000000', border: '1px solid #000000' }}>
-                            {execData.scopeSummary.assessmentPeriod}
-                          </td>
-                        </tr>
-                      )}
-                      <tr>
-                        <td style={{ width: '160px', padding: '5px 8px', fontWeight: 700, color: '#000000', border: '1px solid #000000', verticalAlign: 'top' }}>
-                          Entity Sector:
-                        </td>
-                        <td style={{ padding: '5px 8px', color: '#000000', border: '1px solid #000000' }}>
-                          {execData.scopeSummary.entitySector}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td style={{ padding: '5px 8px', fontWeight: 700, color: '#000000', border: '1px solid #000000', verticalAlign: 'top' }}>
-                          Entity Location:
-                        </td>
-                        <td style={{ padding: '5px 8px', color: '#000000', border: '1px solid #000000' }}>
-                          {execData.scopeSummary.entityLocation}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td style={{ padding: '5px 8px', fontWeight: 700, color: '#000000', border: '1px solid #000000', verticalAlign: 'top' }}>
-                          Metric:
-                        </td>
-                        <td style={{ padding: '5px 8px', color: '#000000', border: '1px solid #000000' }}>
-                          {execData.scopeSummary.metric}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td style={{ padding: '6px 8px', fontWeight: 700, color: '#000000', border: '1px solid #000000', verticalAlign: 'top' }}>
-                          Objective:
-                        </td>
-                        <td style={{ padding: '6px 8px', color: '#000000', border: '1px solid #000000', lineHeight: '1.4' }}>
-                          {execData.scopeSummary.objectiveText ? (
-                            <div>{execData.scopeSummary.objectiveText}</div>
-                          ) : (
-                            <>
-                              {execData.scopeSummary.objectivePrefix && (
-                                <div style={{ marginBottom: '3px', fontWeight: 500 }}>{execData.scopeSummary.objectivePrefix}</div>
-                              )}
-                              {execData.scopeSummary.objectiveHtml ? (
-                                <div
-                                  className="rich-text-preview"
-                                  dangerouslySetInnerHTML={{ __html: execData.scopeSummary.objectiveHtml }}
-                                />
-                              ) : (
-                                <ul style={{ margin: 0, paddingLeft: '18px' }}>
-                                  {(execData.scopeSummary.objectiveBullets || []).map((bullet, bIdx) => (
-                                    <li key={bIdx} style={{ marginBottom: bIdx === (execData.scopeSummary.objectiveBullets?.length || 0) - 1 ? 0 : '4px' }}>
-                                      {bullet}
-                                    </li>
-                                  ))}
-                                </ul>
-                              )}
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* 2. PROCESS TITLE BREAKDOWN MATRIX (COLOR CODED HEADERS) */}
-                <div style={{ marginBottom: '16px' }}>
-                  <table
-                    style={{
-                      width: '100%',
-                      borderCollapse: 'collapse',
-                      fontSize: 'var(--type-table-row-size, 11.5px)',
-                      border: '1px solid #000000',
-                    }}
-                  >
-                    <thead>
-                      <tr>
-                        {/* Process Title: In zero-issue mode, white bg, black text, left aligned */}
-                        <th
-                          style={{
-                            backgroundColor: isZeroIssue ? '#ffffff' : '#8F8F8F',
-                            color: isZeroIssue ? '#000000' : '#ffffff',
-                            fontWeight: 700,
-                            textAlign: isZeroIssue ? 'left' : 'center',
-                            padding: '6px 10px',
-                            border: '1px solid #000000',
-                            fontSize: 'var(--type-table-header-size, 12px)',
-                          }}
-                        >
-                          Process Title
-                        </th>
-
-                        {/* Critical: Red #CC0000 */}
-                        <th
-                          style={{
-                            backgroundColor: '#CC0000',
-                            color: '#ffffff',
-                            fontWeight: 700,
-                            textAlign: 'center',
-                            padding: '6px 10px',
-                            border: '1px solid #000000',
-                            width: '110px',
-                            fontSize: 'var(--type-table-header-size, 12px)',
-                          }}
-                        >
-                          Critical
-                        </th>
-
-                        {/* Major: Amber #FFA500 */}
-                        <th
-                          style={{
-                            backgroundColor: '#FFA500',
-                            color: '#ffffff',
-                            fontWeight: 700,
-                            textAlign: 'center',
-                            padding: '6px 10px',
-                            border: '1px solid #000000',
-                            width: '110px',
-                            fontSize: 'var(--type-table-header-size, 12px)',
-                          }}
-                        >
-                          Major
-                        </th>
-
-                        {/* Minor: Green #2E7D32 */}
-                        <th
-                          style={{
-                            backgroundColor: '#2E7D32',
-                            color: '#ffffff',
-                            fontWeight: 700,
-                            textAlign: 'center',
-                            padding: '6px 10px',
-                            border: '1px solid #000000',
-                            width: '110px',
-                            fontSize: 'var(--type-table-header-size, 12px)',
-                          }}
-                        >
-                          Minor
-                        </th>
-
-                        {/* ALL: In zero-issue mode, white bg, black text, "All" */}
-                        <th
-                          style={{
-                            backgroundColor: isZeroIssue ? '#ffffff' : '#8F8F8F',
-                            color: isZeroIssue ? '#000000' : '#ffffff',
-                            fontWeight: 700,
-                            textAlign: 'center',
-                            padding: '6px 10px',
-                            border: '1px solid #000000',
-                            width: '110px',
-                            fontSize: 'var(--type-table-header-size, 12px)',
-                          }}
-                        >
-                          {isZeroIssue ? 'All' : 'ALL'}
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {execData.scopeSummary.processMatrix.map((row, idx) => {
-                        const isTotalRow =
-                          idx === execData.scopeSummary.processMatrix.length - 1 ||
-                          row.processTitle === 'Total Issues' ||
-                          row.processTitle === 'Grand Total';
-                        return (
-                          <tr key={idx}>
-                            <td
-                              style={{
-                                padding: '6px 10px',
-                                color: '#000000',
-                                border: '1px solid #000000',
-                                fontWeight: isTotalRow ? 700 : 'normal',
-                                wordBreak: 'break-word',
-                              }}
-                            >
-                              {row.processTitle}
-                            </td>
-
-                            <td
-                              style={{
-                                padding: '6px 10px',
-                                textAlign: 'center',
-                                color: '#000000',
-                                border: '1px solid #000000',
-                                fontWeight: isTotalRow ? 700 : 'normal',
-                              }}
-                            >
-                              {formatMatrixVal(row.critical, false, isTotalRow)}
-                            </td>
-
-                            <td
-                              style={{
-                                padding: '6px 10px',
-                                textAlign: 'center',
-                                color: '#000000',
-                                border: '1px solid #000000',
-                                fontWeight: isTotalRow ? 700 : 'normal',
-                              }}
-                            >
-                              {formatMatrixVal(row.major, false, isTotalRow)}
-                            </td>
-
-                            <td
-                              style={{
-                                padding: '6px 10px',
-                                textAlign: 'center',
-                                color: '#000000',
-                                border: '1px solid #000000',
-                                fontWeight: isTotalRow ? 700 : 'normal',
-                              }}
-                            >
-                              {formatMatrixVal(row.minor, false, isTotalRow)}
-                            </td>
-
-                            <td
-                              style={{
-                                padding: '6px 10px',
-                                textAlign: 'center',
-                                color: '#000000',
-                                border: '1px solid #000000',
-                                fontWeight: isTotalRow ? 700 : 'normal',
-                              }}
-                            >
-                              {formatMatrixVal(row.total, true, isTotalRow)}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* 3. BOTTOM BOX ON PAGE 1: Critical/Major Issues (Zero-Issue mode) OR Background (Standard mode) */}
-                {isZeroIssue ? (
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', marginBottom: '24px' }}>
-                    <div
-                      className="type-section-title"
-                      style={{
-                        backgroundColor: '#8F8F8F',
-                        border: '1px solid #000000',
-                        borderBottom: 'none',
-                        color: '#ffffff',
-                        fontWeight: 700,
-                        fontSize: 'var(--type-section-title-size, 13px)',
-                        textAlign: 'center',
-                        padding: '5px 10px',
-                        letterSpacing: '0.2px',
-                      }}
-                    >
-                      Critical/Major Issues
-                    </div>
-
-                    <div
-                      style={{
-                        border: '1px solid #000000',
-                        backgroundColor: '#ffffff',
-                        padding: '14px',
-                        minHeight: '80px',
-                        fontSize: 'var(--type-input-text-size, 11.5px)',
-                        lineHeight: '1.45',
-                        color: '#000000',
-                        boxSizing: 'border-box',
-                      }}
-                    >
-                      {execData.criticalMajorSection?.zeroIssueNote ||
-                        'The audit review did not identify any critical or major issues.'}
-                    </div>
-                  </div>
-                ) : (
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', marginBottom: '24px' }}>
-                    <div
-                      className="type-section-title"
-                      style={{
-                        backgroundColor: '#8F8F8F',
-                        border: '1px solid #000000',
-                        borderBottom: 'none',
-                        color: '#ffffff',
-                        fontWeight: 700,
-                        fontSize: 'var(--type-section-title-size, 13px)',
-                        textAlign: 'center',
-                        padding: '5px 10px',
-                        letterSpacing: '0.2px',
-                      }}
-                    >
-                      Background
-                    </div>
-
-                    <div
-                      style={{
-                        border: '1px solid #000000',
-                        backgroundColor: '#ffffff',
-                        padding: '14px',
-                        minHeight: '200px',
-                        flex: 1,
-                        fontSize: 'var(--type-input-text-size, 11px)',
-                        lineHeight: '1.45',
-                        color: '#000000',
-                        boxSizing: 'border-box',
-                      }}
-                    >
-                      {execData.scopeSummary.background ? (
-                        <div
-                          className="rich-text-preview"
-                          dangerouslySetInnerHTML={{ __html: execData.scopeSummary.background }}
-                        />
-                      ) : (
-                        <div style={{ color: '#94A3B8', fontStyle: 'italic' }}>
-                          (Background notes and operational context)
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* PAGE 1 FOOTER: Red Johnson & Johnson script logo */}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-end',
-                    justifyContent: 'space-between',
-                    marginTop: 'auto',
-                    paddingTop: '16px',
-                    borderTop: '1px solid #E2E8F0',
-                  }}
-                >
-                  <div
-                    style={{
-                      color: '#D8001D',
-                      fontFamily: 'Georgia, serif',
-                      fontWeight: 'bold',
-                      fontStyle: 'italic',
-                      fontSize: '15px',
-                      letterSpacing: '-0.2px',
-                    }}
-                  >
-                    Johnson &amp; Johnson
-                  </div>
-
-                  <div style={{ fontSize: '10px', color: '#94A3B8' }}>Page 1 of 2</div>
-                </div>
-              </div>
-            </div>
-
-              {/* ################################################################# */}
-              {/* PAGE 2: EXACT MATCH TO BACKUP_JNJ_IAR                             */}
-              {/* ################################################################# */}
-              <div
-                style={{
-                  width: '100%',
-                  backgroundColor: '#ffffff',
-                  borderRadius: '4px',
-                  border: '1px solid #D8D8D8',
-                  boxShadow: '0 2px 8px rgba(0, 0, 0, 0.05)',
-                  padding: `${(36 * previewZoom) / 100}px ${(36 * previewZoom) / 100}px ${(28 * previewZoom) / 100}px`,
-                  boxSizing: 'border-box',
-                  fontFamily: 'Arial, Helvetica, sans-serif',
-                  color: '#000000',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  minHeight: `${(1000 * previewZoom) / 100}px`,
-                  position: 'relative',
-                }}
-              >
-                {/* Header line on Page 2 */}
-                <div style={{ marginBottom: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ fontSize: 'var(--type-table-header-size, 12px)', fontWeight: 700, color: '#64748B' }}>
-                    {execData.fileName}
-                  </div>
-                  <div style={{ fontSize: 'var(--type-caption-size, 10.5px)', color: '#94A3B8' }}>
-                    {isZeroIssue ? 'Section 2: Background & Insights' : 'Section 2: Insights & Findings'}
-                  </div>
-                </div>
-
-                {isZeroIssue ? (
-                  <>
-                    {/* 1. BACKGROUND BOX (Page 2 in Zero-Issue Mode) */}
-                    <div style={{ marginBottom: '18px' }}>
-                      <div
-                        className="type-section-title"
-                        style={{
-                          backgroundColor: '#8F8F8F',
-                          border: '1px solid #000000',
-                          borderBottom: 'none',
-                          color: '#ffffff',
-                          fontWeight: 700,
-                          fontSize: 'var(--type-section-title-size, 13px)',
-                          textAlign: 'center',
-                          padding: '5px 10px',
-                          letterSpacing: '0.2px',
-                        }}
-                      >
-                        Background
-                      </div>
-
-                      <div
-                        style={{
-                          border: '1px solid #000000',
-                          backgroundColor: '#ffffff',
-                          padding: '12px 14px',
-                          fontSize: 'var(--type-input-text-size, 11px)',
-                          lineHeight: '1.45',
-                          color: '#000000',
-                        }}
-                      >
-                        {execData.scopeSummary.background ? (
-                          <div
-                            className="rich-text-preview"
-                            dangerouslySetInnerHTML={{ __html: execData.scopeSummary.background }}
-                          />
-                        ) : (
-                          <div style={{ color: '#94A3B8', fontStyle: 'italic' }}>
-                            (Background notes and operational context)
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* 2. AUDIT INSIGHTS BOX (Page 2 in Zero-Issue Mode) */}
-                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', marginBottom: '24px' }}>
-                      <div
-                        className="type-section-title"
-                        style={{
-                          backgroundColor: '#8F8F8F',
-                          border: '1px solid #000000',
-                          borderBottom: 'none',
-                          color: '#ffffff',
-                          fontWeight: 700,
-                          fontSize: 'var(--type-section-title-size, 13px)',
-                          textAlign: 'center',
-                          padding: '5px 10px',
-                          letterSpacing: '0.2px',
-                        }}
-                      >
-                        Audit Insights
-                      </div>
-
-                      <div
-                        style={{
-                          border: '1px solid #000000',
-                          backgroundColor: '#ffffff',
-                          padding: '12px 14px',
-                          fontSize: 'var(--type-input-text-size, 11px)',
-                          lineHeight: '1.45',
-                          color: '#000000',
-                          flex: 1,
-                        }}
-                      >
-                        {/* Overall summary sentence */}
-                        <div style={{ marginBottom: '10px', color: '#000000' }}>
-                          {execData.auditInsights.overallText?.startsWith('Overall')
-                            ? execData.auditInsights.overallText
-                            : `Overall ${execData.auditInsights.overallText}`}
-                        </div>
-
-                        {/* Narrative paragraphs */}
-                        {execData.auditInsights.narrativeHtml ? (
-                          <div
-                            className="rich-text-preview"
-                            dangerouslySetInnerHTML={{ __html: execData.auditInsights.narrativeHtml }}
-                          />
-                        ) : (
-                          (execData.auditInsights.paragraphs || []).map((para, pIdx) => (
-                            <p key={pIdx} style={{ margin: '0 0 10px 0', lineHeight: 1.45 }}>
-                              {para}
-                            </p>
-                          ))
-                        )}
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    {/* 1. AUDIT INSIGHTS BOX (Standard Mode) */}
-                    <div style={{ marginBottom: '18px' }}>
-                      <div
-                        className="type-section-title"
-                        style={{
-                          backgroundColor: '#8F8F8F',
-                          border: '1px solid #000000',
-                          borderBottom: 'none',
-                          color: '#ffffff',
-                          fontWeight: 700,
-                          fontSize: 'var(--type-section-title-size, 13px)',
-                          textAlign: 'center',
-                          padding: '5px 10px',
-                          letterSpacing: '0.2px',
-                        }}
-                      >
-                        Audit Insights
-                      </div>
-
-                      <div
-                        style={{
-                          border: '1px solid #000000',
-                          backgroundColor: '#ffffff',
-                          padding: '12px 14px',
-                          fontSize: 'var(--type-input-text-size, 11px)',
-                          lineHeight: '1.45',
-                          color: '#000000',
-                        }}
-                      >
-                        {/* First line: Overall underlined */}
-                        <div style={{ marginBottom: '10px' }}>
-                          <span style={{ textDecoration: 'underline', fontWeight: 700 }}>Overall</span>{' '}
-                          <span>{execData.auditInsights.overallText}</span>
-                        </div>
-
-                        {/* Narrative paragraphs with rich text support */}
-                        {execData.auditInsights.narrativeHtml ? (
-                          <div
-                            className="rich-text-preview"
-                            dangerouslySetInnerHTML={{ __html: execData.auditInsights.narrativeHtml }}
-                          />
-                        ) : (
-                          (execData.auditInsights.paragraphs || []).map((para, pIdx) => (
-                            <p key={pIdx} style={{ margin: '0 0 10px 0', lineHeight: 1.45 }}>
-                              {para}
-                            </p>
-                          ))
-                        )}
-                      </div>
-                    </div>
-
-                    {/* 2. CRITICAL ISSUES / MAJOR ISSUES BOX (Standard Mode) */}
-                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', marginBottom: '24px' }}>
-                      <div
-                        className="type-section-title"
-                        style={{
-                          backgroundColor: '#8F8F8F',
-                          border: '1px solid #000000',
-                          borderBottom: 'none',
-                          color: '#ffffff',
-                          fontWeight: 700,
-                          fontSize: 'var(--type-section-title-size, 13px)',
-                          textAlign: 'center',
-                          padding: '5px 10px',
-                          letterSpacing: '0.2px',
-                        }}
-                      >
-                        Critical Issues /Major Issues
-                      </div>
-
-                      <div
-                        style={{
-                          border: '1px solid #000000',
-                          backgroundColor: '#ffffff',
-                          padding: '12px 14px',
-                          fontSize: 'var(--type-input-text-size, 11px)',
-                          lineHeight: '1.45',
-                          color: '#000000',
-                          flex: 1,
-                        }}
-                      >
-                        {/* Critical Issues Subheading & Details */}
-                        {execData.criticalMajorSection.criticalIssue && (
-                          <div style={{ marginBottom: '14px' }}>
-                            <div style={{ fontWeight: 700, fontSize: 'var(--type-table-header-size, 12px)', color: '#000000', marginBottom: '4px' }}>
-                              Critical Issues
-                            </div>
-                            <div style={{ fontWeight: 400, color: '#000000', marginBottom: '3px' }}>
-                              {execData.criticalMajorSection.criticalIssue.title}
-                            </div>
-                            <div style={{ color: '#000000', lineHeight: 1.45 }}>
-                              {execData.criticalMajorSection.criticalIssue.description}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Major Issues Subheading & Details */}
-                        {execData.criticalMajorSection.majorIssue && (
-                          <div>
-                            <div style={{ fontWeight: 700, fontSize: 'var(--type-table-header-size, 12px)', color: '#000000', marginBottom: '4px' }}>
-                              Major Issues
-                            </div>
-                            <div style={{ fontWeight: 400, color: '#000000', marginBottom: '3px' }}>
-                              {execData.criticalMajorSection.majorIssue.title}
-                            </div>
-                            <div style={{ color: '#000000', lineHeight: 1.45 }}>
-                              {execData.criticalMajorSection.majorIssue.description}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                {/* PAGE 2 FOOTER: Red Johnson & Johnson script logo */}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-end',
-                    justifyContent: 'space-between',
-                    marginTop: 'auto',
-                    paddingTop: '16px',
-                    borderTop: '1px solid #E2E8F0',
-                  }}
-                >
-                  <div
-                    style={{
-                      color: '#D8001D',
-                      fontFamily: 'Georgia, serif',
-                      fontWeight: 'bold',
-                      fontStyle: 'italic',
-                      fontSize: '15px',
-                      letterSpacing: '-0.2px',
-                    }}
-                  >
-                    Johnson &amp; Johnson
-                  </div>
-
-                  <div style={{ fontSize: '10px', color: '#94A3B8' }}>Page 2 of 2</div>
-                </div>
-              </div>
-            </div>
+            <ExecutiveReportPreviewPane
+              execData={execData}
+              fileName={(activeEngagement as any)?.fileName || execData.fileName}
+              previewZoom={previewZoom}
+              onZoomChange={setPreviewZoom}
+              onCollapse={() => setIsRightCollapsed(true)}
+            />
           </div>
         )}
       </div>
+
+      {/* Direct-Entry Pre-Flight Validation & AI Generation/Regeneration Modal */}
+      {directPreFlightState && (
+        <ExecutivePreFlightPromptDialog
+          isOpen={Boolean(directPreFlightState)}
+          onClose={() => {
+            if (!isRunningDirectAi) {
+              const wasBlockedOrUngenerated =
+                !directPreFlightState.analysis.hasAnyAssignments ||
+                directPreFlightState.analysis.isFirstGeneration;
+              setDirectPreFlightState(null);
+              setDirectPreFlightError(null);
+              if (wasBlockedOrUngenerated) {
+                setActiveReportingView('queue');
+              }
+            }
+          }}
+          engagementName={directPreFlightState.engagementName}
+          analysis={directPreFlightState.analysis}
+          callerIsStaff={directPreFlightState.callerIsStaff}
+          isSubmitting={isRunningDirectAi}
+          errorMessage={directPreFlightError}
+          onConfirm={handleConfirmDirectPreFlight}
+        />
+      )}
+
+      {/* Post-Regeneration Previous vs Current Compare Dialog */}
+      {isCompareModalOpen && (
+        <ExecutiveAiCompareModal
+          isOpen={isCompareModalOpen}
+          onClose={() => {
+            if (!isApplyingCompare) setIsCompareModalOpen(false);
+          }}
+          engagementName={initialEngName}
+          previousRecord={previousRecordBeforeRegen}
+          currentRecord={execRecord}
+          eligibleIssuesUsed={regenEligibleIssuesUsed}
+          removedIssueCount={regenRemovedCount}
+          canSelectVersion={canSelectCompareVersion}
+          isApplying={isApplyingCompare}
+          onApplySelections={handleApplyCompareSelections}
+        />
+      )}
+
+      {/* Workflow Action Modal (Pull Summary, Callback, Send To, Complete Both, Submit Complete) */}
+      {workflowActionModal && (
+        <ExecutiveWorkflowActionModal
+          isOpen={Boolean(workflowActionModal)}
+          action={workflowActionModal.action}
+          track={workflowActionModal.track}
+          callerTier={workflowActionModal.callerTier}
+          profile={assignmentProfile}
+          availableTiers={workflowActionModal.availableTiers}
+          defaultTargetTier={workflowActionModal.defaultTargetTier}
+          isSubmitting={isExecutingModalAction}
+          errorMessage={workflowModalError}
+          onClose={() => {
+            if (!isExecutingModalAction) {
+              setWorkflowActionModal(null);
+              setWorkflowModalError(null);
+            }
+          }}
+          onConfirm={handleConfirmWorkflowActionModal}
+        />
+      )}
+
+      {/* 30-Minute Inactivity Auto-Unlock Warning Countdown Modal (Q33) */}
+      {isInactivityWarningOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.5)',
+            zIndex: 99999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+            fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderRadius: '12px',
+              width: '100%',
+              maxWidth: '420px',
+              padding: '20px',
+              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '14px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <Clock size={20} color="#D97706" />
+              <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 700, color: '#0F172A' }}>
+                Inactivity Lock Expiring
+              </h3>
+            </div>
+            <p style={{ margin: 0, fontSize: '13px', color: '#334155', lineHeight: 1.5 }}>
+              You have been idle for 29 minutes. To allow other reviewers to edit, your lock will
+              automatically unlock in <strong>{inactivitySecondsRemaining}s</strong> (unsaved
+              changes will be auto-saved).
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+              <SharedButton variant="outline" size="small" onClick={handleManualUnlockInactivity}>
+                Unlock Now
+              </SharedButton>
+              <SharedButton variant="primary" size="small" onClick={handleKeepWorkingInactivity}>
+                Keep Working
+              </SharedButton>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Workflow Modal */}
       <WorkflowModal
         isOpen={isWorkflowModalOpen}
         onClose={() => setIsWorkflowModalOpen(false)}
         job={activeEngagement}
+        executiveRecord={execRecord}
         title="Executive Summary Workflow Pipeline"
         type="executive"
       />
@@ -2533,7 +3314,24 @@ export const ExecutiveStudioView: React.FC = () => {
         engagementTitle={(activeEngagement as any)?.engagementName || (activeEngagement as any)?.fileName || execData.fileName}
         initialScope="report"
         reportHeading="Executive Report Track Changes"
-        logs={auditLogs}
+        moduleFilter="executive"
+        logs={isGuid(execRecord.engagementId) ? undefined : auditLogs}
+      />
+
+      {/* Leave-Screen Unsaved Changes Confirmation Dialog */}
+      <UnsavedLeaveConfirmModal
+        isOpen={Boolean(pendingLeaveConfirm)}
+        documentTitle="Executive Summary"
+        isBusy={isResolvingLeaveConfirm}
+        errorMessage={leaveConfirmError}
+        onStay={() => {
+          if (!isResolvingLeaveConfirm) {
+            setPendingLeaveConfirm(null);
+            setLeaveConfirmError(null);
+          }
+        }}
+        onDiscardAndLeave={handleConfirmDiscardAndLeave}
+        onSaveAndLeave={handleConfirmSaveAndLeave}
       />
 
       {/* Toast Feedback Notification (Componentised & Positioned Top-Right Underneath Global Header) */}

@@ -70,7 +70,7 @@ export function formatInlineSelectionResult(text: string): string {
 }
 
 export interface SharedAiRichTextInputProps {
-  label: string;
+  label?: string;
   value: string;
   onChange: (value: string) => void;
   required?: boolean;
@@ -80,6 +80,8 @@ export interface SharedAiRichTextInputProps {
   maxHeight?: number | string;
   remark?: string;
   onRemarkChange?: (remark: string) => void;
+  showFeedback?: boolean;
+  onFocus?: () => void;
   aiOptions?: AiFormattingMenuOption[];
   onAiRewrite?: (
     action: AiRewriteAction,
@@ -121,6 +123,8 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
   maxHeight,
   remark = '',
   onRemarkChange,
+  showFeedback = true,
+  onFocus,
   aiOptions,
   onAiRewrite,
   onAcceptAiProposal,
@@ -141,7 +145,11 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
   const editorRef = useRef<Editor | null>(null);
   const lastEmittedRef = useRef<string>(value || '');
   const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
+  const onFocusRef = useRef(onFocus);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+    onFocusRef.current = onFocus;
+  }, [onChange, onFocus]);
 
   const [wandAnchorEl, setWandAnchorEl] = useState<HTMLElement | null>(null);
   const [selectionAnchorEl, setSelectionAnchorEl] = useState<HTMLElement | null>(null);
@@ -225,6 +233,9 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
           .replace(/font-family\s*:[^;"']*;?/gi, '')
           .replace(/color\s*:[^;"']*;?/gi, '');
       },
+    },
+    onFocus: () => {
+      onFocusRef.current?.();
     },
     onUpdate: ({ editor: ed }) => {
       const nextHtml = ed.isEmpty ? '' : ed.getHTML();
@@ -434,7 +445,8 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
         ...style,
       }}
     >
-      {/* Header: AI Wand before Label (matching AIInput) + Version Badge + Feedback & Extra Actions */}
+      {/* Header: Shown when label, extraHeaderActions, versionBadge, or Feedback is enabled */}
+      {(label || extraHeaderActions || versionBadge || showFeedback) && (
       <div
         style={{
           display: 'flex',
@@ -506,13 +518,15 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
             </div>
           )}
 
-          <SharedFieldLabel
-            label={label}
-            required={required}
-            error={Boolean(error)}
-            disabled={disabled}
-            style={{ marginBottom: 0 }}
-          />
+          {label && (
+            <SharedFieldLabel
+              label={label}
+              required={required}
+              error={Boolean(error)}
+              disabled={disabled}
+              style={{ marginBottom: 0 }}
+            />
+          )}
 
           {versionBadge && (
             <span
@@ -535,7 +549,7 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
           {extraHeaderActions}
 
-          {localRemark ? (
+          {showFeedback && localRemark ? (
             <SharedTooltip
               title={`Feedback: "${localRemark}"${!isEditable ? '' : ' (Click to edit)'}`}
               placement="top"
@@ -565,7 +579,7 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
                 <span>Feedback Added</span>
               </button>
             </SharedTooltip>
-          ) : isEditable ? (
+          ) : showFeedback && isEditable ? (
             <SharedTooltip
               title={isRemarkOpen ? 'Hide feedback' : 'Add feedback for AI'}
               placement="top"
@@ -597,6 +611,7 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
           ) : null}
         </div>
       </div>
+      )}
 
       {/* Editor Container — Clean Neutral Border (No Blue Focus Border/Ring) */}
       <div
@@ -625,7 +640,64 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
             position="top"
             disabled={!isEditable}
             rightSlot={
-              selectedRange && !isAiDisabled ? (
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                {!(label || extraHeaderActions || versionBadge || showFeedback) && isEditable && (
+                  <div style={{ position: 'relative', display: 'inline-flex' }}>
+                    <SharedTooltip title="AI Formatting Options" placement="top">
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!isAiDisabled) setWandAnchorEl(wandAnchorEl ? null : e.currentTarget);
+                        }}
+                        disabled={isAiDisabled}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '3px',
+                          padding: '2px 7px',
+                          height: '24px',
+                          borderRadius: '4px',
+                          backgroundColor: Boolean(wandAnchorEl) ? '#EFF6FF' : '#FFFFFF',
+                          border: '1px solid #CBD5E1',
+                          color: '#000099',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: isAiDisabled ? 'not-allowed' : 'pointer',
+                          opacity: isAiDisabled ? 0.45 : 1,
+                        }}
+                      >
+                        {effectiveLoading ? (
+                          <Loader2 size={11.5} className="animate-spin" style={{ color: '#000099' }} />
+                        ) : (
+                          <Sparkles size={11.5} style={{ color: '#000099' }} />
+                        )}
+                        <span>AI Format</span>
+                      </button>
+                    </SharedTooltip>
+                    <SharedPopover
+                      open={Boolean(wandAnchorEl)}
+                      anchorEl={wandAnchorEl}
+                      onClose={() => setWandAnchorEl(null)}
+                      menuWidth={220}
+                    >
+                      {resolvedAiOptions.map((item) => (
+                        <SharedPopoverItem
+                          key={item.id || item.formattingId || `${item.action}-${item.label}`}
+                          icon={resolveAiOptionIcon(item.action)}
+                          label={item.label}
+                          onClick={() => {
+                            setWandAnchorEl(null);
+                            handleTriggerAction(item);
+                          }}
+                        />
+                      ))}
+                    </SharedPopover>
+                  </div>
+                )}
+
+                {selectedRange && !isAiDisabled && (
                 <div style={{ position: 'relative', display: 'inline-flex' }}>
                   <SharedTooltip title="AI options for selected text" placement="top">
                     <button
@@ -671,7 +743,8 @@ export const SharedAiRichTextInput: React.FC<SharedAiRichTextInputProps> = ({
                     ))}
                   </SharedPopover>
                 </div>
-              ) : undefined
+                )}
+              </div>
             }
           />
         )}

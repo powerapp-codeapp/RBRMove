@@ -1,4 +1,22 @@
 import { jsPDF } from 'jspdf';
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  Footer,
+  Header,
+  Packer,
+  PageNumber,
+  Paragraph,
+  ShadingType,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  UnderlineType,
+  VerticalAlign,
+  WidthType,
+} from 'docx';
 import type { Issue } from '../../../types/dataverse.types';
 import { isIssueExcluded, sortAndSequenceIssues } from './issueOrdering';
 import { parseDescriptionWithViolations } from './violationParser';
@@ -27,11 +45,11 @@ const sanitizePdfText = (input?: string | null): string => {
     .replace(/\u2022/g, '- ')
     .replace(/\u2192|\u2794/g, '->')
     .replace(/\u00A0/g, ' ')
-    .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, ' ');
+    .replace(/[^\t\n\r\u0020-\u007E\u00A0-\u00FF]/g, ' ');
 };
 
-const htmlToPdfReadableText = (raw?: string | null, fallback = '-'): string => {
-  if (!raw || !raw.trim()) return fallback;
+const htmlToReadableParagraphs = (raw?: string | null, fallback = '-'): string[] => {
+  if (!raw || !raw.trim()) return [fallback];
   const withBreaks = String(raw)
     .replace(/<\s*br\s*\/?>/gi, '\n')
     .replace(/<\/\s*(p|div|h[1-6]|tr)\s*>/gi, '\n')
@@ -41,23 +59,35 @@ const htmlToPdfReadableText = (raw?: string | null, fallback = '-'): string => {
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-  return sanitizePdfText(plain) || fallback;
+  if (!plain) return [fallback];
+  return plain
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
 };
 
-const formatDateText = (raw?: string | null): string => {
-  if (!raw || !String(raw).trim()) return '-';
+const htmlToPdfReadableText = (raw?: string | null, fallback = '-'): string => {
+  return htmlToReadableParagraphs(raw, fallback)
+    .map((line) => sanitizePdfText(line))
+    .join('\n') || fallback;
+};
+
+const formatDateText = (raw?: string | null, emptyValue = '-'): string => {
+  if (!raw || !String(raw).trim()) return emptyValue;
   const s = String(raw).trim();
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-  return sanitizePdfText(s) || '-';
+  return sanitizePdfText(s) || emptyValue;
 };
 
-const getCriticalityRgb = (crit?: string): [number, number, number] => {
+const getCriticalityStyle = (
+  crit?: string
+): { rgb: [number, number, number]; hex: string } => {
   const c = (crit || '').trim();
-  if (c === 'Critical') return [216, 0, 29];
-  if (c === 'Major') return [241, 181, 0];
-  if (c === 'Moderate') return [234, 88, 12];
-  if (c === 'Minor') return [0, 128, 0];
-  return [100, 116, 139];
+  if (c === 'Critical') return { rgb: [216, 0, 29], hex: 'D8001D' };
+  if (c === 'Major') return { rgb: [241, 181, 0], hex: 'F1B500' };
+  if (c === 'Moderate') return { rgb: [234, 88, 12], hex: 'EA580C' };
+  if (c === 'Minor') return { rgb: [0, 128, 0], hex: '008000' };
+  return { rgb: [100, 116, 139], hex: '64748B' };
 };
 
 const sanitizeFileName = (raw: string): string => {
@@ -67,21 +97,25 @@ const sanitizeFileName = (raw: string): string => {
     .slice(0, 80) || 'Audit_Report';
 };
 
-export function downloadAuditReportPdf({
-  issues,
-  selectedIssue,
-  engagementTitle,
-  auditableEntityName,
-}: DownloadAuditReportPdfOptions): DownloadAuditReportPdfResult {
+function resolveTargetAuditIssues(
+  issues: Issue[],
+  selectedIssue: Issue | null
+): {
+  targetIssues: Issue[];
+  errorResult?: DownloadAuditReportPdfResult;
+} {
   const sequenced = sortAndSequenceIssues(issues);
   const activeIssues = sequenced.filter((item) => !isIssueExcluded(item));
 
   if (selectedIssue && isIssueExcluded(selectedIssue)) {
     return {
-      downloaded: false,
-      count: 0,
-      reason:
-        'Excluded findings are omitted from the Audit Report. Deselect this finding to download all active issues, or restore it via "Include in Report".',
+      targetIssues: [],
+      errorResult: {
+        downloaded: false,
+        count: 0,
+        reason:
+          'Excluded findings are omitted from the Audit Report. Deselect this finding to download all active issues, or restore it via "Include in Report".',
+      },
     };
   }
 
@@ -95,11 +129,26 @@ export function downloadAuditReportPdf({
 
   if (targetIssues.length === 0) {
     return {
-      downloaded: false,
-      count: 0,
-      reason: 'No active findings available to download in this Audit Report.',
+      targetIssues: [],
+      errorResult: {
+        downloaded: false,
+        count: 0,
+        reason: 'No active findings available to download in this Audit Report.',
+      },
     };
   }
+
+  return { targetIssues };
+}
+
+export function downloadAuditReportPdf({
+  issues,
+  selectedIssue,
+  engagementTitle,
+  auditableEntityName,
+}: DownloadAuditReportPdfOptions): DownloadAuditReportPdfResult {
+  const { targetIssues, errorResult } = resolveTargetAuditIssues(issues, selectedIssue);
+  if (errorResult) return errorResult;
 
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -340,7 +389,7 @@ export function downloadAuditReportPdf({
 
     const reportRefNum = item.reportRef || item.reportReference || idx + 1;
     const critLabel = sanitizePdfText((item.criticality || '').trim()) || 'Not Rated';
-    const critRgb = getCriticalityRgb(item.criticality);
+    const critRgb = getCriticalityStyle(item.criticality).rgb;
 
     const resolvedFunction = sanitizePdfText(item.accountableFunction || '') || '-';
     const resolvedProcessArea = sanitizePdfText(item.processArea || item.accountableProcessArea || '') || '-';
@@ -524,6 +573,392 @@ export function downloadAuditReportPdf({
     : `${baseEngName}_Audit_Report.pdf`;
 
   doc.save(fileName);
+
+  return {
+    downloaded: true,
+    fileName,
+    count: targetIssues.length,
+  };
+}
+
+/**
+ * Generates an editable Word (.docx) Audit Report matching the exact 5-row tabular
+ * Report Details layout (available when the Audit Report is Completed).
+ */
+export async function downloadAuditReportDocx({
+  issues,
+  selectedIssue,
+  engagementTitle,
+  auditableEntityName,
+}: DownloadAuditReportPdfOptions): Promise<DownloadAuditReportPdfResult> {
+  const { targetIssues, errorResult } = resolveTargetAuditIssues(issues, selectedIssue);
+  if (errorResult) return errorResult;
+
+  const pageMargin = 640; // ~0.44 in margins on A4 Portrait (11906 twips wide)
+  const contentWidthDxa = 11906 - pageMargin * 2; // 10626 twips
+  const colUnitDxa = Math.floor(contentWidthDxa / 6); // 1771 twips (exact 6-unit base grid)
+  const col2SpanDxa = colUnitDxa * 2;
+  const col3SpanDxa = colUnitDxa * 3;
+  const gridWidths = [colUnitDxa, colUnitDxa, colUnitDxa, colUnitDxa, colUnitDxa, contentWidthDxa - colUnitDxa * 5];
+
+  const cellBorders = {
+    top: { style: BorderStyle.SINGLE, size: 6, color: '000000' },
+    bottom: { style: BorderStyle.SINGLE, size: 6, color: '000000' },
+    left: { style: BorderStyle.SINGLE, size: 6, color: '000000' },
+    right: { style: BorderStyle.SINGLE, size: 6, color: '000000' },
+  };
+  const cellMargins = { top: 80, bottom: 80, left: 110, right: 110 };
+
+  const makeBodyParagraphs = (raw?: string | null, fallback = '—'): Paragraph[] => {
+    const lines = htmlToReadableParagraphs(raw, fallback);
+    return lines.map(
+      (line) =>
+        new Paragraph({
+          spacing: { after: 55 },
+          children: [
+            new TextRun({
+              text: line,
+              size: 18,
+              font: 'Arial',
+              color: '000000',
+            }),
+          ],
+        })
+    );
+  };
+
+  const makeLabeledCell = (
+    label: string,
+    bodyChildren: Paragraph[],
+    columnSpan: number,
+    widthDxa: number
+  ): TableCell =>
+    new TableCell({
+      columnSpan,
+      width: { size: widthDxa, type: WidthType.DXA },
+      borders: cellBorders,
+      margins: cellMargins,
+      verticalAlign: VerticalAlign.TOP,
+      children: [
+        new Paragraph({
+          spacing: { after: 55 },
+          children: [
+            new TextRun({
+              text: label,
+              bold: true,
+              size: 18,
+              font: 'Arial',
+              color: '000000',
+            }),
+          ],
+        }),
+        ...bodyChildren,
+      ],
+    });
+
+  const sections = targetIssues.map((item, idx) => {
+    const entityForPage =
+      (item as any).auditableEntity || auditableEntityName || engagementTitle || 'GA&A Internal Audit';
+    const reportRefNum = item.reportRef || item.reportReference || idx + 1;
+    const critLabel = (item.criticality || '').trim() || 'Not Rated';
+    const critHex = getCriticalityStyle(item.criticality).hex;
+
+    const resolvedFunction = item.accountableFunction || '—';
+    const resolvedProcessArea = item.processArea || item.accountableProcessArea || '—';
+    const resolvedRepeatFinding = item.repeatFinding || '—';
+    const resolvedCauseType = item.rootCauseType || item.issueCauseType || '—';
+    const resolvedSox = item.soxReportable || '—';
+
+    const rawNarrative =
+      item.issueNarrative !== undefined || item.description !== undefined
+        ? item.issueNarrative || item.description || item.issue || ''
+        : item.originalIssue || item.issue || '';
+    const parsedViolations = parseDescriptionWithViolations(rawNarrative, item.nonComplianceReferences);
+
+    const issueBodyParagraphs: Paragraph[] = [
+      new Paragraph({
+        spacing: { after: 65 },
+        children: [
+          new TextRun({
+            text: stripHtmlToText(item.title) || 'Untitled Issue',
+            bold: true,
+            size: 18,
+            font: 'Arial',
+            color: '000000',
+          }),
+        ],
+      }),
+    ];
+
+    if (parsedViolations && parsedViolations.hasViolations) {
+      if (parsedViolations.mainText && parsedViolations.mainText.trim()) {
+        issueBodyParagraphs.push(...makeBodyParagraphs(parsedViolations.mainText, ''));
+      }
+      issueBodyParagraphs.push(
+        new Paragraph({
+          spacing: { before: 40, after: 35 },
+          children: [
+            new TextRun({
+              text: 'Reference',
+              bold: true,
+              size: 17,
+              font: 'Arial',
+              color: '000000',
+            }),
+          ],
+        })
+      );
+      if (parsedViolations.subTitle) {
+        issueBodyParagraphs.push(
+          new Paragraph({
+            spacing: { after: 35 },
+            children: [
+              new TextRun({
+                text: parsedViolations.subTitle,
+                size: 16,
+                font: 'Arial',
+                color: '333333',
+              }),
+            ],
+          })
+        );
+      }
+      for (const v of parsedViolations.items) {
+        const runs: TextRun[] = [
+          new TextRun({ text: `${v.number}. `, size: 16, font: 'Arial', color: '000000' }),
+          new TextRun({
+            text: v.linkText,
+            bold: true,
+            size: 16,
+            font: 'Arial',
+            color: '1D4ED8',
+            underline: { type: UnderlineType.SINGLE },
+          }),
+        ];
+        if (v.title) {
+          runs.push(new TextRun({ text: ` - ${v.title}`, size: 16, font: 'Arial', color: '000000' }));
+        }
+        if (v.detail) {
+          runs.push(new TextRun({ text: ` — ${v.detail}`, size: 16, font: 'Arial', color: '000000' }));
+        }
+        issueBodyParagraphs.push(new Paragraph({ spacing: { after: 35 }, children: runs }));
+      }
+    } else {
+      issueBodyParagraphs.push(...makeBodyParagraphs(rawNarrative, '—'));
+    }
+
+    const badgeTable = new Table({
+      width: { size: 1850, type: WidthType.DXA },
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({
+              borders: cellBorders,
+              shading: { type: ShadingType.CLEAR, fill: critHex },
+              margins: { top: 45, bottom: 45, left: 100, right: 100 },
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  children: [
+                    new TextRun({
+                      text: critLabel,
+                      bold: true,
+                      size: 18,
+                      font: 'Arial',
+                      color: 'FFFFFF',
+                    }),
+                  ],
+                }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    });
+
+    const issueTable = new Table({
+      width: { size: contentWidthDxa, type: WidthType.DXA },
+      columnWidths: gridWidths,
+      rows: [
+        // Row 1 (3 equal cells)
+        new TableRow({
+          children: [
+            new TableCell({
+              columnSpan: 2,
+              width: { size: col2SpanDxa, type: WidthType.DXA },
+              borders: cellBorders,
+              margins: cellMargins,
+              verticalAlign: VerticalAlign.TOP,
+              children: [
+                new Paragraph({
+                  spacing: { after: 70 },
+                  children: [
+                    new TextRun({
+                      text: `Report Ref: ${reportRefNum}`,
+                      bold: true,
+                      size: 18,
+                      font: 'Arial',
+                      color: '000000',
+                    }),
+                  ],
+                }),
+                badgeTable,
+              ],
+            }),
+            makeLabeledCell('Accountable Function(s):', makeBodyParagraphs(resolvedFunction, '—'), 2, col2SpanDxa),
+            makeLabeledCell('Process Area:', makeBodyParagraphs(resolvedProcessArea, '—'), 2, col2SpanDxa),
+          ],
+        }),
+        // Row 2 (3 equal cells)
+        new TableRow({
+          children: [
+            makeLabeledCell('Repeat Finding:', makeBodyParagraphs(resolvedRepeatFinding, '—'), 2, col2SpanDxa),
+            makeLabeledCell('Issue Cause Type:', makeBodyParagraphs(resolvedCauseType, '—'), 2, col2SpanDxa),
+            makeLabeledCell('SOX Reportable:', makeBodyParagraphs(resolvedSox, '—'), 2, col2SpanDxa),
+          ],
+        }),
+        // Row 3 (3 equal cells: Issue, Root Cause, Impact)
+        new TableRow({
+          children: [
+            makeLabeledCell('Issue:', issueBodyParagraphs, 2, col2SpanDxa),
+            makeLabeledCell('Root Cause:', makeBodyParagraphs(item.rootCause, '—'), 2, col2SpanDxa),
+            makeLabeledCell('Impact:', makeBodyParagraphs(item.impact, '—'), 2, col2SpanDxa),
+          ],
+        }),
+        // Row 4 (2 equal cells: Recommendation, Management Response)
+        new TableRow({
+          children: [
+            makeLabeledCell(
+              'Recommendation:',
+              makeBodyParagraphs(item.recommendation || item.recommendationDetails, '—'),
+              3,
+              col3SpanDxa
+            ),
+            makeLabeledCell(
+              'Management Response:',
+              makeBodyParagraphs(
+                item.businessManagementResponse || item.managementResponse || item.managementActionPlan,
+                '—'
+              ),
+              3,
+              col3SpanDxa
+            ),
+          ],
+        }),
+        // Row 5 (2 equal cells: Accountable Contact, Agreed Remediation Date)
+        new TableRow({
+          children: [
+            makeLabeledCell(
+              'Accountable Contact:',
+              makeBodyParagraphs(
+                item.primaryBusinessOwnerName || item.businessContactName || item.accountableContact,
+                '—'
+              ),
+              3,
+              col3SpanDxa
+            ),
+            makeLabeledCell(
+              'Agreed Remediation Date:',
+              makeBodyParagraphs(
+                formatDateText(
+                  item.agreedRemediationDate ||
+                    item.remediationTargetDate ||
+                    item.initialAgreedRemediationDate,
+                  '—'
+                ),
+                '—'
+              ),
+              3,
+              col3SpanDxa
+            ),
+          ],
+        }),
+      ],
+    });
+
+    return {
+      properties: {
+        page: {
+          size: { width: 11906, height: 16838 }, // A4 Portrait
+          margin: { top: 960, bottom: 720, left: pageMargin, right: pageMargin },
+        },
+      },
+      headers: {
+        default: new Header({
+          children: [
+            new Paragraph({
+              spacing: { after: 80 },
+              children: [
+                new TextRun({
+                  text: 'Johnson&Johnson',
+                  bold: true,
+                  italics: true,
+                  color: 'E05252',
+                  size: 24,
+                  font: 'Times New Roman',
+                }),
+                new TextRun({
+                  text: '    |    REPORT DETAILS    |    Global Audit and Assurance',
+                  bold: true,
+                  size: 17,
+                  color: '737373',
+                  font: 'Arial',
+                }),
+              ],
+            }),
+          ],
+        }),
+      },
+      footers: {
+        default: new Footer({
+          children: [
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              children: [
+                new TextRun({
+                  text: 'Confidential - Use Pursuant to Company Instructions    |    Page ',
+                  size: 16,
+                  color: '555555',
+                  font: 'Arial',
+                }),
+                new TextRun({ children: [PageNumber.CURRENT], size: 16, font: 'Arial', color: '555555' }),
+                new TextRun({ text: ' of ', size: 16, font: 'Arial', color: '555555' }),
+                new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 16, font: 'Arial', color: '555555' }),
+              ],
+            }),
+          ],
+        }),
+      },
+      children: [
+        new Paragraph({
+          spacing: { after: 140 },
+          children: [
+            new TextRun({ text: 'Auditable Entity: ', bold: true, size: 19, font: 'Arial', color: '000000' }),
+            new TextRun({ text: entityForPage, size: 19, font: 'Arial', color: '000000' }),
+          ],
+        }),
+        issueTable,
+      ],
+    };
+  });
+
+  const doc = new Document({ sections });
+  const blob = await Packer.toBlob(doc);
+
+  const baseEngName = sanitizeFileName(engagementTitle);
+  const singleRef = targetIssues[0]?.reportRef || targetIssues[0]?.reportReference || 1;
+  const fileName = selectedIssue
+    ? `${baseEngName}_Ref_${singleRef}_Audit_Report.docx`
+    : `${baseEngName}_Audit_Report.docx`;
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 
   return {
     downloaded: true,

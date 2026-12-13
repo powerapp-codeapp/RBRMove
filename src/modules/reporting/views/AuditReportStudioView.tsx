@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useEngagement } from '../../../context/EngagementContext';
+import { useNavigation } from '../../../context/NavigationContext';
 import { useUserSession } from '../../../context/UserSessionContext';
 import { getUserRoleOnEngagement, isUserAssignedToEngagement, getRoleDetails } from '../utils/reportingWorkflowEngine';
 import {
@@ -20,6 +21,7 @@ import {
   extractCleanGuid,
   type EngagementProcedureOption,
 } from '../../../services/dataverseReportingService';
+import { fetchExecutiveReportByEngagement } from '../../../services/executiveReportService';
 import type { Issue, IssueComment, AuditTrailLog, IssueStatus } from '../../../types/dataverse.types';
 import type { CommentUser } from '../components/FieldCommentPopover';
 import { FindingNavigator } from '../components/FindingNavigator';
@@ -30,8 +32,12 @@ import { SharedToast } from '../../../components/shared';
 import { AuditReportHeaderToolbar } from '../components/AuditReportHeaderToolbar';
 import { StudioPaneSplitter } from '../components/StudioPaneSplitter';
 import { StudioDialogContainer } from '../components/StudioDialogContainer';
+import { UnsavedLeaveConfirmModal } from '../components/UnsavedLeaveConfirmModal';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
-import { downloadAuditReportPdf } from '../utils/auditReportPdfGenerator';
+import {
+  downloadAuditReportDocx,
+  downloadAuditReportPdf,
+} from '../utils/auditReportPdfGenerator';
 import {
   isTbdRating,
   isValidSubmissionRating,
@@ -47,6 +53,7 @@ export const AuditReportStudioView: React.FC = () => {
     selectedIssueId: contextSelectedIssueId,
     setSelectedIssueId: setContextSelectedIssueId,
   } = useEngagement();
+  const { setCurrentPhase, registerBeforePhaseChangeGuard } = useNavigation();
   const { currentUser, isAdmin, isImpersonating } = useUserSession();
   const effectiveIsAdmin = !isImpersonating && Boolean(currentUser?.isAdmin || isAdmin);
 
@@ -116,6 +123,31 @@ export const AuditReportStudioView: React.FC = () => {
   }, [engagementProcedures, activeEngagement]);
 
   const [issues, setIssues] = useState<Issue[]>([]);
+  const [isSealedByTeamMate, setIsSealedByTeamMate] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const rawEng = selectedEngagementId || (activeEngagement as any)?.id || '';
+    const cleanEng = extractCleanGuid(rawEng);
+    if (!cleanEng || !cleanEng.includes('-')) {
+      setIsSealedByTeamMate(false);
+      return;
+    }
+    fetchExecutiveReportByEngagement(cleanEng)
+      .then((execRec) => {
+        if (!cancelled) {
+          setIsSealedByTeamMate(
+            Boolean(execRec?.isPushedToTeamMate || execRec?.teammateStatusCode === 2)
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setIsSealedByTeamMate(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedEngagementId, activeEngagement?.id]);
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
   const autoSelectedEngRef = useRef<string | null>(null);
   const [comments, setComments] = useState<IssueComment[]>([]);
@@ -552,6 +584,13 @@ export const AuditReportStudioView: React.FC = () => {
     (item: Issue | null) => {
       if (!item) return { canEdit: true, reason: null };
 
+      if (isSealedByTeamMate) {
+        return {
+          canEdit: false,
+          reason: 'Locked permanently: Executive Summary has been Pushed to Teammate.',
+        };
+      }
+
       // If Global Administrator is not staffed on this engagement, enforce Read-Only Oversight Mode
       if (isUnassignedAdmin) {
         return {
@@ -603,7 +642,7 @@ export const AuditReportStudioView: React.FC = () => {
           : null,
       };
     },
-    [currentRole, effectiveIsAdmin]
+    [currentRole, effectiveIsAdmin, isSealedByTeamMate, isUnassignedAdmin]
   );
 
   const { canEdit, isCrossFunction, reason: editRestrictionReason } = checkIssueEditability(selectedIssue);
@@ -686,17 +725,107 @@ export const AuditReportStudioView: React.FC = () => {
 
   flushPendingIssueSaveRef.current = () => flushPendingIssueSave();
 
+  const [pendingIssueLeaveConfirm, setPendingIssueLeaveConfirm] = useState<{ proceed: () => void } | null>(null);
+  const [isResolvingIssueLeaveConfirm, setIsResolvingIssueLeaveConfirm] = useState(false);
+  const [issueLeaveConfirmError, setIssueLeaveConfirmError] = useState<string | null>(null);
+  const isSelectedIssueLockedByMeRef = useRef(false);
+
+  const releaseCurrentIssueLockForExit = useCallback(
+    async (reason: string) => {
+      const activeId = prevIssueIdRef.current;
+      if (!activeId || !isSelectedIssueLockedByMeRef.current) return;
+      const engId = selectedEngagementId || (activeEngagement as any)?.id;
+      isSelectedIssueLockedByMeRef.current = false;
+      await releaseIssueLock(activeId, engId, currentUser, reason).catch(() => {});
+      setIssues((prev) =>
+        prev.map((i) => (i.id === activeId ? { ...i, isLocked: false, lockedBy: null, lockedAt: null } : i))
+      );
+    },
+    [selectedEngagementId, activeEngagement, currentUser]
+  );
+
   const handleNavigateAwayFromStudio = useCallback(
     async (targetView: 'queue' | 'executive-studio') => {
+      if (isSelectedIssueLockedByMeRef.current && pendingIssueUpdateRef.current) {
+        setIssueLeaveConfirmError(null);
+        setPendingIssueLeaveConfirm({
+          proceed: () => setActiveReportingView(targetView),
+        });
+        return;
+      }
       if (pendingIssueUpdateRef.current) {
         await flushPendingIssueSave().catch(() => { });
       } else if (inFlightSavePromiseRef.current) {
         await inFlightSavePromiseRef.current.catch(() => { });
       }
+      if (isSelectedIssueLockedByMeRef.current) {
+        await releaseCurrentIssueLockForExit('Navigated away from Audit Report');
+      }
       setActiveReportingView(targetView);
     },
-    [flushPendingIssueSave, setActiveReportingView]
+    [flushPendingIssueSave, releaseCurrentIssueLockForExit, setActiveReportingView]
   );
+
+  // Guard Top Phase Navigation when holding an active lock with unsaved changes
+  useEffect(() => {
+    registerBeforePhaseChangeGuard((nextPhase) => {
+      if (isSelectedIssueLockedByMeRef.current && pendingIssueUpdateRef.current) {
+        setIssueLeaveConfirmError(null);
+        setPendingIssueLeaveConfirm({
+          proceed: () => {
+            registerBeforePhaseChangeGuard(null);
+            setCurrentPhase(nextPhase);
+          },
+        });
+        return true;
+      }
+      if (isSelectedIssueLockedByMeRef.current) {
+        void releaseCurrentIssueLockForExit('Navigated to another phase');
+      }
+      return false;
+    });
+    return () => registerBeforePhaseChangeGuard(null);
+  }, [registerBeforePhaseChangeGuard, setCurrentPhase, releaseCurrentIssueLockForExit]);
+
+  const handleConfirmDiscardAuditLeave = async () => {
+    if (!pendingIssueLeaveConfirm) return;
+    setIsResolvingIssueLeaveConfirm(true);
+    setIssueLeaveConfirmError(null);
+    try {
+      if (fieldSaveTimeoutRef.current) {
+        clearTimeout(fieldSaveTimeoutRef.current);
+        fieldSaveTimeoutRef.current = null;
+      }
+      pendingIssueUpdateRef.current = null;
+      await releaseCurrentIssueLockForExit('Discarded unsaved edits and left Audit Report');
+      const next = pendingIssueLeaveConfirm.proceed;
+      setPendingIssueLeaveConfirm(null);
+      next();
+    } finally {
+      setIsResolvingIssueLeaveConfirm(false);
+    }
+  };
+
+  const handleConfirmSaveAuditLeave = async () => {
+    if (!pendingIssueLeaveConfirm) return;
+    setIsResolvingIssueLeaveConfirm(true);
+    setIssueLeaveConfirmError(null);
+    try {
+      if (pendingIssueUpdateRef.current) {
+        await flushPendingIssueSave(pendingIssueUpdateRef.current.issue, false);
+      } else if (inFlightSavePromiseRef.current) {
+        await inFlightSavePromiseRef.current;
+      }
+      await releaseCurrentIssueLockForExit('Saved edits and left Audit Report');
+      const next = pendingIssueLeaveConfirm.proceed;
+      setPendingIssueLeaveConfirm(null);
+      next();
+    } catch (err: any) {
+      setIssueLeaveConfirmError(err?.message || 'Unable to save finding before leaving.');
+    } finally {
+      setIsResolvingIssueLeaveConfirm(false);
+    }
+  };
 
   // Flush any buffered edits on unmount or engagement change
   useEffect(() => {
@@ -832,6 +961,13 @@ export const AuditReportStudioView: React.FC = () => {
 
   // Exclude Issue Handler - Opens modal for mandatory justification
   const handleMarkExcludeIssue = (issueId: string) => {
+    if (isSealedByTeamMate) {
+      setToastMessage({
+        message: 'Locked permanently: Executive Summary has been Pushed to Teammate.',
+        severity: 'warning',
+      });
+      return;
+    }
     const cleanId = extractCleanGuid(issueId).toLowerCase();
     const target = issues.find((i) => i.id === issueId || (cleanId && extractCleanGuid(i.id).toLowerCase() === cleanId));
     if (!target) return;
@@ -915,6 +1051,13 @@ export const AuditReportStudioView: React.FC = () => {
 
   // Include Issue Handler with Dataverse wiring: sets Ref # to highest active + 1 and status back to Pending Staff of that function
   const handleIncludeIssue = async (issueId: string) => {
+    if (isSealedByTeamMate) {
+      setToastMessage({
+        message: 'Locked permanently: Executive Summary has been Pushed to Teammate.',
+        severity: 'warning',
+      });
+      return;
+    }
     const cleanId = extractCleanGuid(issueId).toLowerCase();
     const target = issues.find((i) => i.id === issueId || (cleanId && extractCleanGuid(i.id).toLowerCase() === cleanId));
     if (!target) return;
@@ -994,6 +1137,10 @@ export const AuditReportStudioView: React.FC = () => {
       (currentUserName && lName && currentUserName === lName)
     );
   }, [selectedIssue, currentUserId, currentUserEmail, currentUserName]);
+
+  useEffect(() => {
+    isSelectedIssueLockedByMeRef.current = isSelectedIssueLockedByMe;
+  }, [isSelectedIssueLockedByMe]);
 
   const applyIssueLockPatch = useCallback(
     (issueId: string, lockPatch: Pick<Issue, 'isLocked' | 'lockedBy' | 'lockedAt'>) => {
@@ -1075,25 +1222,30 @@ export const AuditReportStudioView: React.FC = () => {
     prevIssueIdRef.current = selectedIssue?.id || null;
   }, [selectedIssue?.id, issues, currentUserId, currentUserName, selectedEngagementId, activeEngagement, currentUser]);
 
-  // Flush pending edits & release lock on browser tab unload or studio unmount
+  // Prompt on browser close/refresh when holding lock with unsaved changes + release own lock on unload/unmount
   useEffect(() => {
-    const handleBeforeUnload = () => {
-      if (pendingIssueUpdateRef.current) {
-        void flushPendingIssueSaveRef.current();
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isSelectedIssueLockedByMeRef.current && pendingIssueUpdateRef.current) {
+        e.preventDefault();
+        e.returnValue = '';
       }
+    };
+    const handlePageHideUnlock = () => {
       const activeId = prevIssueIdRef.current;
-      if (activeId) {
+      if (activeId && isSelectedIssueLockedByMeRef.current) {
         const engId = selectedEngagementId || (activeEngagement as any)?.id;
-        releaseIssueLock(activeId, engId, currentUser, 'Browser window unloaded');
+        void releaseIssueLock(activeId, engId, currentUser, 'Browser window unloaded');
       }
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('pagehide', handlePageHideUnlock);
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('pagehide', handlePageHideUnlock);
       const activeId = prevIssueIdRef.current;
-      if (activeId) {
+      if (activeId && isSelectedIssueLockedByMeRef.current) {
         const engId = selectedEngagementId || (activeEngagement as any)?.id;
-        releaseIssueLock(activeId, engId, currentUser, 'Closed or navigated away from studio view');
+        void releaseIssueLock(activeId, engId, currentUser, 'Closed or navigated away from studio view');
       }
     };
   }, [currentUser, selectedEngagementId, activeEngagement]);
@@ -1204,6 +1356,13 @@ export const AuditReportStudioView: React.FC = () => {
 
   // Mark Not My Function Issue Handler - Toggles function track between IT and FinOps and routes issue to target-function Pending Staff
   const handleMarkNotAnIssue = async (issueId: string) => {
+    if (isSealedByTeamMate) {
+      setToastMessage({
+        message: 'Locked permanently: Executive Summary has been Pushed to Teammate.',
+        severity: 'warning',
+      });
+      return;
+    }
     const cleanId = extractCleanGuid(issueId).toLowerCase();
     const target = issues.find((i) => i.id === issueId || (cleanId && extractCleanGuid(i.id).toLowerCase() === cleanId));
     if (!target) return;
@@ -1302,6 +1461,13 @@ export const AuditReportStudioView: React.FC = () => {
 
   // Call Back Handlers
   const handleOpenCallback = (issueId: string) => {
+    if (isSealedByTeamMate) {
+      setToastMessage({
+        message: 'Locked permanently: Executive Summary has been Pushed to Teammate.',
+        severity: 'warning',
+      });
+      return;
+    }
     setCallbackIssueId(issueId);
     setIsCallbackModalOpen(true);
   };
@@ -1367,6 +1533,13 @@ export const AuditReportStudioView: React.FC = () => {
 
   // Send To Peer Handlers
   const handleOpenSendTo = (issueId: string) => {
+    if (isSealedByTeamMate) {
+      setToastMessage({
+        message: 'Locked permanently: Executive Summary has been Pushed to Teammate.',
+        severity: 'warning',
+      });
+      return;
+    }
     setSendToIssueId(issueId);
     setIsSendToModalOpen(true);
   };
@@ -2160,6 +2333,13 @@ export const AuditReportStudioView: React.FC = () => {
         readyIssuesCount={readyIssuesCount}
         totalActiveIssuesCount={activeIssues.length}
         onManagerSubmitToDirector={() => {
+          if (isSealedByTeamMate) {
+            setToastMessage({
+              message: 'Locked permanently: Executive Summary has been Pushed to Teammate.',
+              severity: 'warning',
+            });
+            return false;
+          }
           if (allReadyForDirector) {
             return handleManagerSubmitToDirector();
           }
@@ -2170,6 +2350,13 @@ export const AuditReportStudioView: React.FC = () => {
           return false;
         }}
         onOpenSubmitToDirectorRemarks={() => {
+          if (isSealedByTeamMate) {
+            setToastMessage({
+              message: 'Locked permanently: Executive Summary has been Pushed to Teammate.',
+              severity: 'warning',
+            });
+            return;
+          }
           if (allReadyForDirector) {
             setReportRemarksConfig({
               isOpen: true,
@@ -2186,8 +2373,24 @@ export const AuditReportStudioView: React.FC = () => {
             });
           }
         }}
-        onDirectorSubmitToBusiness={() => handleDirectorSubmitToBusiness()}
-        onOpenSubmitToBusinessRemarks={() =>
+        onDirectorSubmitToBusiness={() => {
+          if (isSealedByTeamMate) {
+            setToastMessage({
+              message: 'Locked permanently: Executive Summary has been Pushed to Teammate.',
+              severity: 'warning',
+            });
+            return false;
+          }
+          return handleDirectorSubmitToBusiness();
+        }}
+        onOpenSubmitToBusinessRemarks={() => {
+          if (isSealedByTeamMate) {
+            setToastMessage({
+              message: 'Locked permanently: Executive Summary has been Pushed to Teammate.',
+              severity: 'warning',
+            });
+            return;
+          }
           setReportRemarksConfig({
             isOpen: true,
             title: 'Submit Findings to Business Management',
@@ -2195,10 +2398,26 @@ export const AuditReportStudioView: React.FC = () => {
             currentStatus: 'Pending Director',
             targetStatus: 'Pending Business',
             actionType: 'submit-business',
-          })
-        }
-        onDirectorSubmitToVP={() => handleDirectorSubmitToVP()}
-        onOpenSubmitToVPRemarks={() =>
+          });
+        }}
+        onDirectorSubmitToVP={() => {
+          if (isSealedByTeamMate) {
+            setToastMessage({
+              message: 'Locked permanently: Executive Summary has been Pushed to Teammate.',
+              severity: 'warning',
+            });
+            return false;
+          }
+          return handleDirectorSubmitToVP();
+        }}
+        onOpenSubmitToVPRemarks={() => {
+          if (isSealedByTeamMate) {
+            setToastMessage({
+              message: 'Locked permanently: Executive Summary has been Pushed to Teammate.',
+              severity: 'warning',
+            });
+            return;
+          }
           setReportRemarksConfig({
             isOpen: true,
             title: 'Submit Audit Report to Vice President',
@@ -2206,10 +2425,26 @@ export const AuditReportStudioView: React.FC = () => {
             currentStatus: 'Pending Director',
             targetStatus: 'Pending VP',
             actionType: 'submit-vp',
-          })
-        }
-        onSignOffAuditReport={() => handleSignOffAuditReport()}
-        onOpenSignOffRemarks={() =>
+          });
+        }}
+        onSignOffAuditReport={() => {
+          if (isSealedByTeamMate) {
+            setToastMessage({
+              message: 'Locked permanently: Executive Summary has been Pushed to Teammate.',
+              severity: 'warning',
+            });
+            return false;
+          }
+          return handleSignOffAuditReport();
+        }}
+        onOpenSignOffRemarks={() => {
+          if (isSealedByTeamMate) {
+            setToastMessage({
+              message: 'Locked permanently: Executive Summary has been Pushed to Teammate.',
+              severity: 'warning',
+            });
+            return;
+          }
           setReportRemarksConfig({
             isOpen: true,
             title: isVP ? 'Executive Sign-Off & Seal (VP)' : 'Official Audit Report Sign-Off & Seal',
@@ -2217,10 +2452,17 @@ export const AuditReportStudioView: React.FC = () => {
             currentStatus: isVP ? 'Pending VP' : 'Pending Director',
             targetStatus: 'Completed',
             actionType: 'sign-off',
-          })
-        }
+          });
+        }}
         hasSelectedIssue={Boolean(selectedIssue)}
-        onDownloadReport={() => {
+        onDownloadReport={async (format) => {
+          if (format === 'docx' && !allCompleted) {
+            setToastMessage({
+              message: 'Word (.docx) download is available once the Audit Report is Completed.',
+              severity: 'warning',
+            });
+            return;
+          }
           const engTitle =
             (activeEngagement as any)?.engagementName ||
             (activeEngagement as any)?.fileName ||
@@ -2233,28 +2475,36 @@ export const AuditReportStudioView: React.FC = () => {
             engTitle ||
             'GA&A Internal Audit';
           try {
-            const result = downloadAuditReportPdf({
-              issues,
-              selectedIssue,
-              engagementTitle: engTitle,
-              auditableEntityName: entityName,
-            });
+            const result =
+              format === 'pdf'
+                ? downloadAuditReportPdf({
+                    issues,
+                    selectedIssue,
+                    engagementTitle: engTitle,
+                    auditableEntityName: entityName,
+                  })
+                : await downloadAuditReportDocx({
+                    issues,
+                    selectedIssue,
+                    engagementTitle: engTitle,
+                    auditableEntityName: entityName,
+                  });
             if (!result.downloaded) {
               setToastMessage({
-                message: result.reason || 'Unable to download Audit Report PDF.',
+                message: result.reason || `Unable to download Audit Report ${format.toUpperCase()}.`,
                 severity: 'warning',
               });
             } else {
               setToastMessage({
-                title: 'PDF Downloaded',
+                title: format === 'pdf' ? 'PDF Downloaded' : 'Word Document Downloaded',
                 message: `Downloaded ${result.fileName} (${result.count} ${result.count === 1 ? 'issue' : 'issues'}).`,
                 severity: 'success',
               });
             }
           } catch (err: any) {
-            console.error('[AuditReportStudioView] PDF download failed:', err);
+            console.error(`[AuditReportStudioView] ${format.toUpperCase()} download failed:`, err);
             setToastMessage({
-              message: err?.message || 'Failed to generate Audit Report PDF.',
+              message: err?.message || `Failed to generate Audit Report ${format.toUpperCase()}.`,
               severity: 'error',
             });
           }
@@ -2316,6 +2566,13 @@ export const AuditReportStudioView: React.FC = () => {
             onSelectIssue={handleSelectIssueWithFlush}
             onReorderIssues={handleReorderIssues}
             onOpenCreateDialog={() => {
+              if (isSealedByTeamMate) {
+                setToastMessage({
+                  message: 'Locked permanently: Executive Summary has been Pushed to Teammate.',
+                  severity: 'warning',
+                });
+                return;
+              }
               if (isUnassignedAdmin) {
                 setToastMessage({
                   message: 'Administrator Oversight Mode (Read-Only): To add a finding, use "Impersonate User" to act on behalf of an assigned auditor.',
@@ -2326,7 +2583,7 @@ export const AuditReportStudioView: React.FC = () => {
               setIsCreateOpen(true);
             }}
             onIncludeIssue={handleIncludeIssue}
-            canReorder={!isUnassignedAdmin}
+            canReorder={!isUnassignedAdmin && !isSealedByTeamMate}
             userRole={currentRole}
             isUnassignedAdmin={isUnassignedAdmin}
             isAdmin={effectiveIsAdmin && isAssignedToThisEngagement}
@@ -2545,6 +2802,22 @@ export const AuditReportStudioView: React.FC = () => {
         }}
       />
 
+
+      {/* Leave-Screen Unsaved Changes Confirmation Dialog */}
+      <UnsavedLeaveConfirmModal
+        isOpen={Boolean(pendingIssueLeaveConfirm)}
+        documentTitle="Audit Report Finding"
+        isBusy={isResolvingIssueLeaveConfirm}
+        errorMessage={issueLeaveConfirmError}
+        onStay={() => {
+          if (!isResolvingIssueLeaveConfirm) {
+            setPendingIssueLeaveConfirm(null);
+            setIssueLeaveConfirmError(null);
+          }
+        }}
+        onDiscardAndLeave={handleConfirmDiscardAuditLeave}
+        onSaveAndLeave={handleConfirmSaveAuditLeave}
+      />
 
       {/* Toast Feedback Notification (Componentised & Positioned Top-Right Underneath Global Header) */}
       <SharedToast

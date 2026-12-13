@@ -17,7 +17,14 @@ export const Iar_issuelogsesiar_logsubtype = {
   7: 'AI Field',
   8: 'Normal Field',
   9: 'Created',
-  10: 'Business Response'
+  10: 'Business Response',
+  11: 'Pull Summary',
+  12: 'Sign Off',
+  13: 'Mark Completed for Both Functions',
+  14: 'Push to TeamMate',
+  15: 'Exec Summary Regenerated',
+  16: 'Save',
+  17: 'Auto-Unlock'
 } as const;
 export type Iar_issuelogsesiar_logsubtype = keyof typeof Iar_issuelogsesiar_logsubtype;
 export const Iar_issuelogsesiar_logtype = {
@@ -48,7 +55,7 @@ export interface Iar_issuelogsesBase {
   iar_fieldreference: string;
   iar_fromdata: string;
   iar_functiontype?: Iar_issuelogsesiar_functiontype;
-  "iar_IssueID@odata.bind": string;
+  "iar_IssueID@odata.bind"?: string;
   iar_issuelogid: string;
   iar_issuelogsid: string;
   "iar_LoggedBy@odata.bind": string;

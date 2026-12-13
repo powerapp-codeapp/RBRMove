@@ -89,8 +89,15 @@ export const NotificationDrawer: React.FC = () => {
         setSelectedIssueId(targetIssueId);
       }
 
-      // If a specific field or comment is targeted, auto-scroll to it after transition
+      // If a specific field or comment is targeted, expand target section (if Executive Studio) & auto-scroll
       if (nav?.fieldKey) {
+        if (targetTab === 'executive') {
+          window.dispatchEvent(
+            new CustomEvent('iar:focus-exec-field', {
+              detail: { engagementId: targetEngagementId, fieldKey: nav.fieldKey },
+            })
+          );
+        }
         setTimeout(() => {
           const el = document.getElementById(`field-${nav.fieldKey}`) || document.getElementById(nav.fieldKey!);
           if (el) {

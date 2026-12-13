@@ -45,6 +45,7 @@ export interface SharedAutocompleteProps<T> {
   slotProps?: {
     autocomplete?: Partial<AutocompleteProps<T, false, boolean, false>>;
   };
+  extraHeaderActions?: React.ReactNode;
 }
 
 /**
@@ -83,6 +84,7 @@ export function SharedAutocomplete<T>({
   isLoadingMore = false,
   onLoadMore,
   slotProps,
+  extraHeaderActions,
 }: SharedAutocompleteProps<T>) {
   const generatedId = useId();
   const inputId = externalId || `autocomplete-${generatedId}`;
@@ -102,13 +104,17 @@ export function SharedAutocomplete<T>({
   return (
     <div className={`${fullWidth ? 'w-full' : 'inline-block'} ${className}`}>
       {label && (
-        <SharedFieldLabel
-          htmlFor={inputId}
-          label={label}
-          required={required}
-          error={error}
-          disabled={disabled}
-        />
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+          <SharedFieldLabel
+            htmlFor={inputId}
+            label={label}
+            required={required}
+            error={error}
+            disabled={disabled}
+            style={{ marginBottom: 0 }}
+          />
+          {extraHeaderActions}
+        </div>
       )}
 
       <div

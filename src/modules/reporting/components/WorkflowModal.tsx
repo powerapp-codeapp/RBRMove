@@ -3,7 +3,6 @@ import {
   X,
   CheckCircle2,
   Clock,
-  ShieldCheck,
   Cpu,
   TrendingUp,
   GitBranch,
@@ -14,8 +13,24 @@ import {
 } from 'lucide-react';
 import { SharedTabs } from '../../../components/shared/tabs/SharedTabs';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
-import type { AuditTrailLog } from '../../../types/dataverse.types';
-import { fetchAuditTrailLogsForIssue } from '../../../services/dataverseReportingService';
+import type {
+  AuditTrailLog,
+  ExecutivePersonaTier,
+  ExecutiveSummaryRecord,
+  ExecutiveTrack,
+} from '../../../types/dataverse.types';
+import {
+  extractCleanGuid,
+  fetchAuditTrailLogsForIssue,
+  fetchExecutiveAuditTrailLogs,
+  isGuid,
+} from '../../../services/dataverseReportingService';
+import { fetchExecutiveReportByEngagement } from '../../../services/executiveReportService';
+import {
+  analyzeEngagementExecAssignments,
+  decodeExecTrackStatus,
+  EXEC_TIER_ORDER,
+} from '../utils/executiveWorkflowEngine';
 import {
   getEngagementWorkflowState,
   getRoleDetails,
@@ -30,6 +45,7 @@ export interface WorkflowModalProps {
   report?: any;
   issue?: any;
   issues?: any[];
+  executiveRecord?: ExecutiveSummaryRecord | null;
   title?: string;
   type?: 'audit' | 'executive';
 }
@@ -156,11 +172,14 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
   job,
   issue,
   issues: _issuesProp,
+  executiveRecord,
   onClose,
   type = 'audit',
 }) => {
   const [activeIssueTab, setActiveIssueTab] = useState<'graph' | 'details' | 'assignments'>('graph');
   const [issueLogs, setIssueLogs] = useState<AuditTrailLog[]>([]);
+  const [execLogs, setExecLogs] = useState<AuditTrailLog[]>([]);
+  const [loadedExecRecord, setLoadedExecRecord] = useState<ExecutiveSummaryRecord | null>(null);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
 
   const currentJob = job || report || {};
@@ -186,10 +205,35 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
       return () => {
         active = false;
       };
+    } else if (type === 'executive' && jobId) {
+      let active = true;
+      const cleanGuid = extractCleanGuid(jobId);
+      const assignees = Array.isArray(currentJob.assignedUsers) ? currentJob.assignedUsers : [];
+      if (isGuid(cleanGuid)) {
+        setIsLoadingLogs(true);
+        Promise.all([
+          fetchExecutiveAuditTrailLogs(cleanGuid, assignees).catch(() => []),
+          executiveRecord
+            ? Promise.resolve(executiveRecord)
+            : fetchExecutiveReportByEngagement(cleanGuid, currentJob.engagementName || currentJob.fileName).catch(() => null),
+        ])
+          .then(([logs, rec]) => {
+            if (!active) return;
+            setExecLogs(Array.isArray(logs) ? logs : []);
+            setLoadedExecRecord(rec);
+          })
+          .finally(() => {
+            if (active) setIsLoadingLogs(false);
+          });
+      }
+      return () => {
+        active = false;
+      };
     } else {
       setIssueLogs([]);
+      setExecLogs([]);
     }
-  }, [isOpen, issue?.id, jobId]);
+  }, [isOpen, issue?.id, jobId, type, executiveRecord, currentJob.assignedUsers, currentJob.engagementName, currentJob.fileName]);
 
   // All engagement issues (strictly live from props or active engagement, never hardcoded mocks)
   const engagementIssues: any[] = useMemo(() => {
@@ -1701,7 +1745,20 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
                     borderRadius: '4px',
                   }}
                 >
-                  {workflowState.queue}
+                  {(() => {
+                    if (!isAuditWorkflow) {
+                      const rec = executiveRecord || loadedExecRecord;
+                      if (rec) {
+                        const itLabel = decodeExecTrackStatus(rec.itWorkflowStatusCode || 1, 'IT').label;
+                        const finLabel = decodeExecTrackStatus(rec.finOpsWorkflowStatusCode || 1, 'FinOps').label;
+                        if (Number(rec.itWorkflowStatusCode) === 16 && Number(rec.finOpsWorkflowStatusCode) === 16) {
+                          return 'Completed (IT & FinOps)';
+                        }
+                        return `${itLabel} | ${finLabel}`;
+                      }
+                    }
+                    return workflowState.queue;
+                  })()}
                 </span>
               </div>
             </div>
@@ -1763,91 +1820,153 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
               })}
             </>
           ) : (
-            /* EXECUTIVE SUMMARY WORKFLOW (STANDARD 5-TIER PIPELINE: STAFF -> TC -> MANAGER -> DIRECTOR -> VP IF CRITICAL) */
+            /* EXECUTIVE SUMMARY 3-TAB WORKFLOW (GRAPH FOR IT + FINOPS, DETAILS TABLE, ASSIGNMENTS TABLE) */
             (() => {
-              const execRawStatus = String(
-                currentJob.execWorkflowStatus ||
-                  currentJob.execStatus ||
-                  currentJob.subStatus ||
-                  currentJob.workflowStatus ||
-                  currentJob.status ||
-                  ''
-              ).toLowerCase();
-              const isExecCompleted =
-                workflowState.status === 'Completed' || execRawStatus === 'completed' || execRawStatus === 'signed off';
-              const execTierRank = isExecCompleted
-                ? 6
-                : execRawStatus.includes('vp')
-                  ? 5
-                  : execRawStatus.includes('director')
-                    ? 4
-                    : execRawStatus.includes('manager') || execRawStatus.includes('mgr')
-                      ? 3
-                      : execRawStatus.includes('tc') || execRawStatus.includes('coordinator')
-                        ? 2
-                        : 1;
+              const resolvedExecRec = executiveRecord || loadedExecRecord;
+              const execProfile = analyzeEngagementExecAssignments(assignedUsers);
+              const tierIndexMap: Record<ExecutivePersonaTier, number> = {
+                Staff: 0,
+                TC: 1,
+                Manager: 2,
+                Director: 3,
+                VP: 4,
+              };
 
-              const execStages = [
-                {
-                  step: 1,
-                  title: 'Staff Drafting',
-                  isDone: execTierRank > 1,
-                  isActive: execTierRank === 1,
-                  statusText: execTierRank > 1 ? 'Completed' : 'In Progress',
-                },
-                {
-                  step: 2,
-                  title: 'TC Review',
-                  isDone: execTierRank > 2,
-                  isActive: execTierRank === 2,
-                  statusText: execTierRank > 2 ? 'Completed' : execTierRank === 2 ? 'In Progress' : 'Pending',
-                },
-                {
-                  step: 3,
-                  title: 'Manager Review',
-                  isDone: execTierRank > 3,
-                  isActive: execTierRank === 3,
-                  statusText: execTierRank > 3 ? 'Completed' : execTierRank === 3 ? 'In Progress' : 'Pending',
-                },
-                {
-                  step: 4,
-                  title: 'Director Review',
-                  isDone: execTierRank > 4,
-                  isActive: execTierRank === 4,
-                  statusText:
-                    execTierRank > 4
-                      ? !hasCriticalIssue && isExecCompleted
-                        ? 'Signed Off'
-                        : 'Completed'
-                      : execTierRank === 4
-                        ? 'In Progress'
-                        : 'Pending',
-                },
-                {
-                  step: 5,
-                  title: 'VP Sign-Off',
-                  isDone: hasCriticalIssue && execTierRank > 5,
-                  isActive: hasCriticalIssue && execTierRank === 5,
-                  statusText: !hasCriticalIssue
-                    ? 'Not Required'
-                    : execTierRank > 5
-                      ? 'Signed Off'
-                      : execTierRank === 5
-                        ? 'In Progress'
-                        : 'Pending',
-                },
-              ];
+              const buildTrackStages = (track: ExecutiveTrack) => {
+                const rawCode = resolvedExecRec
+                  ? track === 'IT'
+                    ? resolvedExecRec.itWorkflowStatusCode
+                    : resolvedExecRec.finOpsWorkflowStatusCode
+                  : undefined;
+                const decoded = decodeExecTrackStatus(rawCode || 1, track);
+                const trackTiers =
+                  track === 'IT' ? execProfile.itTiers : execProfile.finOpsTiers;
+                const activeIdx =
+                  decoded.family === 'Completed'
+                    ? 99
+                    : decoded.tier
+                      ? tierIndexMap[decoded.tier]
+                      : 0;
 
-              return (
+                const currentOwnerName = resolvedExecRec
+                  ? track === 'IT'
+                    ? resolvedExecRec.itCurrentOwnerName
+                    : resolvedExecRec.finOpsCurrentOwnerName
+                  : undefined;
+
+                const stages = EXEC_TIER_ORDER.map((tier, idx) => {
+                  const isAssigned = trackTiers.has(tier);
+                  const tierHolders =
+                    execProfile.ownersByTrackTier[track]?.[tier] || [];
+                  const holderNames = tierHolders
+                    .map((h: any) => h.displayName || h.name)
+                    .filter(Boolean)
+                    .join(', ');
+                  const matchingLog = execLogs.find((l) => {
+                    const fRef = String(l.fieldChanged || '').toLowerCase();
+                    const prevL = String(l.previousState || '').toLowerCase();
+                    const toL = String(l.newState || '').toLowerCase();
+                    return (
+                      (fRef.includes(track.toLowerCase()) ||
+                        fRef.includes('both')) &&
+                      (prevL.includes(tier.toLowerCase()) ||
+                        toL.includes(tier.toLowerCase()))
+                    );
+                  });
+
+                  const isVpNotRequired =
+                    tier === 'VP' &&
+                    !hasCriticalIssue &&
+                    decoded.tier !== 'VP';
+
+                  let state: 'completed' | 'active' | 'pending' | 'skipped' =
+                    'pending';
+                  let statusText = 'Pending';
+
+                  if (!isAssigned) {
+                    state = decoded.family === 'Completed' ? 'completed' : 'skipped';
+                    statusText =
+                      decoded.family === 'Completed'
+                        ? 'Completed (Unassigned)'
+                        : 'Unassigned (Skipped)';
+                  } else if (isVpNotRequired) {
+                    state = decoded.family === 'Completed' ? 'completed' : 'skipped';
+                    statusText =
+                      decoded.family === 'Completed'
+                        ? 'Not Required'
+                        : 'Not Required (0 Critical)';
+                  } else if (decoded.family === 'Completed' || idx < activeIdx) {
+                    state = 'completed';
+                    statusText = 'Completed';
+                  } else if (idx === activeIdx) {
+                    state = 'active';
+                    statusText = `${decoded.family} ${track} ${tier}`;
+                  } else {
+                    state = 'pending';
+                    statusText = 'Pending';
+                  }
+
+                  return {
+                    track,
+                    tier,
+                    label: `${track} ${tier}`,
+                    state,
+                    statusText,
+                    ownerName:
+                      state === 'active'
+                        ? currentOwnerName || holderNames || '—'
+                        : holderNames || '—',
+                    timestamp: matchingLog?.timestamp
+                      ? formatWorkflowTimestamp(matchingLog.timestamp)
+                      : '—',
+                  };
+                });
+
+                return {
+                  track,
+                  decoded,
+                  stages,
+                };
+              };
+
+              const itPipeline = buildTrackStages('IT');
+              const finOpsPipeline = buildTrackStages('FinOps');
+
+              const execAssignments = assignedUsers.map((u: any) => {
+                const { domain, baseRole } = getRoleDetails(u.roleId || u.roleName);
+                const isFinOps = String(domain || '').toLowerCase().includes('fin');
+                const personaMap: Record<string, string> = {
+                  auditor: 'Staff Auditor',
+                  'team-coordinator': 'Team Coordinator',
+                  manager: 'Audit Manager',
+                  director: 'Audit Director',
+                  vp: 'Vice President',
+                  'primary-business-contact': 'Primary Business Contact',
+                };
+                return {
+                  persona: personaMap[baseRole] || u.roleName || 'Audit Team Member',
+                  functionName: isFinOps ? 'FinOps' : domain === 'All' ? 'All' : 'IT',
+                  name: u.displayName || u.name || 'Unassigned',
+                  email: u.email || '',
+                };
+              });
+
+              const detailRows = [...itPipeline.stages, ...finOpsPipeline.stages];
+
+              const renderTrackGraphCard = (
+                pipeline: ReturnType<typeof buildTrackStages>,
+                accentColor: string,
+                IconComp: typeof Cpu
+              ) => (
                 <div
                   style={{
                     backgroundColor: '#FFFFFF',
                     border: '1px solid #E2E8F0',
                     borderRadius: '10px',
-                    padding: '20px',
+                    padding: '18px 20px',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: '16px',
+                    gap: '14px',
                   }}
                 >
                   <div
@@ -1857,6 +1976,8 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
                       justifyContent: 'space-between',
                       borderBottom: '1px solid #F1F5F9',
                       paddingBottom: '10px',
+                      flexWrap: 'wrap',
+                      gap: '8px',
                     }}
                   >
                     <div
@@ -1869,150 +1990,391 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
                         gap: '8px',
                       }}
                     >
-                      <ShieldCheck style={{ width: '16px', height: '16px', color: '#000099' }} />
-                      <span>Executive Summary Clearance Pipeline</span>
+                      <IconComp style={{ width: '16px', height: '16px', color: accentColor }} />
+                      <span>{pipeline.track} Executive Summary Pipeline</span>
                     </div>
                     <span
                       style={{
                         fontSize: '11px',
                         fontWeight: 700,
-                        color: '#000099',
-                        backgroundColor: '#EFF6FF',
+                        color:
+                          pipeline.decoded.family === 'Completed'
+                            ? '#166534'
+                            : pipeline.decoded.family === 'In Progress' ||
+                                pipeline.decoded.family === 'Re-evaluation'
+                              ? '#92400E'
+                              : '#1E40AF',
+                        backgroundColor:
+                          pipeline.decoded.family === 'Completed'
+                            ? '#DCFCE7'
+                            : pipeline.decoded.family === 'In Progress' ||
+                                pipeline.decoded.family === 'Re-evaluation'
+                              ? '#FEF3C7'
+                              : '#EFF6FF',
                         padding: '2px 10px',
                         borderRadius: '999px',
-                        border: '1px solid #BFDBFE',
+                        border: `1px solid ${
+                          pipeline.decoded.family === 'Completed'
+                            ? '#86EFAC'
+                            : pipeline.decoded.family === 'In Progress' ||
+                                pipeline.decoded.family === 'Re-evaluation'
+                              ? '#FDE68A'
+                              : '#BFDBFE'
+                        }`,
                       }}
                     >
-                      Current Queue: {workflowState.queue}
+                      {pipeline.decoded.label}
                     </span>
                   </div>
 
                   <div
                     style={{
                       display: 'flex',
-                      alignItems: 'center',
+                      alignItems: 'stretch',
                       justifyContent: 'space-between',
-                      position: 'relative',
+                      gap: '6px',
+                      overflowX: 'auto',
+                      paddingBottom: '4px',
                     }}
                   >
-                    {execStages.map((stg, i, arr) => {
-                      const isSkipped = stg.statusText === 'Not Required';
-                      const borderColor = isSkipped
-                        ? '#E2E8F0'
-                        : stg.isDone
-                          ? '#16A34A'
-                          : stg.isActive
-                            ? '#000099'
+                    {pipeline.stages.map((stg, idx, arr) => {
+                      const isCompleted = stg.state === 'completed';
+                      const isActive = stg.state === 'active';
+                      const isSkipped = stg.state === 'skipped';
+                      const borderColor = isCompleted
+                        ? '#16A34A'
+                        : isActive
+                          ? '#D97706'
+                          : isSkipped
+                            ? '#E2E8F0'
                             : '#CBD5E1';
-                      const headerBg = isSkipped
-                        ? '#F8FAFC'
-                        : stg.isDone
-                          ? '#F0FDF4'
-                          : stg.isActive
-                            ? '#EFF6FF'
-                            : '#F8FAFC';
+                      const headerBg = isCompleted
+                        ? '#F0FDF4'
+                        : isActive
+                          ? '#FEF3C7'
+                          : '#F8FAFC';
+                      const circleBg = isCompleted
+                        ? '#16A34A'
+                        : isActive
+                          ? '#D97706'
+                          : '#94A3B8';
+                      const statusColor = isCompleted
+                        ? '#166534'
+                        : isActive
+                          ? '#B45309'
+                          : '#64748B';
 
                       return (
-                        <React.Fragment key={stg.title}>
+                        <React.Fragment key={stg.label}>
                           <div
                             style={{
-                              width: '154px',
+                              flex: '1 1 138px',
+                              minWidth: '132px',
                               backgroundColor: '#FFFFFF',
-                              border: `1.5px solid ${borderColor}`,
+                              border: `1.5px ${isSkipped ? 'dashed' : 'solid'} ${borderColor}`,
                               borderRadius: '8px',
                               overflow: 'hidden',
-                              boxShadow: stg.isActive
-                                ? '0 4px 12px rgba(0, 0, 153, 0.1)'
-                                : '0 1px 3px rgba(0, 0, 0, 0.04)',
+                              opacity: isSkipped ? 0.72 : 1,
+                              boxShadow: isActive
+                                ? '0 3px 10px rgba(217, 119, 6, 0.14)'
+                                : '0 1px 2px rgba(0, 0, 0, 0.03)',
                             }}
                           >
                             <div
                               style={{
-                                padding: '10px 12px',
+                                padding: '8px 10px',
                                 backgroundColor: headerBg,
                                 borderBottom: '1px solid #E2E8F0',
                                 display: 'flex',
                                 alignItems: 'center',
-                                justifyContent: 'space-between',
+                                gap: '6px',
                               }}
                             >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                <span
-                                  style={{
-                                    width: '20px',
-                                    height: '20px',
-                                    borderRadius: '50%',
-                                    backgroundColor: stg.isDone
-                                      ? '#16A34A'
-                                      : stg.isActive
-                                        ? '#000099'
-                                        : '#94A3B8',
-                                    color: '#FFFFFF',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    fontSize: '10.5px',
-                                    fontWeight: 700,
-                                  }}
-                                >
-                                  {stg.isDone ? (
-                                    <CheckCircle2 style={{ width: '12px', height: '12px' }} />
-                                  ) : stg.isActive ? (
-                                    <Clock style={{ width: '12px', height: '12px' }} />
-                                  ) : (
-                                    stg.step
-                                  )}
-                                </span>
-                                <span style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A' }}>
-                                  {stg.title}
-                                </span>
-                              </div>
+                              <span
+                                style={{
+                                  width: '18px',
+                                  height: '18px',
+                                  borderRadius: '50%',
+                                  backgroundColor: circleBg,
+                                  color: '#FFFFFF',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  fontSize: '10px',
+                                  fontWeight: 700,
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {isCompleted ? (
+                                  <CheckCircle2 style={{ width: '11px', height: '11px' }} />
+                                ) : isActive ? (
+                                  <Clock style={{ width: '11px', height: '11px' }} />
+                                ) : (
+                                  idx + 1
+                                )}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: '11.5px',
+                                  fontWeight: 700,
+                                  color: '#0F172A',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {stg.label}
+                              </span>
                             </div>
-
-                            <div
-                              style={{
-                                padding: '8px 12px',
-                                fontSize: '11.5px',
-                                fontWeight: 600,
-                                color: isSkipped ? '#64748B' : stg.isDone ? '#087D0D' : stg.isActive ? '#000099' : '#64748B',
-                              }}
-                            >
-                              {stg.statusText}
+                            <div style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                              <span style={{ fontSize: '11px', fontWeight: 700, color: statusColor }}>
+                                {stg.statusText}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: '10.5px',
+                                  color: '#64748B',
+                                  whiteSpace: 'nowrap',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                }}
+                                title={stg.ownerName}
+                              >
+                                {stg.ownerName}
+                              </span>
                             </div>
                           </div>
 
-                          {i < arr.length - 1 && (
+                          {idx < arr.length - 1 && (
                             <div
                               style={{
-                                flex: 1,
                                 display: 'flex',
                                 alignItems: 'center',
-                                justifyContent: 'center',
-                                color: stg.isDone ? '#16A34A' : '#CBD5E1',
-                                minWidth: '16px',
+                                color: isCompleted ? '#16A34A' : '#CBD5E1',
+                                flexShrink: 0,
                               }}
                             >
-                              <div
-                                style={{
-                                  height: '2px',
-                                  flex: 1,
-                                  backgroundColor: stg.isDone ? '#16A34A' : '#CBD5E1',
-                                }}
-                              />
-                              <ArrowRight
-                                style={{
-                                  width: '14px',
-                                  height: '14px',
-                                  marginLeft: '-4px',
-                                  flexShrink: 0,
-                                }}
-                              />
+                              <ArrowRight style={{ width: '14px', height: '14px' }} />
                             </div>
                           )}
                         </React.Fragment>
                       );
                     })}
                   </div>
+                </div>
+              );
+
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  <div style={{ margin: '-20px -24px 0 -24px', padding: '0 24px', backgroundColor: '#FFFFFF', borderBottom: '1px solid #E2E8F0' }}>
+                    <SharedTabs
+                      items={[
+                        { id: 'graph', label: 'Workflow Graph' },
+                        { id: 'details', label: 'Workflow Details' },
+                        { id: 'assignments', label: 'Assignments', count: execAssignments.length },
+                      ]}
+                      value={activeIssueTab}
+                      onChange={(val) => setActiveIssueTab(val)}
+                      variant="primary"
+                      size="small"
+                      marginBottom="0px"
+                    />
+                  </div>
+
+                  {isLoadingLogs && (
+                    <div style={{ fontSize: '11.5px', color: '#64748B', fontStyle: 'italic' }}>
+                      Syncing dual-track status &amp; transition history from Dataverse...
+                    </div>
+                  )}
+
+                  {activeIssueTab === 'graph' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                      {renderTrackGraphCard(itPipeline, '#000099', Cpu)}
+                      {renderTrackGraphCard(finOpsPipeline, '#087D0D', TrendingUp)}
+                    </div>
+                  )}
+
+                  {activeIssueTab === 'details' && (
+                    <div
+                      style={{
+                        backgroundColor: '#FFFFFF',
+                        border: '1px solid #E2E8F0',
+                        borderRadius: '8px',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <table
+                        style={{
+                          width: '100%',
+                          borderCollapse: 'collapse',
+                          fontSize: '12px',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <thead>
+                          <tr
+                            style={{
+                              backgroundColor: '#F8FAFC',
+                              borderBottom: '1px solid #E2E8F0',
+                              color: '#334155',
+                            }}
+                          >
+                            <th style={{ padding: '10px 14px', fontWeight: 700 }}>Function</th>
+                            <th style={{ padding: '10px 14px', fontWeight: 700 }}>Stage</th>
+                            <th style={{ padding: '10px 14px', fontWeight: 700 }}>Status</th>
+                            <th style={{ padding: '10px 14px', fontWeight: 700 }}>Owner(s)</th>
+                            <th style={{ padding: '10px 14px', fontWeight: 700 }}>Timestamp</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {detailRows.map((row, idx) => (
+                            <tr
+                              key={`${row.track}-${row.tier}`}
+                              style={{
+                                borderBottom:
+                                  idx < detailRows.length - 1 ? '1px solid #F1F5F9' : 'none',
+                              }}
+                            >
+                              <td style={{ padding: '10px 14px' }}>
+                                <span
+                                  style={{
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    padding: '2px 8px',
+                                    borderRadius: '4px',
+                                    backgroundColor: row.track === 'IT' ? '#EFF6FF' : '#F0FDF4',
+                                    color: row.track === 'IT' ? '#000099' : '#087D0D',
+                                  }}
+                                >
+                                  {row.track}
+                                </span>
+                              </td>
+                              <td style={{ padding: '10px 14px', fontWeight: 600, color: '#0F172A' }}>
+                                {row.label}
+                              </td>
+                              <td style={{ padding: '10px 14px' }}>
+                                <span
+                                  style={{
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    padding: '2px 8px',
+                                    borderRadius: '4px',
+                                    backgroundColor:
+                                      row.state === 'completed'
+                                        ? '#DCFCE7'
+                                        : row.state === 'active'
+                                          ? '#FEF3C7'
+                                          : '#F1F5F9',
+                                    color:
+                                      row.state === 'completed'
+                                        ? '#166534'
+                                        : row.state === 'active'
+                                          ? '#B45309'
+                                          : '#64748B',
+                                  }}
+                                >
+                                  {row.statusText}
+                                </span>
+                              </td>
+                              <td style={{ padding: '10px 14px', color: '#334155' }}>
+                                {row.ownerName}
+                              </td>
+                              <td style={{ padding: '10px 14px', color: '#64748B' }}>
+                                {row.timestamp}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {activeIssueTab === 'assignments' && (
+                    <div
+                      style={{
+                        backgroundColor: '#FFFFFF',
+                        border: '1px solid #E2E8F0',
+                        borderRadius: '8px',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <table
+                        style={{
+                          width: '100%',
+                          borderCollapse: 'collapse',
+                          fontSize: '12.5px',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <thead>
+                          <tr
+                            style={{
+                              backgroundColor: '#F8FAFC',
+                              borderBottom: '1px solid #E2E8F0',
+                              color: '#334155',
+                            }}
+                          >
+                            <th style={{ padding: '10px 16px', fontWeight: 700 }}>Persona</th>
+                            <th style={{ padding: '10px 16px', fontWeight: 700 }}>Function</th>
+                            <th style={{ padding: '10px 16px', fontWeight: 700 }}>Assigned User</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {execAssignments.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={3}
+                                style={{ padding: '20px 16px', textAlign: 'center', color: '#64748B' }}
+                              >
+                                No users assigned to this engagement in Security Assignments.
+                              </td>
+                            </tr>
+                          ) : (
+                            execAssignments.map((item, idx) => {
+                              const isITRow = item.functionName.toLowerCase() === 'it';
+                              return (
+                                <tr
+                                  key={`${item.persona}-${item.name}-${idx}`}
+                                  style={{
+                                    borderBottom:
+                                      idx < execAssignments.length - 1 ? '1px solid #F1F5F9' : 'none',
+                                  }}
+                                >
+                                  <td style={{ padding: '11px 16px', fontWeight: 600, color: '#0F172A' }}>
+                                    {item.persona}
+                                  </td>
+                                  <td style={{ padding: '11px 16px' }}>
+                                    <span
+                                      style={{
+                                        fontSize: '11px',
+                                        fontWeight: 700,
+                                        padding: '2px 8px',
+                                        borderRadius: '4px',
+                                        backgroundColor: isITRow ? '#EFF6FF' : '#F0FDF4',
+                                        color: isITRow ? '#000099' : '#087D0D',
+                                      }}
+                                    >
+                                      {item.functionName}
+                                    </span>
+                                  </td>
+                                  <td style={{ padding: '11px 16px' }}>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
+                                      <span style={{ fontWeight: 600, color: '#1E293B' }}>
+                                        {item.name}
+                                      </span>
+                                      {item.email && (
+                                        <span style={{ fontSize: '11.5px', color: '#64748B' }}>
+                                          {item.email}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               );
             })()

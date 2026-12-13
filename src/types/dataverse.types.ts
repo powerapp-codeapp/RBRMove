@@ -259,8 +259,12 @@ export interface AuditTrailLog {
   fieldChanged?: string;
   logType?: number;
   logSubType?: number;
+  functionType?: number;
   moduleName?: string;
   engagementId?: string;
+  engagementName?: string;
+  orderByExecutiveReport?: number;
+  orderByEngagement?: number;
   previousState: string | null;
   newState: string | null;
   performedByUserId: string;
@@ -278,4 +282,187 @@ export interface IssueOwner {
   ownerName?: string;
   ownerEmail: string;
   avatar?: string;
+}
+
+// ==============================================================================
+// Executive Summary Domain & Dataverse Models (iar_executivereportses ecosystem)
+// ==============================================================================
+
+export type ExecutiveTrack = 'IT' | 'FinOps';
+
+export type ExecutivePersonaTier = 'Staff' | 'TC' | 'Manager' | 'Director' | 'VP';
+
+export type ExecutiveWorkflowStateFamily = 'Pending' | 'In Progress' | 'Re-evaluation' | 'Completed';
+
+export type ExecutiveTrackStatusCode =
+  | 1 | 2 | 3 | 4 | 5
+  | 6 | 7 | 8 | 9 | 10
+  | 11 | 12 | 13 | 14 | 15
+  | 16;
+
+export type ExecutiveOverallStatusCode = 1 | 2 | 3; // 1: Not Started, 2: In Progress, 3: Completed
+
+export type ExecutiveTeammateStatusCode = 1 | 2 | 3; // 1: Failed, 2: Success (Pushed to Teammate), 3: Pending
+
+export type ExecutiveCommentFieldCode = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
+
+export type ExecutiveAiFieldChoiceCode =
+  | 822500003 // Process Area
+  | 822500005 // Objective
+  | 822500006 // Background
+  | 822500007 // Audit Insights
+  | 822500008 // IT Issue Major
+  | 822500009 // IT Issue Critical
+  | 822500010 // Fin Issue Major
+  | 822500011; // Fin Issue Critical
+
+export interface ExecutiveIssueBundleItem {
+  id?: string;
+  header: string;
+  description: string;
+}
+
+export interface ExecutiveProcessBreakdownItem {
+  id?: string;
+  name: string;
+  critical: number;
+  major: number;
+  minor: number;
+}
+
+export interface ExecutiveBaselineIssueSnapshot {
+  issueId: string;
+  issue_header: string;
+  issue: string;
+  criticality: string;
+  function: 'it' | 'finance';
+  process_area: string;
+}
+
+export interface ExecutiveAiRequestIssueField {
+  issue: string;
+  criticality: string;
+  function: 'it' | 'finance';
+  process_area: string;
+  issue_header: string;
+}
+
+export interface ExecutiveAiPayloadShape {
+  scope_summary: {
+    objective: string;
+    background: string;
+    audit_insights: string;
+    process: Array<{
+      name: string;
+      findings: {
+        critical: number;
+        major: number;
+        minor: number;
+      };
+    }>;
+  };
+  critical_major_issues: {
+    it: {
+      critical_issues: Array<{ header: string; description: string }>;
+      major_issues: Array<{ header: string; description: string }>;
+    };
+    finance: {
+      critical_issues: Array<{ header: string; description: string }>;
+      major_issues: Array<{ header: string; description: string }>;
+    };
+  };
+}
+
+export interface ExecutiveIssueEligibilityItem {
+  issue: Issue;
+  issueId: string;
+  title: string;
+  descriptionPlain: string;
+  criticality: string;
+  processArea: string;
+  track: ExecutiveTrack;
+  isEligible: boolean;
+  missingFields: string[];
+  changeType?: 'added' | 'modified' | 'unchanged';
+}
+
+export interface ExecutivePreFlightAnalysis {
+  hasAnyAssignments: boolean;
+  hasItAssignments: boolean;
+  hasFinOpsAssignments: boolean;
+  isZeroIssueAudit: boolean;
+  isFirstGeneration: boolean;
+  requiresRegeneration: boolean;
+  eligibleIssues: ExecutiveIssueEligibilityItem[];
+  ineligibleIssues: ExecutiveIssueEligibilityItem[];
+  addedCount: number;
+  modifiedCount: number;
+  removedCount: number;
+}
+
+export interface ExecutiveComment {
+  commentId: string;
+  executiveCommentId: string;
+  executiveReportId: string;
+  engagementId: string;
+  fieldCode: ExecutiveCommentFieldCode;
+  fieldLabel: string;
+  content: string;
+  authorId: string;
+  authorName: string;
+  taggedUserId?: string | null;
+  taggedUserName?: string | null;
+  isResolved: boolean;
+  resolvedById?: string | null;
+  resolvedByName?: string | null;
+  resolvedAt?: string | null;
+  createdAt: string;
+}
+
+export interface ExecutiveSummaryRecord {
+  id: string; // iar_executivereportsid (GUID)
+  executiveReportId: string; // iar_executivereportid
+  engagementId: string;
+  engagementName?: string;
+  // Fields a - l
+  assessmentPeriod: string;
+  entitySector: string;
+  entityLocation: string;
+  metric: string;
+  objective: string;
+  processBreakdown: ExecutiveProcessBreakdownItem[];
+  background: string;
+  criticalIssuesIT: ExecutiveIssueBundleItem[];
+  majorIssuesIT: ExecutiveIssueBundleItem[];
+  criticalIssuesFinOps: ExecutiveIssueBundleItem[];
+  majorIssuesFinOps: ExecutiveIssueBundleItem[];
+  auditInsights: string;
+  // Dual-track & lifecycle status
+  execStatusCode: ExecutiveOverallStatusCode;
+  execStatusLabel: string;
+  itWorkflowStatusCode?: ExecutiveTrackStatusCode | null;
+  itWorkflowStatusLabel?: string;
+  itCurrentOwnerId?: string;
+  itCurrentOwnerName?: string;
+  finOpsWorkflowStatusCode?: ExecutiveTrackStatusCode | null;
+  finOpsWorkflowStatusLabel?: string;
+  finOpsCurrentOwnerId?: string;
+  finOpsCurrentOwnerName?: string;
+  // Concurrency Lock
+  isLocked: boolean;
+  lockedByUserId?: string;
+  lockedByName?: string;
+  lockedDateTime?: string | null;
+  // AI Regeneration & TeamMate Seal
+  issuesUpdateFlag: boolean;
+  regenerationIssuesBaseline: ExecutiveBaselineIssueSnapshot[];
+  latestAiResponse: ExecutiveAiPayloadShape | null;
+  teammateStatusCode: ExecutiveTeammateStatusCode;
+  teammateStatusLabel: string;
+  isPushedToTeamMate: boolean;
+  tmProcessedById?: string;
+  tmProcessedByName?: string;
+  tmProcessedOn?: string | null;
+  modifiedOn?: string;
+  createdOn?: string;
 }

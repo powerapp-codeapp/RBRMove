@@ -36,7 +36,7 @@ export interface AuditReportHeaderToolbarProps {
   onSignOffAuditReport: () => Promise<boolean | void> | boolean | void;
   onOpenSignOffRemarks: () => void;
   hasSelectedIssue?: boolean;
-  onDownloadReport: () => void;
+  onDownloadReport: (format: 'pdf' | 'docx') => void;
   onOpenExecutiveReport: () => void;
   onOpenWorkflowModal: () => void;
   onOpenAuditTrailLogs: () => void;
@@ -193,18 +193,33 @@ export const AuditReportHeaderToolbar: React.FC<AuditReportHeaderToolbarProps> =
           <SharedSelectButton
             label="Report Actions"
             size="small"
-            menuWidth={230}
+            menuWidth={260}
             title="Audit Report Actions"
             items={[
               {
-                key: 'download-report',
-                label: hasSelectedIssue ? 'Download Issue' : 'Download Report',
+                key: 'download-pdf',
+                label: hasSelectedIssue ? 'Download Issue (PDF)' : 'Download Report (PDF)',
                 title: hasSelectedIssue
                   ? 'Download PDF for the currently selected issue'
                   : 'Download PDF containing all active issues in the Audit Report',
-                icon: <Download style={{ width: '14px', height: '14px', color: '#000099' }} />,
-                onClick: onDownloadReport,
+                icon: <Download style={{ width: '14px', height: '14px', color: '#eb1700' }} />,
+                onClick: () => onDownloadReport('pdf'),
               },
+              ...(allCompleted
+                ? [
+                    {
+                      key: 'download-docx',
+                      label: hasSelectedIssue
+                        ? 'Download Issue (Word .docx)'
+                        : 'Download Report (Word .docx)',
+                      title: hasSelectedIssue
+                        ? 'Download Word (.docx) for the currently selected issue'
+                        : 'Download Word (.docx) containing all active issues in the Audit Report',
+                      icon: <Download style={{ width: '14px', height: '14px', color: '#000099' }} />,
+                      onClick: () => onDownloadReport('docx'),
+                    },
+                  ]
+                : []),
               {
                 key: 'executive-report',
                 label: 'Executive Report',

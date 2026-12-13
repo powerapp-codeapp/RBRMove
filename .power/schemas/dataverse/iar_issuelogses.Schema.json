@@ -116,10 +116,10 @@
           "type": "string",
           "title": "From Data",
           "x-ms-dataverse-attribute": "iar_fromdata",
-          "x-ms-dataverse-type": "StringType",
+          "x-ms-dataverse-type": "MemoType",
           "x-ms-schema-name": "iar_FromData",
           "required": true,
-          "maxLength": 4000
+          "maxLength": 100000
         },
         "iar_functiontype": {
           "type": "string",
@@ -161,8 +161,7 @@
           "x-ms-schema-name": "iar_IssueID",
           "x-ms-dataverse-navigation-properties": [
             "iar_IssueID"
-          ],
-          "required": true
+          ]
         },
         "iar_issueidname": {
           "type": "string",
@@ -250,7 +249,14 @@
             "AI Field",
             "Normal Field",
             "Created",
-            "Business Response"
+            "Business Response",
+            "Pull Summary",
+            "Sign Off",
+            "Mark Completed for Both Functions",
+            "Push to TeamMate",
+            "Exec Summary Regenerated",
+            "Save",
+            "Auto-Unlock"
           ],
           "x-ms-enum-values": [
             1,
@@ -262,9 +268,23 @@
             7,
             8,
             9,
-            10
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17
           ],
           "Color": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
             null,
             null,
             null,
@@ -394,10 +414,10 @@
           "type": "string",
           "title": "To Data",
           "x-ms-dataverse-attribute": "iar_todata",
-          "x-ms-dataverse-type": "StringType",
+          "x-ms-dataverse-type": "MemoType",
           "x-ms-schema-name": "iar_ToData",
           "required": true,
-          "maxLength": 4000
+          "maxLength": 100000
         },
         "iar_workflowremarks": {
           "type": "string",
@@ -670,7 +690,6 @@
         "iar_engagementid",
         "iar_fieldreference",
         "iar_fromdata",
-        "iar_issueid",
         "iar_issuelogid",
         "iar_issuelogsid",
         "iar_loggedby",
