@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { Issue } from '../../../types/dataverse.types';
 import { PanelLeftOpen } from 'lucide-react';
 import { IssueNavCard } from '../../../components/shared';
@@ -38,6 +38,10 @@ export const FindingNavigator: React.FC<FindingNavigatorProps> = ({
   onToggleCollapse,
 }) => {
   const [filterDomain, setFilterDomain] = useState<'all' | 'IT' | 'FinOps'>('all');
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const cardRefsMap = useRef<Map<string, HTMLDivElement>>(new Map());
+  const lastScrolledKeyRef = useRef<string | null>(null);
+  const hasPerformedInitialScrollRef = useRef<boolean>(false);
 
   const itCount = issues.filter(isITIssue).length;
   const finOpsCount = issues.length - itCount;
@@ -83,6 +87,55 @@ export const FindingNavigator: React.FC<FindingNavigatorProps> = ({
     });
     return { canEdit: !res.isReadOnly, reason: res.reason };
   };
+
+  // Scroll Pane 1 list container to bring the highlighted/selected issue card into view
+  // (e.g. when navigating from Audit Queue Edit in My Action Audits or All Associated).
+  useEffect(() => {
+    if (isCollapsed) {
+      lastScrolledKeyRef.current = null;
+      return;
+    }
+    if (!selectedIssueId) {
+      lastScrolledKeyRef.current = null;
+      return;
+    }
+
+    const selectionKey = `${selectedIssueId}::${filterDomain}`;
+    if (lastScrolledKeyRef.current === selectionKey) {
+      return;
+    }
+
+    const rafId = window.requestAnimationFrame(() => {
+      const container = listContainerRef.current;
+      const cardEl = cardRefsMap.current.get(selectedIssueId);
+      if (!container || !cardEl) return;
+
+      lastScrolledKeyRef.current = selectionKey;
+
+      const containerRect = container.getBoundingClientRect();
+      const cardRect = cardEl.getBoundingClientRect();
+      const isComfortablyVisible =
+        cardRect.top >= containerRect.top + 4 &&
+        cardRect.bottom <= containerRect.bottom - 4;
+
+      if (!isComfortablyVisible) {
+        const targetTop =
+          container.scrollTop +
+          (cardRect.top - containerRect.top) -
+          container.clientHeight / 2 +
+          cardRect.height / 2;
+        container.scrollTo({
+          top: Math.max(0, targetTop),
+          behavior: hasPerformedInitialScrollRef.current ? 'smooth' : 'auto',
+        });
+      }
+      hasPerformedInitialScrollRef.current = true;
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [selectedIssueId, filteredIssues, filterDomain, isCollapsed]);
 
   // If collapsed, render 36px rail
   if (isCollapsed) {
@@ -175,6 +228,7 @@ export const FindingNavigator: React.FC<FindingNavigatorProps> = ({
 
       {/* Cards List */}
       <div
+        ref={listContainerRef}
         className="slim-light-scrollbar"
         style={{
           flex: 1,
@@ -207,6 +261,13 @@ export const FindingNavigator: React.FC<FindingNavigatorProps> = ({
             return (
               <IssueNavCard
                 key={item.id}
+                cardRef={(el) => {
+                  if (el) {
+                    cardRefsMap.current.set(item.id, el);
+                  } else {
+                    cardRefsMap.current.delete(item.id);
+                  }
+                }}
                 issue={item}
                 index={filteredIdx}
                 isSelected={selectedIssueId === item.id}

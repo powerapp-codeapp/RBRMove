@@ -19,6 +19,8 @@ import { SharedSelectButton } from '../../../../components/shared/buttons/Shared
 import { WorkflowSubmitButton } from '../WorkflowSubmitButton';
 import { stripHtmlToText } from '../../../../utils/richTextUtils';
 import {
+  getIssueMandatoryAiFields,
+  getIssueRemediationDatesValidation,
   isTbdRating,
   isValidSubmissionRating,
   TBD_RATING_SUBMISSION_ERROR,
@@ -33,15 +35,6 @@ export const SECTION_TAB_OPTIONS: ListBoxFilterOption<SectionTab>[] = [
   { value: 'taxonomies', label: 'Taxonomies & Classifications' },
   { value: 'biz', label: 'Business Response' },
 ];
-
-export const getCriticalityColor = (crit?: string) => {
-  const c = (crit || '').toLowerCase();
-  if (c === 'critical') return '#DC2626';
-  if (c === 'major') return '#EA580C';
-  if (c === 'moderate') return '#D97706';
-  if (c === 'minor') return '#16A34A';
-  return '#334155';
-};
 
 interface WorkpaperHeaderToolbarProps {
   issue: Issue;
@@ -306,7 +299,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
         </div>
       )}
 
-      {/* Heading Row: Collapse Button, Criticality Dot, Issue Title */}
+      {/* Heading Row: Collapse Button & Issue Title */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', minWidth: 0 }}>
         {onToggleCollapse && (
           <button
@@ -341,19 +334,6 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
             <PanelLeftClose style={{ width: '16px', height: '16px' }} />
           </button>
         )}
-
-        {/* Criticality indicator circle */}
-        <span
-          title={`${issue.criticality || 'Normal'} Severity`}
-          style={{
-            width: '8.5px',
-            height: '8.5px',
-            borderRadius: '50%',
-            backgroundColor: getCriticalityColor(issue.criticality),
-            flexShrink: 0,
-            display: 'inline-block',
-          }}
-        />
 
         <span
           className="type-studio-title"
@@ -474,6 +454,10 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
               const isPendingTC = (statusNorm.includes('tc') || statusNorm.includes('coordinator')) && !statusNorm.includes('manager');
               const isPendingManager = (statusNorm.includes('manager') || statusNorm.includes('mgr')) && !statusNorm.includes('completed') && !statusNorm.includes('waiting');
               const isPendingBusiness = statusNorm.includes('business');
+              const aiValidation = getIssueMandatoryAiFields(issue);
+              const missingAiLabels = aiValidation.missingFields.map((f) => f.label).join(', ');
+              const dateValidation = getIssueRemediationDatesValidation(issue);
+              const dateErrSuffix = !dateValidation.isValid && dateValidation.errorMessage ? ` ${dateValidation.errorMessage}` : '';
 
               // Cross-function restriction: Peers can edit and save, but cannot submit
               if (isCrossFunction) {
@@ -506,10 +490,6 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                   issue.accountableContact ||
                   issue.businessContactName
                 );
-                const hasComplianceObserver = Boolean(
-                  issue.complianceObserverId ||
-                  issue.complianceObserverName
-                );
                 const hasAgreedRemediationDate = Boolean(
                   issue.agreedRemediationDate ||
                   issue.initialAgreedRemediationDate ||
@@ -520,15 +500,30 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
 
                 // If Business Response NOT yet provided -> Manager's action is "Submit to Business" (Gate 2)
                 if (!hasBusinessResponse) {
-                  const canSubmitToBusiness =
-                    hasPrimaryBusinessOwner && hasComplianceObserver && hasAgreedRemediationDate;
+                  const hasBizContactFields =
+                    hasPrimaryBusinessOwner && hasAgreedRemediationDate;
+                  const canSubmitToBusiness = aiValidation.isValid && hasBizContactFields && dateValidation.isValid;
+                  const missingBizParts: string[] = [];
+                  if (!aiValidation.isValid) {
+                    missingBizParts.push(`Mandatory AI fields (${missingAiLabels})`);
+                  }
+                  if (!hasBizContactFields) {
+                    missingBizParts.push('Accountable Contact and Agreed Remediation Date');
+                  }
+                  const bizTooltipParts: string[] = [];
+                  if (missingBizParts.length > 0) {
+                    bizTooltipParts.push(`${missingBizParts.join(' and ')} must be populated before submitting to Business.`);
+                  }
+                  if (!dateValidation.isValid && dateValidation.errorMessage) {
+                    bizTooltipParts.push(dateValidation.errorMessage);
+                  }
                   return (
                     <WorkflowSubmitButton
                       label="Submit to Business"
                       disabled={!canSubmitToBusiness}
                       title={
                         !canSubmitToBusiness
-                          ? 'Accountable Contact, Compliance Observer, and Agreed Remediation Date must be populated before submitting to Business.'
+                          ? bizTooltipParts.join(' ')
                           : 'Submit finding to Business Contact for management response'
                       }
                       onClickDirect={() => onAdvanceWorkflow('Pending Business Manager')}
@@ -546,22 +541,26 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
 
                 // If Business Response IS provided (direct or on-behalf) -> Manager's action is "Submit Issue" (Gate 3)
                 const hasOtherGate3Fields =
+                  aiValidation.isValid &&
                   hasPrimaryBusinessOwner &&
-                  hasComplianceObserver &&
                   hasAgreedRemediationDate &&
                   hasBusinessResponse;
-                const canSubmitToDirector = hasOtherGate3Fields && hasCriticality;
+                const canSubmitToDirector = hasOtherGate3Fields && hasCriticality && dateValidation.isValid;
                 return (
                   <WorkflowSubmitButton
                     label="Submit Issue"
                     disabled={!canSubmitToDirector}
                     title={
                       !canSubmitToDirector
-                        ? isCriticalityTbd && hasOtherGate3Fields
-                          ? TBD_RATING_SUBMISSION_ERROR
-                          : isCriticalityTbd
-                            ? `${TBD_RATING_SUBMISSION_ERROR} Also ensure Accountable Contact, Compliance Observer, Agreed Remediation Date, and Business Management Response are filled.`
-                            : 'Rating, Accountable Contact, Compliance Observer, Agreed Remediation Date, and Business Management Response are mandatory before submitting to Director.'
+                        ? !dateValidation.isValid && hasOtherGate3Fields && hasCriticality
+                          ? dateValidation.errorMessage || 'Remediation dates cannot be in the past.'
+                          : isCriticalityTbd && hasOtherGate3Fields
+                            ? `${TBD_RATING_SUBMISSION_ERROR}${dateErrSuffix}`
+                            : !aiValidation.isValid
+                              ? `Mandatory AI fields (${missingAiLabels}), Rating, Accountable Contact, Agreed Remediation Date, and Business Management Response are required before submitting to Director.${dateErrSuffix}`
+                              : isCriticalityTbd
+                                ? `${TBD_RATING_SUBMISSION_ERROR} Also ensure Accountable Contact, Agreed Remediation Date, and Business Management Response are filled.${dateErrSuffix}`
+                                : `Rating, Accountable Contact, Agreed Remediation Date, and Business Management Response are mandatory before submitting to Director.${dateErrSuffix}`
                         : 'Submit cleared finding for Manager Review Completion & Director clearance'
                     }
                     onClickDirect={() => onAdvanceWorkflow('Ready for Director Submission' as any)}
@@ -579,9 +578,18 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
 
               // TC Tier Evaluation
               if (userTier === 2 || (userTier === 99 && isPendingTC)) {
+                const canSubmitTc = aiValidation.isValid && dateValidation.isValid;
                 return (
                   <WorkflowSubmitButton
                     label="Submit to Manager"
+                    disabled={!canSubmitTc}
+                    title={
+                      !canSubmitTc
+                        ? !aiValidation.isValid
+                          ? `All 5 AI fields are mandatory before submitting (${missingAiLabels}).${dateErrSuffix}`
+                          : dateValidation.errorMessage || 'Remediation dates cannot be in the past.'
+                        : 'Submit finding to Audit Manager'
+                    }
                     onClickDirect={() => onAdvanceWorkflow('Pending Manager')}
                     onOpenRemarks={() =>
                       onOpenRemarksModal({
@@ -597,9 +605,18 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
 
               // Staff Tier Evaluation
               if (userTier === 1 || (userTier === 99 && isPendingStaff)) {
+                const canSubmitStaff = aiValidation.isValid && dateValidation.isValid;
                 return (
                   <WorkflowSubmitButton
                     label="Submit to TC"
+                    disabled={!canSubmitStaff}
+                    title={
+                      !canSubmitStaff
+                        ? !aiValidation.isValid
+                          ? `All 5 AI fields are mandatory before submitting (${missingAiLabels}).${dateErrSuffix}`
+                          : dateValidation.errorMessage || 'Remediation dates cannot be in the past.'
+                        : 'Submit finding to Team Coordinator'
+                    }
                     onClickDirect={() => onAdvanceWorkflow('Pending TC')}
                     onOpenRemarks={() =>
                       onOpenRemarksModal({

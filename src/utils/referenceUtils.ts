@@ -108,7 +108,20 @@ export function parseReferenceItems(value?: string | FrameworkReferenceItem[] | 
   if (typeof value === 'object') return normalizeRawReferenceEntries([value]);
 
   const strVal = String(value).trim();
-  if (!strVal || strVal === '[]' || strVal === '{}') return [];
+  const lowerVal = strVal.toLowerCase();
+  if (
+    !strVal ||
+    strVal === '[]' ||
+    strVal === '{}' ||
+    lowerVal === 'null' ||
+    lowerVal === 'undefined' ||
+    lowerVal === 'none' ||
+    lowerVal === 'n/a' ||
+    lowerVal === 'na' ||
+    lowerVal === '-'
+  ) {
+    return [];
+  }
 
   try {
     const parsed = JSON.parse(strVal);

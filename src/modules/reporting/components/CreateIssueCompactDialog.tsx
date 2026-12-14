@@ -15,6 +15,7 @@ import {
   IssueAdditionalFieldsSection,
   type IssueAdditionalFieldsState,
 } from './IssueAdditionalFieldsSection';
+import { validateAiIssueBaseInputs } from '../utils/workflowValidation';
 
 export interface TestProcedureOption {
   value: string;
@@ -65,6 +66,7 @@ export const CreateIssueCompactDialog: React.FC<CreateIssueCompactDialogProps> =
   return (
     <Dialog
       open={open}
+      disableEnforceFocus
       onClose={(_event, reason) => {
         if (reason === 'backdropClick' || reason === 'escapeKeyDown') return;
       }}
@@ -349,7 +351,15 @@ export const CreateIssueCompactDialog: React.FC<CreateIssueCompactDialogProps> =
               variant="primary"
               startIcon={<Sparkles size={15} />}
               onClick={onGenerateAi}
-              disabled={!originalIssue.trim() || !testProcedure || isAiLoading}
+              disabled={
+                isAiLoading ||
+                !validateAiIssueBaseInputs({
+                  testProcedure,
+                  functionValue: selectedFunction,
+                  originalIssue,
+                  validTestProcedureValues: testProcedureOptions.map((o) => o.value),
+                }).isValid
+              }
             >
               Generate with AI
             </SharedButton>

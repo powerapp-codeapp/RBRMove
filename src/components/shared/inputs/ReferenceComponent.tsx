@@ -192,7 +192,7 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
       const newItem: FrameworkReferenceItem = {
         no: items.length + 1,
         framework_name: formFramework.trim(),
-        violated_section_clause: formSection.trim() || 'General Requirements',
+        violated_section_clause: formSection.trim(),
         reason: formReason.trim(),
         references: {
           filename: formFramework.trim(),
@@ -205,7 +205,7 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
           return {
             ...it,
             framework_name: formFramework.trim(),
-            violated_section_clause: formSection.trim() || 'General Requirements',
+            violated_section_clause: formSection.trim(),
             reason: formReason.trim(),
             references: {
               ...(it.references || {}),
@@ -431,11 +431,13 @@ export const ReferenceComponent: React.FC<ReferenceComponentProps> = ({
                     {item.framework_name}
                   </button>
 
-                  {/* Section / Clause (Min font weight) */}
-                  <span style={{ fontWeight: 300, color: '#64748B' }}>
-                    {' : '}
-                    {item.violated_section_clause || 'General Requirements'}
-                  </span>
+                  {/* Section / Clause (Min font weight, only when present) */}
+                  {item.violated_section_clause?.trim() && (
+                    <span style={{ fontWeight: 300, color: '#64748B' }}>
+                      {' : '}
+                      {item.violated_section_clause.trim()}
+                    </span>
+                  )}
 
                   {/* Reason (Regular font weight) */}
                   {item.reason && (

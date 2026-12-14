@@ -39,6 +39,8 @@ import {
   downloadAuditReportPdf,
 } from '../utils/auditReportPdfGenerator';
 import {
+  getIssueMandatoryAiFields,
+  getIssueRemediationDatesValidation,
   isTbdRating,
   isValidSubmissionRating,
   TBD_RATING_SUBMISSION_ERROR,
@@ -599,11 +601,6 @@ export const AuditReportStudioView: React.FC = () => {
         };
       }
 
-      // Staffed Global Administrators, VPs, and Heads have full cross-domain authority
-      if (effectiveIsAdmin) {
-        return { canEdit: true, reason: null };
-      }
-
       const roleDetails = getRoleDetails(currentRole);
       if (roleDetails.baseRole === 'vp' || roleDetails.domain === 'General') {
         return { canEdit: true, reason: null };
@@ -642,7 +639,7 @@ export const AuditReportStudioView: React.FC = () => {
           : null,
       };
     },
-    [currentRole, effectiveIsAdmin, isSealedByTeamMate, isUnassignedAdmin]
+    [currentRole, isSealedByTeamMate, isUnassignedAdmin]
   );
 
   const { canEdit, isCrossFunction, reason: editRestrictionReason } = checkIssueEditability(selectedIssue);
@@ -667,6 +664,14 @@ export const AuditReportStudioView: React.FC = () => {
       target: { issue: Issue; engId?: string },
       options: { includeStatus?: boolean; throwOnError?: boolean } = {}
     ) => {
+      const dateValidation = getIssueRemediationDatesValidation(target.issue);
+      if (!dateValidation.isValid && dateValidation.errorMessage) {
+        if (options.throwOnError) {
+          throw new Error(dateValidation.errorMessage);
+        }
+        return;
+      }
+
       const normKey = getNormIssueKey(target.issue.id);
       const previousIssue = normKey ? persistedIssuesBaselineRef.current.get(normKey) : undefined;
       const isAiEdit = Boolean(normKey && pendingAiEditIssueIdsRef.current.has(normKey));
@@ -812,6 +817,11 @@ export const AuditReportStudioView: React.FC = () => {
     setIssueLeaveConfirmError(null);
     try {
       if (pendingIssueUpdateRef.current) {
+        const pendingDateValidation = getIssueRemediationDatesValidation(pendingIssueUpdateRef.current.issue);
+        if (!pendingDateValidation.isValid && pendingDateValidation.errorMessage) {
+          setIssueLeaveConfirmError(pendingDateValidation.errorMessage);
+          return;
+        }
         await flushPendingIssueSave(pendingIssueUpdateRef.current.issue, false);
       } else if (inFlightSavePromiseRef.current) {
         await inFlightSavePromiseRef.current;
@@ -897,6 +907,16 @@ export const AuditReportStudioView: React.FC = () => {
   };
 
   const handleSaveWorkpaperDraft = async (updated: Issue) => {
+    const dateValidation = getIssueRemediationDatesValidation(updated);
+    if (!dateValidation.isValid && dateValidation.errorMessage) {
+      setToastMessage({
+        title: 'Invalid Remediation Date',
+        message: dateValidation.errorMessage,
+        severity: 'warning',
+      });
+      throw new Error(dateValidation.errorMessage);
+    }
+
     markIssuesMutated();
     setIssues((prev) => {
       const next = prev.map((i) => (i.id === updated.id ? updated : i));
@@ -1605,7 +1625,34 @@ export const AuditReportStudioView: React.FC = () => {
     if (!selectedIssue) return false;
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
     const roleDetails = getRoleDetails(currentRole);
-    const isMgr = roleDetails.baseRole === 'manager' || effectiveIsAdmin;
+    const isMgr = roleDetails.baseRole === 'manager';
+
+    const dateValidation = getIssueRemediationDatesValidation(selectedIssue);
+    if (!dateValidation.isValid && dateValidation.errorMessage) {
+      setToastMessage({
+        title: 'Invalid Remediation Date',
+        message: dateValidation.errorMessage,
+        severity: 'warning',
+      });
+      return false;
+    }
+
+    const isBusinessResponseSubmit =
+      roleDetails.baseRole === 'primary-business-contact' ||
+      ((selectedIssue.status || '').toLowerCase().includes('business') && targetStatus === 'Pending Manager');
+    if (!isBusinessResponseSubmit) {
+      const aiValidation = getIssueMandatoryAiFields(selectedIssue);
+      if (!aiValidation.isValid) {
+        setToastMessage({
+          title: 'Mandatory AI Fields Required',
+          message: `Please fill in all mandatory AI fields before submitting: ${aiValidation.missingFields
+            .map((f) => f.label)
+            .join(', ')}.`,
+          severity: 'warning',
+        });
+        return false;
+      }
+    }
 
     try {
       // Flush any pending unsaved field edits first so diffs are persisted & logged before transitioning status
@@ -2265,12 +2312,6 @@ export const AuditReportStudioView: React.FC = () => {
   const isDirector = roleDetails.baseRole === 'director';
   const isVP = roleDetails.baseRole === 'vp';
   const isManager = roleDetails.baseRole === 'manager';
-  // Admin only acts as an operational reviewer if they are actually staffed on this engagement (Option A SoD rule)
-  const isUserAdmin = effectiveIsAdmin && !isUnassignedAdmin;
-  void isDirector;
-  void isVP;
-  void isManager;
-  void isUserAdmin;
 
   const allReadyForDirector = activeIssues.length > 0 && activeIssues.every((i) => i.status === 'Ready for Director Submission');
   const allPendingDirector = activeIssues.length > 0 && activeIssues.every((i) => i.status === 'Pending Director');
@@ -2322,7 +2363,6 @@ export const AuditReportStudioView: React.FC = () => {
         isManager={isManager}
         isDirector={isDirector}
         isVP={isVP}
-        isUserAdmin={isUserAdmin}
         isPreDirectorStage={isPreDirectorStage}
         allReadyForDirector={allReadyForDirector}
         allPendingDirector={allPendingDirector}
@@ -2586,7 +2626,7 @@ export const AuditReportStudioView: React.FC = () => {
             canReorder={!isUnassignedAdmin && !isSealedByTeamMate}
             userRole={currentRole}
             isUnassignedAdmin={isUnassignedAdmin}
-            isAdmin={effectiveIsAdmin && isAssignedToThisEngagement}
+            isAdmin={false}
             isCollapsed={isPane1Collapsed}
             onToggleCollapse={setIsPane1Collapsed}
           />
@@ -2658,7 +2698,7 @@ export const AuditReportStudioView: React.FC = () => {
                 onToggleCollapse={setIsPane2Collapsed}
                 currentUser={currentUser || undefined}
                 assignedUsers={(activeEngagement as any)?.assignedUsers || []}
-                isAdmin={effectiveIsAdmin}
+                isAdmin={false}
                 onAdvanceWorkflow={handleAdvanceWorkflow}
                 userRole={currentRole}
                 hasCriticalFinding={hasCriticalFinding}

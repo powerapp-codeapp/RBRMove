@@ -729,21 +729,44 @@ export const AuditQueueView: React.FC = () => {
                 title={
                   jobs.length === 0 && isLiveConnected
                     ? 'No audit engagements found in Microsoft Dataverse'
-                    : auditTab === 'my-actions'
-                      ? 'No audits currently requiring your action'
-                      : 'No reporting jobs matched your filters'
+                    : isFilterActive
+                      ? 'No engagements match your filter criteria'
+                      : auditTab === 'my-actions'
+                        ? 'No audits currently requiring your action'
+                        : 'No associated engagements found'
                 }
                 description={
-                  auditTab !== 'my-actions'
-                    ? (jobs.length === 0 && isLiveConnected
-                        ? 'The app is successfully connected to your Dataverse environment, but table iar_engagementses currently has 0 records. Synchronize from TeamMate or create an engagement to see records here.'
-                        : isImpersonating
-                          ? `${currentUser.name} (${currentUser.email}) has no assigned audits in this portfolio matching your filters.`
-                          : 'Try clearing your search query or status filters.')
-                    : undefined
+                  jobs.length === 0 && isLiveConnected
+                    ? 'The app is successfully connected to your Dataverse environment, but table iar_engagementses currently has 0 records. Synchronize from TeamMate or create an engagement to see records here.'
+                    : isFilterActive
+                      ? (isImpersonating
+                          ? `${currentUser.name} (${currentUser.email}) has no assigned engagements matching your current search or status filters.`
+                          : 'Try adjusting or clearing your search text or status filters.')
+                      : auditTab !== 'my-actions'
+                        ? (isImpersonating
+                            ? `${currentUser.name} (${currentUser.email}) has no assigned engagements in this portfolio.`
+                            : 'No engagements are currently assigned to you.')
+                        : undefined
                 }
                 action={
-                  auditTab === 'my-actions' && allAssociatedAuditsCount > 0 ? (
+                  isFilterActive ? (
+                    <button
+                      type="button"
+                      onClick={handleClearFilters}
+                      style={{
+                        padding: '6px 14px',
+                        backgroundColor: '#ffffff',
+                        border: '1px solid #CBD5E1',
+                        borderRadius: '6px',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        color: '#000099',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Clear Filters
+                    </button>
+                  ) : auditTab === 'my-actions' && allAssociatedAuditsCount > 0 ? (
                     <button
                       type="button"
                       onClick={() => setAuditTab('all-associated')}

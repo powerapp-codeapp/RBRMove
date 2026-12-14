@@ -1,8 +1,9 @@
-import React, { useState, useRef, useId } from 'react';
+import React, { useState, useRef, useId, useMemo } from 'react';
 import Popover from '@mui/material/Popover';
 import Checkbox from '@mui/material/Checkbox';
 import Box from '@mui/material/Box';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
+import { sortOptionsAscending } from '../../../utils/sortUtils';
 
 export interface FilterOption<T = string> {
   value: T;
@@ -65,6 +66,10 @@ export const SharedFilterSelect = <T extends string = string>({
   const filterId = externalId || `filter-select-${generatedId}`;
   const [anchorEl, setAnchorEl] = useState<HTMLButtonElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const sortedOptions = useMemo(
+    () => sortOptionsAscending(options, (opt) => opt.label),
+    [options]
+  );
 
   const isOpen = Boolean(anchorEl);
 
@@ -96,13 +101,13 @@ export const SharedFilterSelect = <T extends string = string>({
   // Resolve trigger button label
   const resolvedTriggerText = (): string => {
     if (renderTriggerText) {
-      return renderTriggerText(value, options);
+      return renderTriggerText(value, sortedOptions);
     }
     if (isAllSelected) {
       return placeholder || allOptionLabel || `All ${label}s`;
     }
     if (value.length === 1) {
-      const match = options.find((opt) => opt.value === value[0]);
+      const match = sortedOptions.find((opt) => opt.value === value[0]);
       return match ? match.label : String(value[0]);
     }
     return showLabelInMultiple ? `${label}: ${value.length} Selected` : `${value.length} Selected`;
@@ -230,7 +235,10 @@ export const SharedFilterSelect = <T extends string = string>({
         }}
       >
         {/* Options List */}
-        <Box sx={{ maxHeight: '300px', overflowY: 'auto', p: '4px' }}>
+        <Box
+          className="slim-light-scrollbar"
+          sx={{ maxHeight: '300px', overflowY: 'auto', overflowX: 'hidden', overscrollBehavior: 'contain', p: '4px' }}
+        >
           {/* 'All' Option */}
           <Box
             onClick={handleSelectAll}
@@ -292,7 +300,7 @@ export const SharedFilterSelect = <T extends string = string>({
           <Box sx={{ borderBottom: '1px solid #F1F5F9', my: '4px' }} />
 
           {/* Individual Multi-Select Options */}
-          {options.map((opt) => {
+          {sortedOptions.map((opt) => {
             const isChecked = value.includes(opt.value);
 
             return (

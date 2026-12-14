@@ -5,6 +5,9 @@ import { SharedRichTextInput } from '../../../../components/shared/inputs/Shared
 
 interface WorkpaperPrimaryInputsTabProps {
   issue: Issue;
+  originalIssueValue?: string;
+  originalIssueError?: string;
+  testProcedureError?: string;
   isFieldDisabled: boolean;
   testProcedureOptions: { value: string; label: string; id?: string; code?: string; name?: string }[];
   onFieldChange: (field: keyof Issue, value: any) => void;
@@ -13,6 +16,9 @@ interface WorkpaperPrimaryInputsTabProps {
 
 export const WorkpaperPrimaryInputsTab: React.FC<WorkpaperPrimaryInputsTabProps> = ({
   issue,
+  originalIssueValue,
+  originalIssueError,
+  testProcedureError,
   isFieldDisabled,
   testProcedureOptions,
   onFieldChange,
@@ -80,6 +86,8 @@ export const WorkpaperPrimaryInputsTab: React.FC<WorkpaperPrimaryInputsTabProps>
           options={resolvedProcOptions}
           placeholder="Select Test Procedure..."
           required
+          error={Boolean(testProcedureError)}
+          errorMessage={testProcedureError}
           disabled={isFieldDisabled}
           extraHeaderActions={renderCommentTrigger('testProcedureCode', 'Test Procedure')}
         />
@@ -128,10 +136,15 @@ export const WorkpaperPrimaryInputsTab: React.FC<WorkpaperPrimaryInputsTabProps>
       <div>
         <SharedRichTextInput
           label="Original Issue"
-          value={issue.originalIssue || issue.description || issue.title || ''}
+          value={
+            originalIssueValue !== undefined
+              ? originalIssueValue
+              : (issue.originalIssue || '')
+          }
           onChange={(val) => onFieldChange('originalIssue', val)}
           placeholder="Detail initial audit observations, test sample exceptions, and discovered control gaps..."
           required
+          error={originalIssueError}
           disabled={isFieldDisabled}
           minHeight={120}
           extraHeaderActions={renderCommentTrigger('originalIssue', 'Original Issue')}

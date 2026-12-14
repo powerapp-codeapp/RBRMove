@@ -17,7 +17,6 @@ export interface AuditReportHeaderToolbarProps {
   isManager: boolean;
   isDirector: boolean;
   isVP: boolean;
-  isUserAdmin: boolean;
   isPreDirectorStage: boolean;
   allReadyForDirector: boolean;
   allPendingDirector: boolean;
@@ -49,7 +48,6 @@ export const AuditReportHeaderToolbar: React.FC<AuditReportHeaderToolbarProps> =
   isManager,
   isDirector,
   isVP,
-  isUserAdmin,
   isPreDirectorStage,
   allReadyForDirector,
   allPendingDirector,
@@ -103,14 +101,14 @@ export const AuditReportHeaderToolbar: React.FC<AuditReportHeaderToolbarProps> =
           )}
 
           {/* 1. Pre-Director Stage: Submit to Director */}
-          {(isManager || isUserAdmin) && isPreDirectorStage && (
+          {isManager && isPreDirectorStage && (
             <WorkflowSubmitButton
               label="Submit to Director"
               disabled={!allReadyForDirector}
               title={
                 allReadyForDirector
-                  ? 'Batch ready — Submit Audit Report to Audit Director for review'
-                  : `Complete Manager review on all active issues before submitting batch to Director (${readyIssuesCount} of ${totalActiveIssuesCount} ready).`
+                  ? 'Submit Audit Report to Director'
+                  : `Complete Manager review on all active issues before submitting to Director (${readyIssuesCount} of ${totalActiveIssuesCount} ready).`
               }
               onClickDirect={onManagerSubmitToDirector}
               onOpenRemarks={onOpenSubmitToDirectorRemarks}
@@ -118,7 +116,7 @@ export const AuditReportHeaderToolbar: React.FC<AuditReportHeaderToolbarProps> =
           )}
 
           {/* 2. Audit Director: Submit to Business (Round 1) */}
-          {(isDirector || isUserAdmin) && allPendingDirector && !hasBusinessResponses && (
+          {isDirector && allPendingDirector && !hasBusinessResponses && (
             <WorkflowSubmitButton
               label="Submit to Business"
               onClickDirect={onDirectorSubmitToBusiness}
@@ -127,7 +125,7 @@ export const AuditReportHeaderToolbar: React.FC<AuditReportHeaderToolbarProps> =
           )}
 
           {/* 3. Director / VP Report Submit: Submit to VP (Post-Business Response) */}
-          {(isDirector || isUserAdmin) && allPendingDirector && hasBusinessResponses && (
+          {isDirector && allPendingDirector && hasBusinessResponses && (
             <WorkflowSubmitButton
               label="Submit to VP"
               variant={hasCriticalFinding ? 'primary' : 'secondary'}
@@ -142,7 +140,7 @@ export const AuditReportHeaderToolbar: React.FC<AuditReportHeaderToolbarProps> =
           )}
 
           {/* 4. Director Report Action: Sign Off (Post-Business Response) */}
-          {(isDirector || isUserAdmin) && allPendingDirector && hasBusinessResponses && (
+          {isDirector && allPendingDirector && hasBusinessResponses && (
             <WorkflowSubmitButton
               label="Sign Off"
               variant="success"
@@ -158,7 +156,7 @@ export const AuditReportHeaderToolbar: React.FC<AuditReportHeaderToolbarProps> =
           )}
 
           {/* 5. VP Report Action: Sign Off */}
-          {(isVP || isUserAdmin) && allPendingVP && (
+          {isVP && allPendingVP && (
             <WorkflowSubmitButton
               label="Sign Off"
               variant="success"

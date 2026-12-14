@@ -1,5 +1,10 @@
 import React from 'react';
 import { RotateCcw, AlertTriangle, BookOpen } from 'lucide-react';
+import {
+  AI_REGEN_ACTIVE_MESSAGE,
+  AI_REGEN_BUTTON_LABEL,
+  AI_REGEN_IDLE_MESSAGE,
+} from '../AiRegenerationBanner';
 import type { Issue } from '../../../../types/dataverse.types';
 import { SharedAiRichTextWithReferenceInput } from '../../../../components/shared';
 import { SharedButton } from '../../../../components/shared/buttons/SharedButton';
@@ -21,6 +26,7 @@ interface WorkpaperAiFieldsTabProps {
   issue: Issue;
   isFieldDisabled: boolean;
   isRegenerateActive: boolean;
+  regenerateInactiveHint?: string;
   isAiLoadingLocal: boolean;
   fieldRemarks: FieldRemarksState;
   onFieldChange: (field: keyof Issue, value: any) => void;
@@ -42,6 +48,7 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
   issue,
   isFieldDisabled,
   isRegenerateActive,
+  regenerateInactiveHint,
   isAiLoadingLocal,
   fieldRemarks,
   onFieldChange,
@@ -120,8 +127,8 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
                 }}
               >
                 {isRegenerateActive
-                  ? 'Changed the original issue or function, so generated AI might not be aligned. Please click Regenerate AI if needed.'
-                  : 'Change the function or original issue to regenerate'}
+                  ? AI_REGEN_ACTIVE_MESSAGE
+                  : (regenerateInactiveHint || AI_REGEN_IDLE_MESSAGE)}
               </div>
             </div>
           </div>
@@ -157,7 +164,7 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
                   : undefined
               }
             >
-              {isAiLoadingLocal ? 'Regenerating...' : 'Regenerate AI'}
+              {isAiLoadingLocal ? 'Regenerating...' : AI_REGEN_BUTTON_LABEL}
             </SharedButton>
           </div>
         </div>
@@ -206,7 +213,7 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
         {/* 2. Issue/Finding (Combined AI Rich Text + Integrated References) */}
         <SharedAiRichTextWithReferenceInput
           label="Issue/Finding"
-          value={issue.issueNarrative || issue.description || issue.issue || ''}
+          value={issue.issueNarrative ?? issue.description ?? issue.issue ?? ''}
           onChange={(val) => onFieldChange('issueNarrative', val)}
           referenceLabel="References"
           referenceValue={issue.nonComplianceReferences || ''}

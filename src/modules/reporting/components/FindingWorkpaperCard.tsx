@@ -7,10 +7,11 @@ import {
   type AiRewriteAction,
 } from '../../../components/shared';
 import { MessageSquare, PanelLeftOpen } from 'lucide-react';
-import { stripHtmlToText } from '../../../utils/richTextUtils';
 import { synthesizeAiDraft } from '../utils/aiSynthesisHelper';
 import { getRoleDetails, isITIssue } from '../utils/reportingWorkflowEngine';
+import { validateAiIssueBaseInputs } from '../utils/workflowValidation';
 import { AiVersionCompareModal, type AiFields } from './AiVersionCompareModal';
+import { formatAiRegenValidationHint } from './AiRegenerationBanner';
 import { AIIssueGenerationService } from '../../../generated/services/AIIssueGenerationService';
 import { GuidelinesDrawer } from './GuidelinesDrawer';
 import { WorkflowRemarksModal } from './WorkflowRemarksModal';
@@ -108,7 +109,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   onToggleCollapse,
   currentUser,
   assignedUsers = [],
-  isAdmin = false,
+  isAdmin: _isAdmin = false,
   onAdvanceWorkflow,
   userRole,
   testProcedureOptions = [],
@@ -257,7 +258,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   const statusNorm = (issue.status || '').toLowerCase().trim();
   const issueTier = getStatusTier(issue.status);
   const userTier = getUserTier(userRole || currentUser?.role);
-  const isUserAdmin = Boolean(currentUser?.isAdmin || isAdmin || userTier === 99);
+  const isUserAdmin = userTier === 99;
   const isFurtherStage = !isUserAdmin && issueTier > userTier;
 
   const isExcludedStatus = isExcluded || statusNorm === 'excluded';
@@ -578,7 +579,14 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     return [];
   }, [issue.secondaryBusinessOwnerIds, issue.findingOwners]);
 
-  const { accountableSearch, supportingSearch, observerSearch } = useSplitContactSearches({
+  const findingOwnerSelectedIds = useMemo(() => {
+    if (Array.isArray(issue.findingOwners)) {
+      return issue.findingOwners.map((fo) => fo?.ownerId || fo?.id).filter(Boolean) as string[];
+    }
+    return [];
+  }, [issue.findingOwners]);
+
+  const { accountableSearch, supportingSearch, observerSearch, findingOwnerSearch } = useSplitContactSearches({
     enabled: true,
     accountableSeedUsers,
     accountableSelectedIds,
@@ -586,6 +594,8 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     supportingSelectedIds,
     observerSeedUsers,
     observerSelectedIds,
+    findingOwnerSeedUsers: supportingSeedUsers,
+    findingOwnerSelectedIds,
   });
 
   const systemUsers = accountableSearch.systemUsers;
@@ -695,9 +705,11 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
 
   const [lastGeneratedParams, setLastGeneratedParams] = useState<{
     originalIssue: string;
-    function: 'IT' | 'FinOps';
+    function: 'IT' | 'FinOps' | '';
     testProcedureCode: string;
   } | null>(null);
+  const editedOriginalIssueIdsRef = useRef<Set<string>>(new Set());
+  const editedTestProcIdsRef = useRef<Set<string>>(new Set());
 
   const [isBannerDismissed, setIsBannerDismissed] = useState(false);
   const [isAiLoadingLocal, setIsAiLoadingLocal] = useState(false);
@@ -836,10 +848,16 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     setIsCompareOpen(false);
     setIsEditingBizOnBehalf(false);
     setBizOnBehalfErrors({});
+    const initialOriginalIssue = (issue.originalIssue || '').trim();
+    const initialValidation = validateAiIssueBaseInputs({
+      testProcedure: issue.testProcedureCode,
+      functionValue: issue.function || (issue as any).functionType || issue.tech,
+      originalIssue: initialOriginalIssue,
+    });
     setLastGeneratedParams({
-      originalIssue: stripHtmlToText(issue.originalIssue || issue.description || issue.title || '').trim(),
-      function: isIT ? 'IT' : 'FinOps',
-      testProcedureCode: issue.testProcedureCode || '',
+      originalIssue: initialValidation.normalizedOriginalIssue,
+      function: initialValidation.normalizedFunction || '',
+      testProcedureCode: initialValidation.normalizedTestProcedure,
     });
     setFieldRemarks({
       title: '',
@@ -850,20 +868,52 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     });
   }, [issue.id]);
 
-  const currentOriginalIssue = (issue.originalIssue || issue.description || issue.title || '').trim();
-  const normalizedOriginalIssue = stripHtmlToText(currentOriginalIssue).trim();
-  const currentFunction: 'IT' | 'FinOps' = isIT ? 'IT' : 'FinOps';
-  const currentTestProc = issue.testProcedureCode || '';
+  const hasUserEditedOriginalIssue = editedOriginalIssueIdsRef.current.has(issue.id);
+  const hasUserEditedTestProc = editedTestProcIdsRef.current.has(issue.id);
+  const effectiveOriginalIssue = issue.originalIssue ?? '';
+
+  const aiInputsValidation = validateAiIssueBaseInputs({
+    testProcedure: issue.testProcedureCode,
+    functionValue: issue.function || (issue as any).functionType || issue.tech,
+    originalIssue: effectiveOriginalIssue,
+  });
+
+  const currentOriginalIssue = effectiveOriginalIssue;
+  const normalizedOriginalIssue = aiInputsValidation.normalizedOriginalIssue;
+  const currentFunction: 'IT' | 'FinOps' = aiInputsValidation.normalizedFunction || (isIT ? 'IT' : 'FinOps');
+  const currentFunctionKey: 'IT' | 'FinOps' | '' = aiInputsValidation.normalizedFunction || '';
+  const currentTestProc = aiInputsValidation.normalizedTestProcedure;
 
   const hasParamsChanged = Boolean(
     lastGeneratedParams && (
       lastGeneratedParams.originalIssue !== normalizedOriginalIssue ||
-      lastGeneratedParams.function !== currentFunction ||
+      lastGeneratedParams.function !== currentFunctionKey ||
       lastGeneratedParams.testProcedureCode !== currentTestProc
     )
   );
 
-  const isRegenerateActive = !isExcluded && canEdit && !isFurtherStage && hasParamsChanged && !isBannerDismissed;
+  const isRegenerateActive =
+    !isExcluded &&
+    canEdit &&
+    !isFurtherStage &&
+    hasParamsChanged &&
+    aiInputsValidation.isValid &&
+    !isBannerDismissed;
+
+  const regenerateInactiveHint =
+    !aiInputsValidation.isValid && (hasParamsChanged || hasUserEditedOriginalIssue || hasUserEditedTestProc)
+      ? formatAiRegenValidationHint(aiInputsValidation.missingFields)
+      : undefined;
+
+  const originalIssueValidationError =
+    !isFieldDisabled && (hasUserEditedOriginalIssue || hasParamsChanged) && !aiInputsValidation.hasValidOriginalIssue
+      ? 'Please enter a valid Original Issue.'
+      : undefined;
+
+  const testProcedureValidationError =
+    !isFieldDisabled && (hasUserEditedTestProc || hasParamsChanged) && !aiInputsValidation.hasValidTestProcedure
+      ? 'Please select a valid Test Procedure.'
+      : undefined;
 
   const handleFieldRemarkChange = (field: keyof FieldRemarksState, remark: string) => {
     setFieldRemarks((prev) => ({
@@ -873,7 +923,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   };
 
   const handleRegenerateAi = async () => {
-    if (isFieldDisabled) return;
+    if (isFieldDisabled || !aiInputsValidation.isValid) return;
     setIsAiLoadingLocal(true);
 
     const prev: AiFields = {
@@ -912,10 +962,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       });
 
       if (flowRes?.data?.generateoutput) {
-        candidate = parseAiIssueGenerationOutput(
-          flowRes.data.generateoutput,
-          issue.nonComplianceReferences || ''
-        );
+        candidate = parseAiIssueGenerationOutput(flowRes.data.generateoutput, '');
       }
     } catch {
       // Fallback to local synthesizer when flow is unavailable
@@ -980,7 +1027,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     }
     setLastGeneratedParams({
       originalIssue: normalizedOriginalIssue,
-      function: currentFunction,
+      function: currentFunctionKey,
       testProcedureCode: currentTestProc,
     });
     setIsBannerDismissed(true);
@@ -1034,7 +1081,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     });
     setLastGeneratedParams({
       originalIssue: normalizedOriginalIssue,
-      function: currentFunction,
+      function: currentFunctionKey,
       testProcedureCode: currentTestProc,
     });
     setIsBannerDismissed(false);
@@ -1044,7 +1091,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   const handleDiscardCompare = () => {
     setLastGeneratedParams({
       originalIssue: normalizedOriginalIssue,
-      function: currentFunction,
+      function: currentFunctionKey,
       testProcedureCode: currentTestProc,
     });
     setIsBannerDismissed(true);
@@ -1053,6 +1100,12 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
 
   const handleFieldChange = (field: keyof Issue, value: any) => {
     if (isFieldDisabled) return;
+    if (field === 'originalIssue') {
+      editedOriginalIssueIdsRef.current.add(issue.id);
+    }
+    if (field === 'testProcedureCode') {
+      editedTestProcIdsRef.current.add(issue.id);
+    }
     if (field === 'originalIssue' || field === 'testProcedureCode' || field === 'function') {
       setIsBannerDismissed(false);
     }
@@ -1060,8 +1113,10 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     const extraPatch: Partial<Issue> = {};
     if (field === 'issueNarrative') {
       extraPatch.description = value;
+      extraPatch.issue = value;
     } else if (field === 'description') {
       extraPatch.issueNarrative = value;
+      extraPatch.issue = value;
     } else if (field === 'testProcedureCode') {
       const matchedOpt = testProcedureOptions.find(
         (o) => o.value === value || (o.id && o.id === value)
@@ -1080,6 +1135,12 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
 
   const handleFieldsPatch = (patch: Partial<Issue>) => {
     if (isFieldDisabled) return;
+    if (patch.originalIssue !== undefined) {
+      editedOriginalIssueIdsRef.current.add(issue.id);
+    }
+    if (patch.testProcedureCode !== undefined) {
+      editedTestProcIdsRef.current.add(issue.id);
+    }
     if (
       patch.originalIssue !== undefined ||
       patch.testProcedureCode !== undefined ||
@@ -1449,6 +1510,9 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
         {(activeSectionTab === 'all' || activeSectionTab === 'basic') && (
           <WorkpaperPrimaryInputsTab
             issue={issue}
+            originalIssueValue={effectiveOriginalIssue}
+            originalIssueError={originalIssueValidationError}
+            testProcedureError={testProcedureValidationError}
             isFieldDisabled={isFieldDisabled}
             testProcedureOptions={testProcedureOptions}
             onFieldChange={handleFieldChange}
@@ -1462,6 +1526,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
             issue={issue}
             isFieldDisabled={isFieldDisabled}
             isRegenerateActive={isRegenerateActive}
+            regenerateInactiveHint={regenerateInactiveHint}
             isAiLoadingLocal={isAiLoadingLocal}
             fieldRemarks={fieldRemarks}
             onFieldChange={handleFieldChange}
@@ -1502,6 +1567,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
             accountableSearch={accountableSearch}
             supportingSearch={supportingSearch}
             observerSearch={observerSearch}
+            findingOwnerSearch={findingOwnerSearch}
             onFieldChange={handleFieldChange}
             onFieldsPatch={handleFieldsPatch}
             renderCommentTrigger={renderCommentTrigger}

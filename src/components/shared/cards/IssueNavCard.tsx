@@ -34,6 +34,7 @@ export interface IssueNavCardProps {
   onDragHandleMouseEnter?: () => void;
   onDragHandleMouseLeave?: () => void;
   onDragHandleMouseDown?: (e: React.MouseEvent) => void;
+  cardRef?: React.Ref<HTMLDivElement>;
 }
 
 /**
@@ -66,6 +67,7 @@ export const IssueNavCard: React.FC<IssueNavCardProps> = ({
   onDragHandleMouseEnter,
   onDragHandleMouseLeave,
   onDragHandleMouseDown,
+  cardRef,
 }) => {
   const [isHovered, setIsHovered] = useState(false);
 
@@ -93,14 +95,18 @@ export const IssueNavCard: React.FC<IssueNavCardProps> = ({
   const effectiveReadOnly = isReadOnly !== undefined ? isReadOnly : computedReadOnly;
 
   const functionLabel = isIT ? 'IT' : 'FinOps';
-  const ownerName =
-    issue.currentOwner ||
-    (issue as any).owner ||
-    issue.primaryBusinessOwnerName ||
-    issue.accountableContact ||
-    issue.businessContactName ||
-    (issue as any).leadAuditor ||
-    'Unassigned';
+  const issueStatusNorm = (issue.status || '').toLowerCase().trim();
+  const isCompletedOrSignedOff =
+    issueStatusNorm === 'completed' || issueStatusNorm === 'signed off';
+  const ownerName = isCompletedOrSignedOff
+    ? '-'
+    : issue.currentOwner ||
+      (issue as any).owner ||
+      issue.primaryBusinessOwnerName ||
+      issue.accountableContact ||
+      issue.businessContactName ||
+      (issue as any).leadAuditor ||
+      'Unassigned';
 
   // Helper to format issue title so HTML tags are stripped and it is not in all capital letters
   const formatCardTitle = (rawTitle: string): string => {
@@ -194,6 +200,7 @@ export const IssueNavCard: React.FC<IssueNavCardProps> = ({
 
   return (
     <div
+      ref={cardRef}
       draggable={draggable}
       onDragStart={onDragStart}
       onDragOver={onDragOver}

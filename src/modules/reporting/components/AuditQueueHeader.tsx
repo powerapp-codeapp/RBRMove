@@ -43,7 +43,7 @@ export const AuditQueueHeader: React.FC<AuditQueueHeaderProps> = ({
 
       {/* When My Action Audits: Action Issues is placed right next to Status */}
       {auditTab === 'my-actions' && (
-        <div className="audit-queue-header-col center">
+        <div className="audit-queue-header-col">
           <span>Action Issues</span>
         </div>
       )}
@@ -72,7 +72,7 @@ export const AuditQueueHeader: React.FC<AuditQueueHeaderProps> = ({
 
       {/* When All Associated Audits: Keep only In-Progress column in primary row */}
       {auditTab === 'all-associated' && (
-        <div className="audit-queue-header-col center">
+        <div className="audit-queue-header-col">
           <span>In-Progress</span>
         </div>
       )}

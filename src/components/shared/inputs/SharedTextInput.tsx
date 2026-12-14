@@ -22,6 +22,8 @@ export interface SharedTextInputProps {
   id?: string;
   maxLength?: number;
   minLength?: number;
+  min?: string;
+  max?: string;
   startAdornment?: React.ReactNode;
   endAdornment?: React.ReactNode;
   onBlur?: React.FocusEventHandler<HTMLInputElement>;
@@ -59,6 +61,8 @@ export const SharedTextInput: React.FC<SharedTextInputProps> = ({
   id: externalId,
   maxLength,
   minLength,
+  min,
+  max,
   startAdornment,
   endAdornment,
   onBlur,
@@ -139,6 +143,8 @@ export const SharedTextInput: React.FC<SharedTextInputProps> = ({
           inputProps={{
             maxLength,
             minLength,
+            min,
+            max,
             autoComplete,
             'aria-invalid': error,
             'aria-describedby': errorMessage || helperText ? helperId : undefined,

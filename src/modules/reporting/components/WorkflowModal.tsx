@@ -4,7 +4,7 @@ import {
   CheckCircle2,
   Clock,
   Cpu,
-  TrendingUp,
+  Layers,
   GitBranch,
   ArrowRight,
   UserCheck,
@@ -50,19 +50,175 @@ export interface WorkflowModalProps {
   type?: 'audit' | 'executive';
 }
 
+const ROLE_TIER_MAP: Record<string, number> = {
+  auditor: 1,
+  'team-coordinator': 2,
+  manager: 3,
+  director: 4,
+  vp: 5,
+};
+
+const BYPASSED_STAGE = { label: 'Bypassed', color: '#64748B', bg: '#F1F5F9' };
+
+function deriveOriginTierFromStatusText(statusText?: string | null): number | null {
+  const s = String(statusText || '').toLowerCase().trim();
+  if (!s) return null;
+  if (s.includes('vp')) return 5;
+  if (s.includes('director') && !s.includes('ready for director') && !s.includes('pending submission')) return 4;
+  if (
+    s.includes('in progress manager') ||
+    s.includes('in progress mgr') ||
+    s.includes('review completed manager') ||
+    s.includes('manager completed') ||
+    s.includes('waiting for other') ||
+    s.includes('waiting on other') ||
+    s.includes('waiting other') ||
+    s.includes('ready for director') ||
+    s.includes('business')
+  ) {
+    return 3;
+  }
+  if (s.includes('in progress tc') || s.includes('pending manager')) return 2;
+  if (s.includes('staff') || s.includes('draft') || s.includes('pending tc')) return 1;
+  return null;
+}
+
+function extractIssueWorkflowLogEvidence(
+  issueLogs: AuditTrailLog[] = [],
+  hasCriticalIssue = true
+) {
+  const sortedAsc = [...issueLogs].sort(
+    (a, b) => new Date(a.timestamp || 0).getTime() - new Date(b.timestamp || 0).getTime()
+  );
+  const sortedDesc = [...sortedAsc].reverse();
+
+  const isCreatedEntry = (l: AuditTrailLog) =>
+    l.logSubType === 9 ||
+    l.logType === 1 ||
+    String(l.previousState || '').toLowerCase().trim() === 'draft' ||
+    String(l.fieldChanged || '').toLowerCase().trim() === 'issue';
+
+  const createdLog = sortedAsc.find(isCreatedEntry);
+
+  const findTransition = (
+    targetStates: string[],
+    predicate?: (l: AuditTrailLog, prevVal: string, nextVal: string) => boolean
+  ) =>
+    sortedDesc.find((l) => {
+      const prevVal = String(l.previousState || '').toLowerCase();
+      const nextVal = String(l.newState || '').toLowerCase();
+      if (!targetStates.some((t) => nextVal.includes(t))) return false;
+      return predicate ? predicate(l, prevVal, nextVal) : true;
+    });
+
+  // Staff completed drafting when transitioning to Pending TC / In Progress TC
+  const staffLog = findTransition(['pending tc', 'in progress tc']);
+
+  // TC completed review only when routing to Pending Manager (excluding Business Response return & Manager draft)
+  const tcLog = findTransition(['pending manager'], (l, prevVal) => {
+    if (l.logSubType === 10 || prevVal.includes('business')) return false;
+    return true;
+  });
+
+  // Business Response log (logSubType 10 or transition from Pending Business -> Pending Manager)
+  const bizLog = sortedDesc.find((l) => {
+    const prevVal = String(l.previousState || '').toLowerCase();
+    const nextVal = String(l.newState || '').toLowerCase();
+    return l.logSubType === 10 || (prevVal.includes('business') && nextVal.includes('pending manager'));
+  });
+
+  // Manager completed review / routed to Business or Director
+  const mgrLog = findTransition([
+    'review completed manager',
+    'waiting for other',
+    'waiting on other',
+    'ready for director',
+    'pending director',
+    'pending business',
+  ]);
+
+  const dirLog = findTransition(
+    hasCriticalIssue ? ['pending vp'] : ['completed', 'signed off']
+  );
+
+  const vpLog = findTransition(['completed', 'signed off']);
+
+  return { createdLog, staffLog, tcLog, bizLog, mgrLog, dirLog, vpLog };
+}
+
+function inferIssueOriginTier(
+  issue: any,
+  createdLog?: AuditTrailLog,
+  assignedUsers: any[] = [],
+  targetDomain?: 'IT' | 'FinOps'
+): number {
+  if (createdLog?.userRole) {
+    const { baseRole } = getRoleDetails(createdLog.userRole);
+    if (ROLE_TIER_MAP[baseRole]) return ROLE_TIER_MAP[baseRole];
+  }
+
+  if (createdLog?.newState) {
+    const tierFromLog = deriveOriginTierFromStatusText(createdLog.newState);
+    if (tierFromLog) return tierFromLog;
+  }
+
+  const creatorName = String(issue?.createdBy || '').trim().toLowerCase();
+  if (creatorName && assignedUsers.length > 0) {
+    const matchedCreator = assignedUsers.find((u: any) => {
+      const uName = String(u.displayName || u.name || '').trim().toLowerCase();
+      if (!uName || uName !== creatorName) return false;
+      if (!targetDomain) return true;
+      const { domain } = getRoleDetails(u.roleId || u.roleName);
+      return domain === targetDomain || domain === 'All';
+    });
+    if (matchedCreator) {
+      const { baseRole } = getRoleDetails(matchedCreator.roleId || matchedCreator.roleName);
+      if (ROLE_TIER_MAP[baseRole]) return ROLE_TIER_MAP[baseRole];
+    }
+  }
+
+  const s = String(issue?.status || '').toLowerCase().trim();
+  if (s.includes('in progress manager') || s.includes('in progress mgr')) return 3;
+  if (s.includes('in progress tc')) return 2;
+  return 1;
+}
+
 /**
  * Dynamically resolves an individual issue's progression status across each workflow stage:
  * Staff -> TC -> Manager -> Business Response -> Director -> VP Sign-Off (only if engagement has >= 1 Critical issue).
+ * Marks lower stages as Bypassed when a finding originates at a higher tier (e.g. FinOps Manager) without lower-tier transitions.
  */
-export const resolveIssueStageStatuses = (issue: any, hasCriticalIssue = true) => {
+export const resolveIssueStageStatuses = (
+  issue: any,
+  hasCriticalIssue = true,
+  options?: { issueLogs?: AuditTrailLog[]; assignedUsers?: any[] }
+) => {
   const s = (issue.status || '').toLowerCase().trim();
   const isExcluded = isIssueExcluded(issue);
   const hasBizResponse = Boolean(
     (issue.businessManagementResponse || issue.managementResponse || '').trim()
   );
+  const issueDomain: 'IT' | 'FinOps' = isITIssue(issue) ? 'IT' : 'FinOps';
+  const evidence = extractIssueWorkflowLogEvidence(options?.issueLogs || [], hasCriticalIssue);
+  const originTier = inferIssueOriginTier(
+    issue,
+    evidence.createdLog,
+    options?.assignedUsers || [],
+    issueDomain
+  );
+
+  const isStaffBypassed = !evidence.staffLog && originTier > 1;
+  const isTcBypassed = !evidence.tcLog && originTier > 2;
+
+  const completedStaffStage = isStaffBypassed
+    ? BYPASSED_STAGE
+    : { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+  const completedTcStage = isTcBypassed
+    ? BYPASSED_STAGE
+    : { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
 
   // Baseline stage statuses
-  let staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+  let staff = completedStaffStage;
   let tc = { label: 'Pending', color: '#63666a', bg: '#F8FAFC' };
   let manager = { label: 'Pending', color: '#63666a', bg: '#F8FAFC' };
   let business = hasBizResponse
@@ -85,13 +241,13 @@ export const resolveIssueStageStatuses = (issue: any, hasCriticalIssue = true) =
       ? { label: '↺ Re-evaluation', color: '#B45309', bg: '#FEF3C7' }
       : { label: '⏳ In Progress', color: '#000099', bg: '#EFF6FF' };
   } else if ((s.includes('tc') || s.includes('coordinator')) && !s.includes('manager')) {
-    staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    staff = completedStaffStage;
     tc = s.includes('re-evaluation')
       ? { label: '↺ Re-evaluation', color: '#B45309', bg: '#FEF3C7' }
       : { label: '⏳ In Progress', color: '#B45309', bg: '#FEF3C7' };
   } else if (s.includes('business') || s.includes('response')) {
-    staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    tc = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    staff = completedStaffStage;
+    tc = completedTcStage;
     manager = { label: '⏳ Biz Response', color: '#0284C7', bg: '#F0F9FF' };
     business = { label: '⏳ In Progress', color: '#0284C7', bg: '#F0F9FF' };
   } else if (
@@ -102,43 +258,51 @@ export const resolveIssueStageStatuses = (issue: any, hasCriticalIssue = true) =
     s.includes('manager completed') ||
     s.includes('ready for director')
   ) {
-    staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    tc = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    staff = completedStaffStage;
+    tc = completedTcStage;
     manager = s.includes('ready for director')
       ? { label: '✓ Ready for Director', color: '#087D0D', bg: '#ECFDF5' }
       : { label: '✓ Cleared (Wait)', color: '#087D0D', bg: '#ECFDF5' };
-    business = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    business = hasBizResponse
+      ? { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' }
+      : BYPASSED_STAGE;
     director = s.includes('ready for director')
       ? { label: 'Pending Submission', color: '#63666a', bg: '#F1F5F9' }
       : { label: 'Pending Batch', color: '#63666a', bg: '#F1F5F9' };
   } else if (s.includes('manager') || s.includes('mgr')) {
-    staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    tc = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    staff = completedStaffStage;
+    tc = completedTcStage;
     manager = s.includes('re-evaluation')
       ? { label: '↺ Re-evaluation', color: '#eb1700', bg: '#FFF1F0' }
       : { label: '⏳ In Progress', color: '#eb1700', bg: '#FFF1F0' };
   } else if (s.includes('director')) {
-    staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    tc = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    staff = completedStaffStage;
+    tc = completedTcStage;
     manager = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    business = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    business = hasBizResponse
+      ? { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' }
+      : BYPASSED_STAGE;
     director = s.includes('re-evaluation')
       ? { label: '↺ Re-evaluation', color: '#B45309', bg: '#FEF3C7' }
       : { label: '⏳ In Progress', color: '#000099', bg: '#EFF6FF' };
   } else if (s.includes('vp')) {
-    staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    tc = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    staff = completedStaffStage;
+    tc = completedTcStage;
     manager = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    business = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    business = hasBizResponse
+      ? { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' }
+      : BYPASSED_STAGE;
     director = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
     vp = s.includes('re-evaluation')
       ? { label: '↺ Re-evaluation', color: '#B45309', bg: '#FEF3C7' }
       : { label: '⏳ In Review', color: '#000099', bg: '#EFF6FF' };
   } else if (s === 'signed off' || s === 'completed') {
-    staff = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    tc = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    staff = completedStaffStage;
+    tc = completedTcStage;
     manager = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
-    business = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    business = hasBizResponse
+      ? { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' }
+      : BYPASSED_STAGE;
     director = hasCriticalIssue
       ? { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' }
       : { label: '✓ Signed Off', color: '#087D0D', bg: '#F0FDF4' };
@@ -149,7 +313,17 @@ export const resolveIssueStageStatuses = (issue: any, hasCriticalIssue = true) =
     manager = { label: '↺ Called Back', color: '#eb1700', bg: '#FFF1F0' };
   }
 
-  return { staff, tc, manager, director, vp, business, isExcluded };
+  return {
+    staff,
+    tc,
+    manager,
+    director,
+    vp,
+    business,
+    isExcluded,
+    originTier,
+    evidence,
+  };
 };
 
 const formatWorkflowTimestamp = (raw?: string | null): string => {
@@ -299,18 +473,15 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
     ? currentJob.assignedUsers
     : [];
   const findByRole = (rType: string, targetDomain?: 'IT' | 'FinOps') => {
-    const domainMatch = targetDomain
+    const found = targetDomain
       ? assignedUsers.find((u: any) => {
           const { baseRole, domain } = getRoleDetails(u.roleId || u.roleName);
-          return baseRole === rType && domain === targetDomain;
+          return baseRole === rType && (domain === targetDomain || domain === 'All');
         })
-      : null;
-    const found =
-      domainMatch ||
-      assignedUsers.find((u: any) => {
-        const { baseRole } = getRoleDetails(u.roleId || u.roleName);
-        return baseRole === rType;
-      });
+      : assignedUsers.find((u: any) => {
+          const { baseRole } = getRoleDetails(u.roleId || u.roleName);
+          return baseRole === rType;
+        });
     return found?.displayName || found?.name;
   };
 
@@ -350,7 +521,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
     let vpActive = 0;
 
     activeIssueArray.forEach((iss) => {
-      const stage = resolveIssueStageStatuses(iss, hasCriticalIssue);
+      const stage = resolveIssueStageStatuses(iss, hasCriticalIssue, { assignedUsers });
       const hasBizResp = Boolean((iss.businessManagementResponse || iss.managementResponse || '').trim());
 
       if (stage.staff.label.includes('Completed')) staffCompleted++;
@@ -855,7 +1026,10 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
   };
 
   if (isIssueWorkflow && issue) {
-    const stages = resolveIssueStageStatuses(issue, hasCriticalIssue);
+    const stages = resolveIssueStageStatuses(issue, hasCriticalIssue, {
+      issueLogs,
+      assignedUsers,
+    });
     const isITDomain = isITIssue(issue);
     const issueDomain: 'IT' | 'FinOps' = isITDomain ? 'IT' : 'FinOps';
     const funcLabel = issueDomain;
@@ -917,41 +1091,18 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
       });
     }
 
-    const staffName = findByRole('auditor', issueDomain) || issue.createdBy || 'Unassigned';
-    const tcName = findByRole('team-coordinator', issueDomain) || 'Unassigned';
-    const mgrName = findByRole('manager', issueDomain) || 'Unassigned';
-    const dirName = findByRole('director', issueDomain) || 'Unassigned';
-    const vpName = findByRole('vp', issueDomain) || 'Unassigned';
+    const staffName = findByRole('auditor', issueDomain);
+    const tcName = findByRole('team-coordinator', issueDomain);
+    const mgrName = findByRole('manager', issueDomain);
+    const dirName = findByRole('director', issueDomain);
+    const vpName = findByRole('vp', issueDomain);
     const bizName =
       issue.businessResponseAddedOnBehalfBy ||
       issue.businessResponseProvidedBy ||
       bizOwnerName ||
       'Business Owner';
 
-    // Match live Dataverse audit logs (iar_issuelogses) to find exact actor and timestamp per stage
-    const findStageTransitionLog = (targetStates: string[]) => {
-      const sortedDesc = [...issueLogs].sort(
-        (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
-      );
-      return sortedDesc.find((l) => {
-        const nextVal = String(l.newState || '').toLowerCase();
-        return targetStates.some((t) => nextVal.includes(t));
-      });
-    };
-
-    const staffLog = findStageTransitionLog(['pending tc', 'in progress tc']);
-    const tcLog = findStageTransitionLog(['pending manager', 'in progress manager']);
-    const bizLog = findStageTransitionLog(['pending manager']);
-    const mgrLog = findStageTransitionLog([
-      'review completed manager',
-      'waiting for other',
-      'ready for director',
-      'pending director',
-    ]);
-    const dirLog = findStageTransitionLog(
-      hasCriticalIssue ? ['pending vp'] : ['completed', 'signed off']
-    );
-    const vpLog = findStageTransitionLog(['completed', 'signed off']);
+    const { staffLog, tcLog, bizLog, mgrLog, dirLog, vpLog } = stages.evidence;
 
     const hasBizResponse = Boolean(
       (issue.businessManagementResponse || issue.managementResponse || '').trim()
@@ -981,10 +1132,10 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
         isDone: isStageDone(stages.staff.label),
         isActive: isStageActive(stages.staff.label),
         completedBy: isStageDone(stages.staff.label)
-          ? staffLog?.performedByUserName || staffName
+          ? staffLog?.performedByUserName || (stages.originTier === 1 ? issue.createdBy || staffName : staffName) || '—'
           : '—',
         completedAt: isStageDone(stages.staff.label)
-          ? formatWorkflowTimestamp(staffLog?.timestamp || issue.createdAt)
+          ? formatWorkflowTimestamp(staffLog?.timestamp || (stages.originTier === 1 ? issue.createdAt : null))
           : '—',
       },
       {
@@ -997,10 +1148,10 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
         isDone: isStageDone(stages.tc.label),
         isActive: isStageActive(stages.tc.label),
         completedBy: isStageDone(stages.tc.label)
-          ? tcLog?.performedByUserName || tcName
+          ? tcLog?.performedByUserName || (stages.originTier === 2 ? issue.createdBy || tcName : tcName) || '—'
           : '—',
         completedAt: isStageDone(stages.tc.label)
-          ? formatWorkflowTimestamp(tcLog?.timestamp)
+          ? formatWorkflowTimestamp(tcLog?.timestamp || (stages.originTier === 2 ? issue.createdAt : null))
           : '—',
       },
       {
@@ -1013,10 +1164,10 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
         isDone: isStageDone(stages.manager.label),
         isActive: isStageActive(stages.manager.label),
         completedBy: isStageDone(stages.manager.label)
-          ? mgrLog?.performedByUserName || mgrName
+          ? mgrLog?.performedByUserName || (stages.originTier === 3 ? issue.createdBy || mgrName : mgrName) || '—'
           : '—',
         completedAt: isStageDone(stages.manager.label)
-          ? formatWorkflowTimestamp(mgrLog?.timestamp)
+          ? formatWorkflowTimestamp(mgrLog?.timestamp || (stages.originTier === 3 ? issue.createdAt : null))
           : '—',
       },
       {
@@ -1026,14 +1177,14 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
         rawLabel: stages.business.label,
         color: stages.business.color,
         bg: stages.business.bg,
-        isDone: !stages.isExcluded && (hasBizResponse || isStageDone(stages.business.label)),
+        isDone: !stages.isExcluded && hasBizResponse && isStageDone(stages.business.label),
         isActive: !stages.isExcluded && isStageActive(stages.business.label),
         completedBy:
-          !stages.isExcluded && (hasBizResponse || isStageDone(stages.business.label))
+          !stages.isExcluded && hasBizResponse && isStageDone(stages.business.label)
             ? bizName
             : '—',
         completedAt:
-          !stages.isExcluded && (hasBizResponse || isStageDone(stages.business.label))
+          !stages.isExcluded && hasBizResponse && isStageDone(stages.business.label)
             ? formatWorkflowTimestamp(
                 issue.businessResponseAddedOnBehalfAt ||
                   issue.businessResponseProvidedAt ||
@@ -1051,7 +1202,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
         isDone: isStageDone(stages.director.label),
         isActive: isStageActive(stages.director.label),
         completedBy: isStageDone(stages.director.label)
-          ? dirLog?.performedByUserName || dirName
+          ? dirLog?.performedByUserName || (stages.originTier === 4 ? issue.createdBy || dirName : dirName) || '—'
           : '—',
         completedAt: isStageDone(stages.director.label)
           ? formatWorkflowTimestamp(dirLog?.timestamp || (!hasCriticalIssue ? issue.updatedAt : null))
@@ -1068,7 +1219,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
         isActive: hasCriticalIssue && isStageActive(stages.vp.label),
         completedBy:
           hasCriticalIssue && isStageDone(stages.vp.label)
-            ? vpLog?.performedByUserName || vpName
+            ? vpLog?.performedByUserName || (stages.originTier === 5 ? issue.createdBy || vpName : vpName) || '—'
             : '—',
         completedAt:
           hasCriticalIssue && isStageDone(stages.vp.label)
@@ -1816,7 +1967,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
                 themeColor: '#087D0D',
                 themeBg: '#F0FDF4',
                 themeBorder: '#A7F3D0',
-                icon: TrendingUp,
+                icon: Layers,
               })}
             </>
           ) : (
@@ -2188,7 +2339,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
                   {activeIssueTab === 'graph' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                       {renderTrackGraphCard(itPipeline, '#000099', Cpu)}
-                      {renderTrackGraphCard(finOpsPipeline, '#087D0D', TrendingUp)}
+                      {renderTrackGraphCard(finOpsPipeline, '#087D0D', Layers)}
                     </div>
                   )}
 

@@ -55,11 +55,22 @@ export function useSystemUserSearch({
         if (!cleanVal || !cleanLabel) continue;
         const key = cleanVal.toLowerCase();
         const existing = knownUsersRef.current.get(key);
+        const resolvedEmail = item.email || existing?.email || '';
+        const resolvedNetworkId = item.networkId || existing?.networkId || '';
+        if (
+          existing &&
+          existing.value === cleanVal &&
+          existing.label === cleanLabel &&
+          (existing.email || '') === resolvedEmail &&
+          (existing.networkId || '') === resolvedNetworkId
+        ) {
+          continue;
+        }
         knownUsersRef.current.set(key, {
           value: cleanVal,
           label: cleanLabel,
-          email: item.email || existing?.email || '',
-          networkId: item.networkId || existing?.networkId || '',
+          email: resolvedEmail,
+          networkId: resolvedNetworkId,
         });
       }
     },
@@ -283,9 +294,9 @@ export interface ContactDropdownSearchBundle {
 }
 
 /**
- * Provides three fully isolated `useSystemUserSearch` instances (Accountable Contact,
- * Supporting Contacts, and Compliance Observer) so typing/selecting in one dropdown
- * never filters or replaces options in the other two dropdowns.
+ * Provides four fully isolated `useSystemUserSearch` instances (Accountable Contact,
+ * Supporting Contacts, Compliance Observer, and Issue/Finding Owners) so typing/selecting
+ * in one dropdown never filters or replaces options in the other dropdowns.
  */
 export function useSplitContactSearches(params: {
   enabled?: boolean;
@@ -295,10 +306,13 @@ export function useSplitContactSearches(params: {
   supportingSelectedIds?: string[];
   observerSeedUsers?: UseSystemUserSearchOptions['seedUsers'];
   observerSelectedIds?: string[];
+  findingOwnerSeedUsers?: UseSystemUserSearchOptions['seedUsers'];
+  findingOwnerSelectedIds?: string[];
 }): {
   accountableSearch: ContactDropdownSearchBundle;
   supportingSearch: ContactDropdownSearchBundle;
   observerSearch: ContactDropdownSearchBundle;
+  findingOwnerSearch: ContactDropdownSearchBundle;
 } {
   const accountableSearch = useSystemUserSearch({
     enabled: params.enabled,
@@ -315,10 +329,16 @@ export function useSplitContactSearches(params: {
     seedUsers: params.observerSeedUsers,
     selectedIds: params.observerSelectedIds,
   });
+  const findingOwnerSearch = useSystemUserSearch({
+    enabled: params.enabled,
+    seedUsers: params.findingOwnerSeedUsers,
+    selectedIds: params.findingOwnerSelectedIds,
+  });
 
   return {
     accountableSearch,
     supportingSearch,
     observerSearch,
+    findingOwnerSearch,
   };
 }

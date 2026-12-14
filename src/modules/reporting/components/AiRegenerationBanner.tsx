@@ -2,9 +2,20 @@ import React from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
 import { SharedButton } from '../../../components/shared';
 
+export const AI_REGEN_BUTTON_LABEL = 'Regenerate with AI';
+export const AI_REGEN_ACTIVE_MESSAGE =
+  'You have modified the Test Procedure, Function, or Original Issue, so the AI-generated fields may no longer be aligned with your changes. Click "Regenerate with AI" to update the content.';
+export const AI_REGEN_IDLE_MESSAGE =
+  'Modify the Test Procedure, Function, or Original Issue to regenerate AI content.';
+
+export function formatAiRegenValidationHint(missingFields: string[]): string {
+  return `Please provide valid values for ${missingFields.join(', ')} to enable ${AI_REGEN_BUTTON_LABEL}.`;
+}
+
 export interface AiRegenerationBannerProps {
   isRegenerateActive: boolean;
   isAiLoading: boolean;
+  inactiveHint?: string;
   onDismiss: () => void;
   onRegenerate: () => void;
 }
@@ -12,6 +23,7 @@ export interface AiRegenerationBannerProps {
 export const AiRegenerationBanner: React.FC<AiRegenerationBannerProps> = ({
   isRegenerateActive,
   isAiLoading,
+  inactiveHint,
   onDismiss,
   onRegenerate,
 }) => {
@@ -58,8 +70,8 @@ export const AiRegenerationBanner: React.FC<AiRegenerationBannerProps> = ({
             }}
           >
             {isRegenerateActive
-              ? 'Changed the original issue or function, so generated AI might not be aligned. Please click Regenerate AI if needed.'
-              : 'Change the function or issue to regenerate'}
+              ? AI_REGEN_ACTIVE_MESSAGE
+              : (inactiveHint || AI_REGEN_IDLE_MESSAGE)}
           </div>
         </div>
       </div>
@@ -95,7 +107,7 @@ export const AiRegenerationBanner: React.FC<AiRegenerationBannerProps> = ({
               : undefined
           }
         >
-          {isAiLoading ? 'Regenerating...' : 'Regenerate AI'}
+          {isAiLoading ? 'Regenerating...' : AI_REGEN_BUTTON_LABEL}
         </SharedButton>
       </div>
     </div>

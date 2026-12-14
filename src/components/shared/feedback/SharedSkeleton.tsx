@@ -123,9 +123,9 @@ export const SharedAuditQueueSkeleton: React.FC<SharedAuditQueueSkeletonProps> =
                 <SharedSkeleton variant="text" width={statusWidth} height={13} delayMs={delay} />
               </div>
 
-              {/* My Actions Layout: Column 4 is Action Issues (Centered) */}
+              {/* My Actions Layout: Column 4 is Action Issues (Left Aligned) */}
               {auditTab === 'my-actions' && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }}>
                   <SharedSkeleton variant="rounded" width={36} height={18} borderRadius={4} delayMs={delay} />
                 </div>
               )}
@@ -147,9 +147,9 @@ export const SharedAuditQueueSkeleton: React.FC<SharedAuditQueueSkeletonProps> =
                 )}
               </div>
 
-              {/* All Associated Layout: Column 6 is In-Progress (Centered) */}
+              {/* All Associated Layout: Column 6 is In-Progress (Left Aligned) */}
               {auditTab === 'all-associated' && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }}>
                   <SharedSkeleton variant="rounded" width={34} height={18} borderRadius={4} delayMs={delay} />
                 </div>
               )}

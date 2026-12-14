@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useMemo } from 'react';
 import Select from '@mui/material/Select';
 import type { SelectChangeEvent, SelectProps } from '@mui/material/Select';
 import MenuItem from '@mui/material/MenuItem';
@@ -6,6 +6,7 @@ import CircularProgress from '@mui/material/CircularProgress';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import { SharedFieldLabel } from '../common/SharedFieldLabel';
 import { SharedFieldError } from '../common/SharedFieldError';
+import { sortOptionsAscending } from '../../../utils/sortUtils';
 
 export interface SelectOption<T = string> {
   value: T;
@@ -67,6 +68,10 @@ export function SharedSelect<T extends string | number>({
   const generatedId = useId();
   const selectId = externalId || `select-${generatedId}`;
   const helperId = `${selectId}-helper`;
+  const sortedOptions = useMemo(
+    () => sortOptionsAscending(options, (opt) => opt.label),
+    [options]
+  );
 
   const height = size === 'small' ? 'var(--control-min-height-sm, 2.25rem)' : 'var(--control-min-height-md, 2.5rem)';
   const fontSize = 'var(--type-input-text-size, 13px)';
@@ -158,7 +163,7 @@ export function SharedSelect<T extends string | number>({
                 </span>
               );
             }
-            const match = (options || []).find((opt) => opt.value === selectedVal);
+            const match = sortedOptions.find((opt) => opt.value === selectedVal);
             return (
               <span
                 style={{
@@ -223,8 +228,12 @@ export function SharedSelect<T extends string | number>({
           MenuProps={{
             slotProps: {
               paper: {
-                className: 'mt-1 rounded-md border border-slate-200 shadow-lg overflow-y-auto py-1 max-h-60',
+                className: 'mt-1 rounded-md border border-slate-200 shadow-lg py-1 slim-light-scrollbar',
                 sx: {
+                  maxHeight: '240px',
+                  overflowY: 'auto',
+                  overflowX: 'hidden',
+                  overscrollBehavior: 'contain',
                   maxWidth: 'min(520px, 88vw)',
                   '& .MuiMenuItem-root': {
                     fontSize: '14px',
@@ -268,7 +277,7 @@ export function SharedSelect<T extends string | number>({
             </MenuItem>
           )}
 
-          {options.map((opt) => (
+          {sortedOptions.map((opt) => (
             <MenuItem
               key={String(opt.value)}
               value={opt.value}
@@ -283,7 +292,7 @@ export function SharedSelect<T extends string | number>({
             </MenuItem>
           ))}
 
-          {options.length === 0 && (
+          {sortedOptions.length === 0 && (
             <MenuItem
               disabled
               value=""

@@ -1,4 +1,4 @@
-import React, { useId, useRef } from 'react';
+import React, { useId, useMemo, useRef } from 'react';
 import Autocomplete from '@mui/material/Autocomplete';
 import type {
   AutocompleteProps,
@@ -9,7 +9,13 @@ import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import CloseIcon from '@mui/icons-material/Close';
 import { SharedFieldLabel } from '../common/SharedFieldLabel';
 import { SharedFieldError } from '../common/SharedFieldError';
-import { PaginatedListbox, PaginatedListboxContext } from './PaginatedListbox';
+import { sortOptionsAscending } from '../../../utils/sortUtils';
+import {
+  PaginatedListbox,
+  PaginatedListboxContext,
+  AUTOCOMPLETE_PAPER_SLOT_PROPS,
+  AUTOCOMPLETE_POPPER_SLOT_PROPS,
+} from './PaginatedListbox';
 
 export interface SharedAutocompleteProps<T> {
   label?: string;
@@ -90,6 +96,10 @@ export function SharedAutocomplete<T>({
   const inputId = externalId || `autocomplete-${generatedId}`;
   const helperId = `${inputId}-helper`;
   const inputDomRef = useRef<HTMLInputElement | null>(null);
+  const sortedOptions = useMemo(
+    () => sortOptionsAscending(options, getOptionLabel),
+    [options, getOptionLabel]
+  );
 
   const heightClass = size === 'small' ? 'h-9 text-sm' : 'h-10 text-base';
 
@@ -128,7 +138,7 @@ export function SharedAutocomplete<T>({
         <PaginatedListboxContext.Provider value={{ hasMore, isLoadingMore }}>
         <Autocomplete<T, false, boolean, false>
           id={inputId}
-          options={options}
+          options={sortedOptions}
           value={value}
           onChange={(_event, newValue) => {
             onChange(newValue);
@@ -181,6 +191,10 @@ export function SharedAutocomplete<T>({
                 <li
                   key={key}
                   {...liProps}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    liProps.onMouseDown?.(e);
+                  }}
                   className={`px-3 py-2 text-sm cursor-pointer transition-colors ${
                     selected ? 'bg-blue-50 text-blue-700 font-medium' : 'text-slate-700 hover:bg-slate-100'
                   }`}
@@ -290,9 +304,8 @@ export function SharedAutocomplete<T>({
             ...(slotProps?.autocomplete as any)?.slots,
           }}
           slotProps={{
-            paper: {
-              className: 'mt-1 rounded-md border border-slate-200 shadow-lg overflow-hidden py-1 max-h-60',
-            },
+            popper: AUTOCOMPLETE_POPPER_SLOT_PROPS,
+            paper: AUTOCOMPLETE_PAPER_SLOT_PROPS,
             listbox: {
               onScroll: (event: React.UIEvent<HTMLUListElement>) => {
                 const el = event.currentTarget;

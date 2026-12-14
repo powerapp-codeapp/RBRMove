@@ -32,6 +32,7 @@ import {
 } from '../utils/reportingWorkflowEngine';
 import { WorkflowModal } from './WorkflowModal';
 import { IssueLogsDialog } from './IssueLogsDialog';
+import { isIssueExcluded } from '../utils/issueOrdering';
 
 export interface AuditQueueCardRowProps {
   job: any;
@@ -134,6 +135,12 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
   const { primaryUser, remainingAssignees } = resolveEngagementQueueAvatars(job, currentUser, auditTab, wf);
   const isNotStarted = wf.status === 'Not Started';
   const bd = getIssueBreakdown(job, userRole, auditTab === 'my-actions');
+  const engagementIssuesList = Array.isArray(job.issuesList)
+    ? job.issuesList
+    : Array.isArray(job.issues)
+      ? job.issues
+      : [];
+  const hasAnyActiveIssues = engagementIssuesList.some((iss: any) => !isIssueExcluded(iss));
 
   // Status / Strength Indication Dot Renderer
   const renderEngagementStatusPill = (statusText: string) => (
@@ -142,11 +149,11 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
 
   // Issues Breakdown Cell (Used for Action Issues on My Actions or Total Issues on All Associated)
   const renderIssuesBreakdownCell = () => (
-    <div style={{ textAlign: 'center' }}>
+    <div style={{ textAlign: 'left', paddingRight: '8px' }}>
       {isNotStarted || (bd.total === 0 && (wf.status === 'Executive Report Inprogress' || wf.status === 'Completed')) ? (
         <span style={{ fontSize: 'var(--type-table-row-size, 12.5px)', fontWeight: 400, color: '#94A3B8' }}>-</span>
       ) : (
-        <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: '2px' }}>
+        <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: '2px' }}>
           <span style={{ fontSize: 'var(--type-table-row-size, 12.5px)', fontWeight: 400, color: '#334155' }}>
             {bd.total} {bd.total === 1 ? 'Issue' : 'Issues'}
           </span>
@@ -210,7 +217,7 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
     {
       id: 'function',
       label: 'FUNCTION',
-      align: 'center',
+      align: 'left',
       width: '85px',
       render: (iss: any) => {
         const isIT = isITIssue(iss);
@@ -231,7 +238,7 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
     {
       id: 'criticality',
       label: 'CRITICALITY',
-      align: 'center',
+      align: 'left',
       width: '105px',
       render: (iss: any) => {
         const crit = (iss.criticality || '').trim();
@@ -356,10 +363,8 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
   // Action Buttons Group (Shared between Collapsed hover actions and Expanded permanent header actions)
   const renderActionButtons = (isExpandedMode: boolean) => {
     const hasZeroIssues = wf.issuesCount === 0;
-    const isEngagementCompleted = wf.status === 'Completed';
     const canCreateIssue =
       !isUnassignedAdmin &&
-      !isEngagementCompleted &&
       userBaseRole !== 'primary-business-contact';
 
     return (
@@ -445,11 +450,11 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
       )}
 
       <SharedTooltip
-        title={hasZeroIssues ? "Work on Executive Summary (Zero findings bypass Audit Report)" : "Open Executive Summary"}
+        title={hasZeroIssues ? "Open Executive Summary (Zero findings bypass Audit Report)" : "Open Executive Summary"}
         placement="top"
       >
         <SharedButton
-          variant={hasZeroIssues ? "primary" : "outline"}
+          variant="outline"
           size="small"
           startIcon={<ExternalLink size={12} style={{ flexShrink: 0 }} />}
           onClick={(e) => {
@@ -458,12 +463,12 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
           }}
           className="audit-queue-action-btn"
           style={{
-            padding: hasZeroIssues ? '4px 12px' : '4px 10px',
+            padding: '4px 10px',
             fontSize: 'var(--type-caption-size, 11.5px)',
             fontWeight: 700,
-            color: hasZeroIssues ? '#FFFFFF' : '#000099',
-            backgroundColor: hasZeroIssues ? '#000099' : '#EFF6FF',
-            borderColor: hasZeroIssues ? '#000099' : '#BFDBFE',
+            color: '#000099',
+            backgroundColor: '#EFF6FF',
+            borderColor: '#BFDBFE',
             borderRadius: '5px',
             minHeight: 'var(--control-min-height-compact, 1.625rem)',
             display: 'inline-flex',
@@ -472,13 +477,13 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
             flexShrink: 0,
             whiteSpace: 'nowrap'
           }}
-          aria-label={hasZeroIssues ? "Work on Executive Summary" : "Open Executive Summary"}
+          aria-label="Executive Summary"
         >
           <span className="audit-queue-btn-label-full">
-            {hasZeroIssues ? "Work on Executive Summary" : "Executive Summary"}
+            Executive Summary
           </span>
           <span className="audit-queue-btn-label-compact">
-            {hasZeroIssues ? "Work on Exec" : "Executive"}
+            Executive
           </span>
         </SharedButton>
       </SharedTooltip>
@@ -617,9 +622,9 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
               />
             </div>
 
-            {/* When All Associated Audits: Only In-Progress Issues Breakdown in primary row (Single Row, Center Aligned) */}
+            {/* When All Associated Audits: Only In-Progress Issues Breakdown in primary row (Single Row, Left Aligned) */}
             {auditTab === 'all-associated' && (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', paddingRight: '8px' }}>
                 {isNotStarted ? (
                   <span style={{ fontSize: 'var(--type-caption-size, 11px)', color: '#94A3B8' }}>-</span>
                 ) : (
@@ -703,7 +708,13 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
               headerBgColor="#f8fafc"
               rowBgColor="#fafbfc"
               hoverBgColor="#f5f7fa"
-              emptyMessage="No issues match this category filter."
+              emptyMessage={
+                isNotStarted || !hasAnyActiveIssues
+                  ? 'No issues have been added under this engagement.'
+                  : auditTab === 'my-actions'
+                    ? 'No issues currently awaiting your action under this engagement.'
+                    : 'No issues match this category filter.'
+              }
             />
           </div>
         </div>

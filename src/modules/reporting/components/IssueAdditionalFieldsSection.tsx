@@ -10,6 +10,7 @@ import {
 import { SharedRichTextInput } from '../../../components/shared/inputs/SharedRichTextInput';
 import type { CriticalityLevel } from '../../../types/dataverse.types';
 import type { ContactDropdownSearchBundle } from '../hooks/useSystemUserSearch';
+import { getTodayLocalIsoDate, isPastDate } from '../utils/workflowValidation';
 
 export interface IssueAdditionalFieldsState {
   // Additional Fields
@@ -123,6 +124,7 @@ export interface IssueAdditionalFieldsState {
   accountableSearch?: ContactDropdownSearchBundle;
   supportingSearch?: ContactDropdownSearchBundle;
   observerSearch?: ContactDropdownSearchBundle;
+  findingOwnerSearch?: ContactDropdownSearchBundle;
 }
 
 export interface IssueAdditionalFieldsSectionProps {
@@ -145,6 +147,7 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
   const accSearch = state.accountableSearch || fallbackSearch;
   const supSearch = state.supportingSearch || fallbackSearch;
   const obsSearch = state.observerSearch || fallbackSearch;
+  const ownerSearch = state.findingOwnerSearch || fallbackSearch;
 
   const selectedAccountableContact = React.useMemo(() => {
     return accSearch.systemUsers.find((u) => u.value === state.accountableContact) || null;
@@ -464,8 +467,14 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
         label="Issue/Finding Owner(s)"
         value={state.findingOwners}
         onChange={(vals) => state.setFindingOwners(vals)}
-        options={state.systemUsers}
-        placeholder="Select Issue/Finding Owner(s)..."
+        onInputChange={(val, reason) => ownerSearch.handleSearchUsers?.(val, reason)}
+        loading={ownerSearch.isUsersLoading}
+        loadingText="Searching users..."
+        hasMore={ownerSearch.hasMoreUsers}
+        isLoadingMore={ownerSearch.isLoadingMoreUsers}
+        onLoadMore={ownerSearch.handleLoadMoreUsers}
+        options={ownerSearch.systemUsers}
+        placeholder="Search Issue/Finding Owner(s) by name or email..."
       />
 
       {/* 21. Recommendation Title */}
@@ -496,20 +505,33 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
       />
 
       {/* 25. Initial agreed remediation date & 26. Revised Remediation date */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-        <SharedTextInput
-          label="Initial agreed remediation date"
-          type="date"
-          value={state.initialAgreedRemediationDate}
-          onChange={(val) => state.setInitialAgreedRemediationDate(val)}
-        />
-        <SharedTextInput
-          label="Revised Remediation date"
-          type="date"
-          value={state.revisedRemediationDate}
-          onChange={(val) => state.setRevisedRemediationDate(val)}
-        />
-      </div>
+      {(() => {
+        const todayIso = getTodayLocalIsoDate();
+        const isPastInitial = isPastDate(state.initialAgreedRemediationDate);
+        const isPastRevised = isPastDate(state.revisedRemediationDate);
+        return (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <SharedTextInput
+              label="Initial agreed remediation date"
+              type="date"
+              min={todayIso}
+              value={state.initialAgreedRemediationDate}
+              onChange={(val) => state.setInitialAgreedRemediationDate(val)}
+              error={isPastInitial}
+              errorMessage={isPastInitial ? 'Initial agreed remediation date cannot be a past date.' : undefined}
+            />
+            <SharedTextInput
+              label="Revised Remediation date"
+              type="date"
+              min={todayIso}
+              value={state.revisedRemediationDate}
+              onChange={(val) => state.setRevisedRemediationDate(val)}
+              error={isPastRevised}
+              errorMessage={isPastRevised ? 'Revised Remediation date cannot be a past date.' : undefined}
+            />
+          </div>
+        );
+      })()}
 
       {/* 27. Assignments */}
       <SharedRichTextInput

@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useMemo, useRef } from 'react';
 import Autocomplete from '@mui/material/Autocomplete';
 import type { AutocompleteProps, AutocompleteRenderInputParams } from '@mui/material/Autocomplete';
 import Checkbox from '@mui/material/Checkbox';
@@ -8,7 +8,13 @@ import CloseIcon from '@mui/icons-material/Close';
 import { SharedFieldLabel } from '../common/SharedFieldLabel';
 import { SharedFieldError } from '../common/SharedFieldError';
 import type { SelectOption } from './SharedSelect';
-import { PaginatedListbox, PaginatedListboxContext } from './PaginatedListbox';
+import { sortOptionsAscending } from '../../../utils/sortUtils';
+import {
+  PaginatedListbox,
+  PaginatedListboxContext,
+  AUTOCOMPLETE_PAPER_SLOT_PROPS,
+  AUTOCOMPLETE_POPPER_SLOT_PROPS,
+} from './PaginatedListbox';
 
 export interface SharedMultiSelectProps<T = string> {
   label?: string;
@@ -86,10 +92,31 @@ export function SharedMultiSelect<T extends string | number>({
   const generatedId = useId();
   const selectId = externalId || `multiselect-${generatedId}`;
   const helperId = `${selectId}-helper`;
-  const [isPopupOpen, setIsPopupOpen] = useState(false);
   const inputDomRef = useRef<HTMLInputElement | null>(null);
+  const prevSelectedRef = useRef<SelectOption<T>[]>([]);
+  const sortedOptions = useMemo(
+    () => sortOptionsAscending(options, (opt) => opt.label),
+    [options]
+  );
 
-  const selectedOptions = options.filter((opt) => value?.includes(opt.value));
+  // Stabilize selectedOptions array reference across loading/search re-renders so MUI Autocomplete
+  // does not treat a new array reference as a value change and reset typed inputValue to ''.
+  const selectedOptions = useMemo(() => {
+    const next = sortedOptions.filter((opt) => value?.includes(opt.value));
+    const prev = prevSelectedRef.current;
+    if (
+      prev.length === next.length &&
+      prev.every(
+        (p, i) =>
+          p === next[i] ||
+          (p.value === next[i].value && p.label === next[i].label)
+      )
+    ) {
+      return prev;
+    }
+    prevSelectedRef.current = next;
+    return next;
+  }, [sortedOptions, value]);
 
   const borderClass = error
     ? 'border-red-500 focus-within:border-red-600 focus-within:ring-2 focus-within:ring-red-100'
@@ -134,15 +161,8 @@ export function SharedMultiSelect<T extends string | number>({
         <Autocomplete<SelectOption<T>, true, false, false>
           multiple
           id={selectId}
-          open={disabled || readOnly ? false : isPopupOpen}
-          onOpen={() => {
-            if (!disabled && !readOnly) setIsPopupOpen(true);
-          }}
-          onClose={() => {
-            setIsPopupOpen(false);
-          }}
           openOnFocus={!disabled && !readOnly}
-          options={options}
+          options={sortedOptions}
           value={selectedOptions}
           inputValue={inputValue}
           onInputChange={(_event, newInputValue, reason) => {
@@ -173,6 +193,9 @@ export function SharedMultiSelect<T extends string | number>({
           }
           onChange={(_event, newValue) => {
             onChange(newValue.map((item) => item.value));
+            if (!disabled && !readOnly) {
+              requestAnimationFrame(() => inputDomRef.current?.focus());
+            }
           }}
           popupIcon={
             <KeyboardArrowDownIcon
@@ -187,9 +210,8 @@ export function SharedMultiSelect<T extends string | number>({
               className: '!h-5 !text-[11px] !bg-slate-100 !text-slate-700 !font-medium !rounded !border !border-slate-200',
               size: 'small',
             },
-            paper: {
-              className: 'mt-1 rounded-md border border-slate-200 shadow-lg overflow-hidden py-1 max-h-60',
-            },
+            popper: AUTOCOMPLETE_POPPER_SLOT_PROPS,
+            paper: AUTOCOMPLETE_PAPER_SLOT_PROPS,
             listbox: {
               onScroll: (event: React.UIEvent<HTMLUListElement>) => {
                 const el = event.currentTarget;
@@ -211,6 +233,11 @@ export function SharedMultiSelect<T extends string | number>({
               <li
                 key={key}
                 {...optionProps}
+                onMouseDown={(e) => {
+                  // Prevent losing focus from the search input when selecting multiple contacts
+                  e.preventDefault();
+                  optionProps.onMouseDown?.(e);
+                }}
                 className="flex items-center px-3 py-1.5 hover:bg-slate-100 cursor-pointer text-sm text-slate-700 transition-colors"
                 style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 12px' }}
               >
@@ -218,8 +245,10 @@ export function SharedMultiSelect<T extends string | number>({
                   <Checkbox
                     checked={selected}
                     size="small"
+                    tabIndex={-1}
+                    disableRipple
                     className="!p-0 !mr-2.5 !text-slate-400 [&.Mui-checked]:!text-blue-600"
-                    style={{ padding: 0 }}
+                    style={{ padding: 0, pointerEvents: 'none' }}
                   />
                 )}
                 <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
@@ -239,7 +268,8 @@ export function SharedMultiSelect<T extends string | number>({
             );
           }}
           renderInput={(params: AutocompleteRenderInputParams) => {
-            const { ref, startAdornment, endAdornment } = params.slotProps.input;
+            const { ref, startAdornment, endAdornment, onMouseDown: inputSlotMouseDown } =
+              params.slotProps.input;
             const htmlInputProps = params.slotProps.htmlInput as React.InputHTMLAttributes<HTMLInputElement> & {
               ref?: React.Ref<HTMLInputElement>;
             };
@@ -247,14 +277,12 @@ export function SharedMultiSelect<T extends string | number>({
             return (
               <div
                 ref={ref}
-                onMouseDown={(e) => {
+                onMouseDown={inputSlotMouseDown}
+                onClick={(e) => {
                   const target = e.target as HTMLElement;
                   if (target.closest('.MuiChip-deleteIcon, .MuiChip-root svg, .MuiAutocomplete-endAdornment, button')) return;
-                  if (!disabled && !readOnly) {
-                    setIsPopupOpen(true);
-                    if (document.activeElement !== inputDomRef.current) {
-                      requestAnimationFrame(() => inputDomRef.current?.focus());
-                    }
+                  if (!disabled && !readOnly && document.activeElement !== inputDomRef.current) {
+                    inputDomRef.current?.focus();
                   }
                 }}
                 style={{
@@ -265,7 +293,7 @@ export function SharedMultiSelect<T extends string | number>({
                   padding: '2px 8px',
                   boxSizing: 'border-box',
                   minHeight: size === 'small' ? '34px' : '38px',
-                  cursor: disabled ? 'not-allowed' : 'pointer',
+                  cursor: disabled ? 'not-allowed' : 'text',
                 }}
               >
                 {/* Chip tags and search text input area */}

@@ -5,6 +5,9 @@ import {
   isTbdRating,
   isValidSubmissionRating,
   TBD_RATING_SUBMISSION_ERROR,
+  validateAiIssueBaseInputs,
+  validateMandatoryAiFields,
+  validateRemediationDates,
 } from '../utils/workflowValidation';
 import {
   insertIssueIntoCriticalityBucket,
@@ -43,6 +46,7 @@ import {
   type TestProcedureOption,
 } from './CreateIssueCompactDialog';
 import { CreateIssueStudioView } from './CreateIssueStudioView';
+import { formatAiRegenValidationHint } from './AiRegenerationBanner';
 import {
   AiVersionCompareModal,
   type AiFields,
@@ -190,6 +194,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const [primaryBusinessOwner, setPrimaryBusinessOwner] = useState<string>('');
   const [secondaryBusinessOwners, setSecondaryBusinessOwners] = useState<string[]>([]);
   const [complianceObserver, setComplianceObserver] = useState<string>('');
+  const [findingOwners, setFindingOwners] = useState<string[]>([]);
   const [reasonToAddManagementResponse, setReasonToAddManagementResponse] = useState<string>('');
   const [accountableFunction, setAccountableFunction] = useState<string>('');
 
@@ -202,11 +207,12 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     [complianceObserver]
   );
 
-  const { accountableSearch, supportingSearch, observerSearch } = useSplitContactSearches({
+  const { accountableSearch, supportingSearch, observerSearch, findingOwnerSearch } = useSplitContactSearches({
     enabled: open,
     accountableSelectedIds,
     supportingSelectedIds: secondaryBusinessOwners,
     observerSelectedIds,
+    findingOwnerSelectedIds: findingOwners,
   });
 
   const systemUsers = accountableSearch.systemUsers;
@@ -239,7 +245,6 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const [exceptionRemedComments, setExceptionRemedComments] = useState<string>('');
   const [properties, setProperties] = useState<string>('');
   const [reportReference, setReportReference] = useState<number | string>(1);
-  const [findingOwners, setFindingOwners] = useState<string[]>([]);
   const [recommendationTitle, setRecommendationTitle] = useState<string>('');
   const [recommendationDetails, setRecommendationDetails] = useState<string>('');
   const [managementResponse, setManagementResponse] = useState<string>('');
@@ -604,18 +609,50 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     setIsBannerDismissed(false);
   };
 
+  const baseInputsValidation = useMemo(
+    () =>
+      validateAiIssueBaseInputs({
+        testProcedure,
+        functionValue: selectedFunction,
+        originalIssue,
+        validTestProcedureValues: testProcedureOptions.map((o) => o.value),
+      }),
+    [testProcedure, selectedFunction, originalIssue, testProcedureOptions]
+  );
+
   // Check if original issue, function, or test procedure have changed since AI draft was generated
   const hasParamsChanged = useMemo(() => {
     if (!lastGeneratedParams || !isAiGenerated) return false;
     return (
       stripHtmlToText(lastGeneratedParams.originalIssue).trim() !==
-        stripHtmlToText(originalIssue).trim() ||
+        baseInputsValidation.normalizedOriginalIssue ||
       lastGeneratedParams.selectedFunction !== selectedFunction ||
-      lastGeneratedParams.testProcedure !== testProcedure
+      lastGeneratedParams.testProcedure.trim() !== baseInputsValidation.normalizedTestProcedure
     );
-  }, [lastGeneratedParams, isAiGenerated, originalIssue, selectedFunction, testProcedure]);
+  }, [
+    lastGeneratedParams,
+    isAiGenerated,
+    baseInputsValidation.normalizedOriginalIssue,
+    baseInputsValidation.normalizedTestProcedure,
+    selectedFunction,
+  ]);
 
-  const isRegenerateActive = hasParamsChanged && !isBannerDismissed;
+  const isRegenerateActive = hasParamsChanged && baseInputsValidation.isValid && !isBannerDismissed;
+
+  const regenerateInactiveHint =
+    hasParamsChanged && !baseInputsValidation.isValid && !isBannerDismissed
+      ? formatAiRegenValidationHint(baseInputsValidation.missingFields)
+      : undefined;
+
+  const studioOriginalIssueError =
+    isAiGenerated && !baseInputsValidation.hasValidOriginalIssue
+      ? 'Please enter a valid Original Issue.'
+      : undefined;
+
+  const studioTestProcedureError =
+    isAiGenerated && !baseInputsValidation.hasValidTestProcedure
+      ? 'Please select a valid Test Procedure.'
+      : undefined;
 
   // Reset form ONLY when dialog opens (do not depend on async testProcedureOptions!)
   useEffect(() => {
@@ -793,12 +830,16 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
 
   // Trigger Initial AI Generation (Calls Flow & Logs to Dataverse)
   const handleGenerateAi = async () => {
-    if (!testProcedure) {
+    if (!baseInputsValidation.hasValidTestProcedure) {
       alert('Please select a Test Procedure.');
       return;
     }
-    if (!originalIssue.trim()) {
-      alert('Please enter the Original Issue text before generating AI fields.');
+    if (!baseInputsValidation.hasValidFunction) {
+      alert('Please select a valid Function (IT or FinOps).');
+      return;
+    }
+    if (!baseInputsValidation.hasValidOriginalIssue) {
+      alert('Please enter a valid Original Issue before generating AI fields.');
       return;
     }
 
@@ -894,6 +935,9 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
 
   // Trigger AI Regeneration with Remarks & open Compare Dialog
   const handleRegenerateAi = async () => {
+    if (!baseInputsValidation.isValid) {
+      return;
+    }
     setIsAiLoading(true);
     setPreviousAiData({ ...aiData });
     previousFieldLogIdsRef.current = { ...aiFieldLogIdsRef.current };
@@ -1202,8 +1246,29 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     if (!hasRichText(originalIssue)) {
       return 'Please enter the Original Issue narrative.';
     }
+    const dateValidation = validateRemediationDates({
+      initialAgreedRemediationDate,
+      revisedRemediationDate,
+    });
+    if (!dateValidation.isValid && dateValidation.errorMessage) {
+      setIsAdditionalOpen(true);
+      return dateValidation.errorMessage;
+    }
     if (action !== 'submit') {
       return null;
+    }
+
+    const aiValidation = validateMandatoryAiFields({
+      title: aiData.updatedIssueHeader,
+      description: aiData.description,
+      rootCause: aiData.rootCause,
+      impact: aiData.impact,
+      recommendation: aiData.recommendation,
+    });
+    if (!aiValidation.isValid) {
+      return `Please fill in all mandatory AI fields before submitting: ${aiValidation.missingFields
+        .map((f) => f.label)
+        .join(', ')}.`;
     }
 
     const { baseRole } = getRoleDetails(userRole);
@@ -1213,7 +1278,6 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     if (baseRole === 'manager' && !hasBizResponse) {
       const missing: string[] = [];
       if (!primaryBusinessOwner) missing.push('Accountable contact');
-      if (!complianceObserver) missing.push('Compliance Observer');
       if (!initialAgreedRemediationDate) missing.push('Initial agreed remediation date');
       if (missing.length > 0) {
         setIsAdditionalOpen(true);
@@ -1228,7 +1292,6 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       const ratingIsTbd = isTbdRating(criticality);
       if (!isValidSubmissionRating(criticality) && !ratingIsTbd) missing.push('Rating');
       if (!primaryBusinessOwner) missing.push('Accountable contact');
-      if (!complianceObserver) missing.push('Compliance Observer');
       if (!initialAgreedRemediationDate) missing.push('Initial agreed remediation date');
       if (!reasonToAddManagementResponse.trim()) missing.push('Reason to add Management Response');
       if (ratingIsTbd || missing.length > 0) {
@@ -1442,7 +1505,9 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
           reportRef: reportReference ? Number(reportReference) : nextReportRefNumber,
           reportReference: reportReference ? Number(reportReference) : nextReportRefNumber,
           findingOwners: findingOwners.map((id) => {
-            const user = systemUsers.find((u) => u.value === id);
+            const user =
+              findingOwnerSearch.systemUsers.find((u) => u.value === id) ||
+              systemUsers.find((u) => u.value === id);
             return {
               id,
               ioid: id,
@@ -1644,6 +1709,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     accountableSearch,
     supportingSearch,
     observerSearch,
+    findingOwnerSearch,
   };
 
   // ===========================================================================
@@ -1715,14 +1781,17 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         onTestProcedureChange={handleTestProcedureChange}
         testProcedureOptions={testProcedureOptions}
         isProceduresLoading={isProceduresLoading}
+        testProcedureError={studioTestProcedureError}
         selectedFunction={selectedFunction}
         onFunctionChange={handleFunctionChange}
         originalIssue={originalIssue}
         onOriginalIssueChange={handleOriginalIssueChange}
+        originalIssueError={studioOriginalIssueError}
         isAdditionalOpen={isAdditionalOpen}
         onToggleAdditional={() => setIsAdditionalOpen(!isAdditionalOpen)}
         additionalFieldsState={additionalFieldsState}
         isRegenerateActive={isRegenerateActive}
+        regenerateInactiveHint={regenerateInactiveHint}
         isAiLoading={isAiLoading}
         onDismissRegenerateBanner={() => setIsBannerDismissed(true)}
         onRegenerateAi={handleRegenerateAi}

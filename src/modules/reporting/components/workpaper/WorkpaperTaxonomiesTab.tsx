@@ -10,6 +10,7 @@ import {
 import { SharedRichTextInput } from '../../../../components/shared/inputs/SharedRichTextInput';
 import { Edit3, CheckCircle2 } from 'lucide-react';
 import type { ContactDropdownSearchBundle } from '../../hooks/useSystemUserSearch';
+import { getTodayLocalIsoDate, isPastDate } from '../../utils/workflowValidation';
 
 interface WorkpaperTaxonomiesTabProps {
   issue: Issue;
@@ -34,6 +35,7 @@ interface WorkpaperTaxonomiesTabProps {
   accountableSearch?: ContactDropdownSearchBundle;
   supportingSearch?: ContactDropdownSearchBundle;
   observerSearch?: ContactDropdownSearchBundle;
+  findingOwnerSearch?: ContactDropdownSearchBundle;
   onFieldChange: (field: keyof Issue, value: any) => void;
   onFieldsPatch?: (patch: Partial<Issue>) => void;
   renderCommentTrigger: (fieldKey: string, fieldLabel: string) => React.ReactNode;
@@ -68,6 +70,7 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
   accountableSearch,
   supportingSearch,
   observerSearch,
+  findingOwnerSearch,
   onFieldChange,
   onFieldsPatch,
   renderCommentTrigger,
@@ -85,6 +88,7 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
   const accSearch = accountableSearch || fallbackSearch;
   const supSearch = supportingSearch || fallbackSearch;
   const obsSearch = observerSearch || fallbackSearch;
+  const ownerSearch = findingOwnerSearch || fallbackSearch;
 
   const selectedAccountableContact = React.useMemo(() => {
     const contactId = issue.primaryBusinessOwnerId || issue.businessContactId;
@@ -479,22 +483,35 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
         label="Issue/Finding Owner(s)"
         value={findingOwnerIds}
         onChange={(vals) => {
+          const existingOwnerMap = new Map(
+            (Array.isArray(issue.findingOwners) ? issue.findingOwners : []).map((fo) => [
+              fo.ownerId || fo.id,
+              fo,
+            ])
+          );
           const mappedOwners = vals.map((id) => {
-            const u = systemUsers.find((usr) => usr.value === id);
+            const u = ownerSearch.systemUsers.find((usr) => usr.value === id);
+            const prevOwner = existingOwnerMap.get(id);
             return {
               id,
               ioid: id,
               issueId: issue.id,
               ownerId: id,
-              ownerName: u?.label || id,
-              ownerEmail: u?.email || '',
+              ownerName: u?.label || prevOwner?.ownerName || id,
+              ownerEmail: u?.email || prevOwner?.ownerEmail || '',
             };
           });
           onFieldChange('findingOwners', mappedOwners);
         }}
-        options={systemUsers}
+        onInputChange={(val, reason) => ownerSearch.handleSearchUsers?.(val, reason)}
+        loading={ownerSearch.isUsersLoading}
+        loadingText="Searching users..."
+        hasMore={ownerSearch.hasMoreUsers}
+        isLoadingMore={ownerSearch.isLoadingMoreUsers}
+        onLoadMore={ownerSearch.handleLoadMoreUsers}
+        options={ownerSearch.systemUsers}
         disabled={isFieldDisabled}
-        placeholder="Select Issue/Finding Owner(s)..."
+        placeholder="Search Issue/Finding Owner(s) by name or email..."
       />
 
       {/* 21. Recommendation Title */}
@@ -553,11 +570,15 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
             ? issue.revisedRemediationDate
             : issue.exceptionRemedDate
         );
+        const todayIso = getTodayLocalIsoDate();
+        const isPastInitial = !isFieldDisabled && isPastDate(initialAgreedVal);
+        const isPastRevised = !isFieldDisabled && isPastDate(revisedVal);
         return (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
             <SharedTextInput
               label="Initial agreed remediation date"
               type="date"
+              min={todayIso}
               value={initialAgreedVal}
               onChange={(val) => {
                 patchFields({
@@ -566,12 +587,15 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
                   remediationTargetDate: val,
                 });
               }}
+              error={isPastInitial}
+              errorMessage={isPastInitial ? 'Initial agreed remediation date cannot be a past date.' : undefined}
               disabled={isFieldDisabled}
               extraHeaderActions={renderCommentTrigger('agreedRemediationDate', 'Initial agreed remediation date')}
             />
             <SharedTextInput
               label="Revised Remediation date"
               type="date"
+              min={todayIso}
               value={revisedVal}
               onChange={(val) => {
                 patchFields({
@@ -580,6 +604,8 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
                   hasExceptionRemedDate: Boolean(val),
                 });
               }}
+              error={isPastRevised}
+              errorMessage={isPastRevised ? 'Revised Remediation date cannot be a past date.' : undefined}
               disabled={isFieldDisabled}
               extraHeaderActions={renderCommentTrigger('revisedRemediationDate', 'Revised Remediation date')}
             />

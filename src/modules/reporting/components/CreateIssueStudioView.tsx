@@ -41,14 +41,17 @@ export interface CreateIssueStudioViewProps {
   isProceduresLoading?: boolean;
   selectedFunction: 'IT' | 'FinOps';
   onFunctionChange: (func: 'IT' | 'FinOps') => void;
+  testProcedureError?: string;
   originalIssue: string;
   onOriginalIssueChange: (val: string) => void;
+  originalIssueError?: string;
   isAdditionalOpen: boolean;
   onToggleAdditional: () => void;
   additionalFieldsState: IssueAdditionalFieldsState;
 
   // Right column AI fields
   isRegenerateActive: boolean;
+  regenerateInactiveHint?: string;
   isAiLoading: boolean;
   onDismissRegenerateBanner: () => void;
   onRegenerateAi: () => void;
@@ -80,14 +83,17 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
   onTestProcedureChange,
   testProcedureOptions,
   isProceduresLoading = false,
+  testProcedureError,
   selectedFunction,
   onFunctionChange,
   originalIssue,
   onOriginalIssueChange,
+  originalIssueError,
   isAdditionalOpen,
   onToggleAdditional,
   additionalFieldsState,
   isRegenerateActive,
+  regenerateInactiveHint,
   isAiLoading,
   onDismissRegenerateBanner,
   onRegenerateAi,
@@ -185,6 +191,8 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
                         : 'Select Test Procedure'
                   }
                   required
+                  error={Boolean(testProcedureError)}
+                  errorMessage={testProcedureError}
                 />
               </div>
 
@@ -248,6 +256,7 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
                 onChange={onOriginalIssueChange}
                 placeholder="Enter observation notes, sampled exceptions, or discovered variance..."
                 required
+                error={originalIssueError}
                 minHeight={120}
               />
             </div>
@@ -337,6 +346,7 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
               {/* Always-Visible Regeneration Container */}
               <AiRegenerationBanner
                 isRegenerateActive={isRegenerateActive}
+                inactiveHint={regenerateInactiveHint}
                 isAiLoading={isAiLoading}
                 onDismiss={onDismissRegenerateBanner}
                 onRegenerate={onRegenerateAi}
@@ -378,7 +388,6 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
                   referenceLabel="References"
                   referenceValue={aiData.nonComplianceReferences}
                   onReferenceChange={(v) => onAiFieldChange('nonComplianceReferences', v)}
-                  referenceRequired
                   remark={fieldRemarks.description}
                   onRemarkChange={(r) => onFieldRemarkChange('description', r)}
                   aiOptions={aiFormattingOptions}

@@ -459,12 +459,45 @@ export const getEngagementWorkflowState = (job: any) => {
 
   const allAssignees = getEngagementAssignees(job);
   const staffAssignees = toEngagementAssignees(staffUsers, 'auditor');
+  const tcAssignees = toEngagementAssignees(tcUsers, 'team-coordinator');
   const dirAssignees = toEngagementAssignees(dirUsers, 'director');
   const mgrAssignees = toEngagementAssignees(mgrUsers, 'manager');
   const vpAssignees = toEngagementAssignees(vpUsers, 'vp');
 
-  const defaultStaff = staffAssignees.length > 0 ? staffAssignees.map((u) => u.displayName) : ['Unassigned'];
   const defaultDir = dirAssignees.length > 0 ? dirAssignees.map((u) => u.displayName) : ['Unassigned'];
+
+  const buildZeroActiveIssuesState = (resolvedStatus: string) => {
+    const fallbackTiers: Array<{
+      assignees: EngagementAssignee[];
+      queueLabel: string;
+      variant: string;
+    }> = [
+      { assignees: staffAssignees, queueLabel: 'Staff', variant: 'staff' },
+      { assignees: tcAssignees, queueLabel: 'Team Coordinator', variant: 'team-coordinator' },
+      { assignees: mgrAssignees, queueLabel: 'Manager', variant: 'manager' },
+      { assignees: dirAssignees, queueLabel: 'Director', variant: 'director' },
+      { assignees: vpAssignees, queueLabel: 'Vice President', variant: 'vp' },
+    ];
+    const matchedTier =
+      fallbackTiers.find((tier) => tier.assignees.length > 0) || fallbackTiers[0];
+    const resolvedOwners =
+      matchedTier.assignees.length > 0
+        ? matchedTier.assignees.map((u) => u.displayName)
+        : ['Unassigned'];
+
+    return {
+      status: resolvedStatus,
+      queue: matchedTier.queueLabel,
+      queueList: [matchedTier.queueLabel],
+      queueVariant: matchedTier.variant,
+      owners: resolvedOwners,
+      ownerAssignees: matchedTier.assignees,
+      ownerText: resolvedOwners.join(', '),
+      ownersByRole: { [matchedTier.queueLabel]: resolvedOwners },
+      isPendingBusiness: false,
+      issuesCount: 0,
+    };
+  };
 
   // Rule A: Completed -> Closed / Finalized
   if (status === ENGAGEMENT_STATUS.COMPLETED) {
@@ -589,35 +622,9 @@ export const getEngagementWorkflowState = (job: any) => {
     };
   }
 
-  // Rule B.2: Not Started -> Staff (preserve Audit Report Inprogress even when active issues count is 0)
-  if (status === ENGAGEMENT_STATUS.NOT_STARTED) {
-    return {
-      status: ENGAGEMENT_STATUS.NOT_STARTED,
-      queue: 'Staff',
-      queueList: ['Staff'],
-      queueVariant: 'staff',
-      owners: defaultStaff,
-      ownerAssignees: staffAssignees,
-      ownerText: defaultStaff.join(', '),
-      ownersByRole: { Staff: defaultStaff },
-      isPendingBusiness: false,
-      issuesCount: 0
-    };
-  }
-
-  if (engIssues.length === 0) {
-    return {
-      status,
-      queue: 'Staff',
-      queueList: ['Staff'],
-      queueVariant: 'staff',
-      owners: defaultStaff,
-      ownerAssignees: staffAssignees,
-      ownerText: defaultStaff.join(', '),
-      ownersByRole: { Staff: defaultStaff },
-      isPendingBusiness: false,
-      issuesCount: 0
-    };
+  // Rule B.2: Not Started or all issues excluded (0 active issues) -> Staff (cascading if unassigned)
+  if (status === ENGAGEMENT_STATUS.NOT_STARTED || engIssues.length === 0) {
+    return buildZeroActiveIssuesState(status);
   }
 
   // Rule C: Report-Level Executive Review Gates (VP & Director)
@@ -917,9 +924,18 @@ export const isAuditNeedingAction = (
   const wf = getEngagementWorkflowState(job);
   if (wf.status === ENGAGEMENT_STATUS.COMPLETED) return false;
 
-  // 1. Staff Auditor: When engagement is strictly Not Started, it needs Staff drafting action
-  if (baseRole === 'auditor' && wf.status === ENGAGEMENT_STATUS.NOT_STARTED) {
-    return true;
+  // 1. Not Started or Audit Report Inprogress with 0 active issues (e.g., all issues excluded):
+  // Engagement needs Staff (or lowest assigned tier) drafting / Executive Summary action.
+  if (
+    wf.status === ENGAGEMENT_STATUS.NOT_STARTED ||
+    (wf.status === ENGAGEMENT_STATUS.AUDIT_IN_PROGRESS && wf.issuesCount === 0)
+  ) {
+    if (wf.ownerAssignees.length > 0) {
+      return wf.ownerAssignees.some(
+        (owner) => getRoleDetails(owner.roleId || owner.roleName).baseRole === baseRole
+      );
+    }
+    return baseRole === 'auditor';
   }
 
   // 2. Executive / Post-Audit Report stage alignment (Dual-Track IT + FinOps Queue Matching)
@@ -1523,7 +1539,6 @@ export function evaluateIssueStageEditability(
 
   const userTier = (() => {
     if (options?.isUnassignedAdmin) return 0;
-    if (options?.isStaffedAdmin) return 99;
     const rLower = (userRole || '').trim().toLowerCase();
     if (rLower.includes('admin')) return 99;
     const { baseRole } = getRoleDetails(userRole);

@@ -1,10 +1,11 @@
-import React, { useId } from 'react';
+import React, { useId, useMemo } from 'react';
 import Select from '@mui/material/Select';
 import type { SelectChangeEvent } from '@mui/material/Select';
 import MenuItem from '@mui/material/MenuItem';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import { SharedFieldLabel } from '../common/SharedFieldLabel';
 import { SharedFieldError } from '../common/SharedFieldError';
+import { sortOptionsAscending } from '../../../utils/sortUtils';
 
 export interface RecipientSelectOption {
   id: string;
@@ -57,6 +58,10 @@ export const SharedRecipientSelect: React.FC<SharedRecipientSelectProps> = ({
   const generatedId = useId();
   const selectId = externalId || `recipient-select-${generatedId}`;
   const helperId = `${selectId}-helper`;
+  const sortedOptions = useMemo(
+    () => sortOptionsAscending(options, (opt) => opt.displayName || opt.name),
+    [options]
+  );
 
   const handleChange = (event: SelectChangeEvent<string>) => {
     onChange(event.target.value);
@@ -161,7 +166,7 @@ export const SharedRecipientSelect: React.FC<SharedRecipientSelectProps> = ({
                 </span>
               );
             }
-            const match = options.find((opt) => opt.id === selectedVal);
+            const match = sortedOptions.find((opt) => opt.id === selectedVal);
             if (!match) {
               return (
                 <span style={{ color: '#1E293B', fontSize: 'var(--type-input-text-size, 12.5px)' }}>
@@ -201,8 +206,12 @@ export const SharedRecipientSelect: React.FC<SharedRecipientSelectProps> = ({
             },
             slotProps: {
               paper: {
-                className: 'mt-1 rounded-md border border-slate-200 shadow-lg overflow-hidden py-1 max-h-72 no-scrollbar',
+                className: 'mt-1 rounded-md border border-slate-200 shadow-lg py-1 slim-light-scrollbar',
                 sx: {
+                  maxHeight: '288px',
+                  overflowY: 'auto',
+                  overflowX: 'hidden',
+                  overscrollBehavior: 'contain',
                   '& .MuiMenuItem-root': {
                     paddingY: '8px',
                     paddingX: '12px',
@@ -225,7 +234,7 @@ export const SharedRecipientSelect: React.FC<SharedRecipientSelectProps> = ({
             },
           }}
         >
-          {options.map((opt) => (
+          {sortedOptions.map((opt) => (
             <MenuItem
               key={opt.id}
               value={opt.id}

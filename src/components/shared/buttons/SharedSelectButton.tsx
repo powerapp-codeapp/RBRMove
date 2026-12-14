@@ -147,9 +147,13 @@ export const SharedSelectButton: React.FC<SharedSelectButtonProps> = ({
         elevation={0}
         slotProps={{
           paper: {
-            className: 'mt-1 rounded-md shadow-lg overflow-hidden py-1 max-h-60',
+            className: 'mt-1 rounded-md shadow-lg py-1 slim-light-scrollbar',
             sx: {
               mt: '4px',
+              maxHeight: '240px',
+              overflowY: 'auto',
+              overflowX: 'hidden',
+              overscrollBehavior: 'contain',
               minWidth: menuWidth,
               borderRadius: '6px',
               border: 'none',
