@@ -18,6 +18,7 @@ interface WorkpaperBusinessResponseTabProps {
   isBizResponseEmpty: boolean;
   isEditingBizOnBehalf: boolean;
   canAddBizOnBehalf: boolean;
+  bizOnBehalfBlockedReason?: string;
   onToggleBizOnBehalf: (active: boolean) => void;
   currentCommentUserName?: string;
   currentCommentUserRole?: string;
@@ -30,6 +31,7 @@ export const WorkpaperBusinessResponseTab: React.FC<WorkpaperBusinessResponseTab
   isBizResponseEmpty,
   isEditingBizOnBehalf,
   canAddBizOnBehalf,
+  bizOnBehalfBlockedReason,
   onToggleBizOnBehalf,
   currentCommentUserName,
   currentCommentUserRole,
@@ -195,19 +197,38 @@ export const WorkpaperBusinessResponseTab: React.FC<WorkpaperBusinessResponseTab
           )}
         </div>
 
-        {/* Action Button: Edit on behalf if already completed */}
-        {hasResponse && canAddBizOnBehalf && (
-          <SharedButton
-            variant="secondary"
-            size="small"
-            onClick={() => onToggleBizOnBehalf(true)}
-            style={{ fontSize: '11.5px', padding: '4px 10px', height: '28px' }}
-          >
-            <Edit3 size={12} style={{ marginRight: '4px' }} />
-            Edit Response on Behalf
-          </SharedButton>
+        {/* Action Button: Edit on behalf if already completed, or notice when restricted */}
+        {hasResponse && (
+          canAddBizOnBehalf ? (
+            <SharedButton
+              variant="secondary"
+              size="small"
+              onClick={() => onToggleBizOnBehalf(true)}
+              style={{ fontSize: '11.5px', padding: '4px 10px', height: '28px' }}
+            >
+              <Edit3 size={12} style={{ marginRight: '4px' }} />
+              Edit Response on Behalf
+            </SharedButton>
+          ) : null
         )}
       </div>
+
+      {/* Explicit Informational Remarks Notice when On-Behalf Add/Edit is restricted (MR3) */}
+      {!canAddBizOnBehalf && bizOnBehalfBlockedReason && (
+        <div
+          style={{
+            padding: '10px 12px',
+            backgroundColor: '#EFF6FF',
+            borderRadius: '6px',
+            border: '1px solid #BFDBFE',
+            fontSize: '12px',
+            color: '#1E3A8A',
+            lineHeight: '1.4',
+          }}
+        >
+          {bizOnBehalfBlockedReason}
+        </div>
+      )}
 
       {/* Case 1: Business Response is empty */}
       {isBizResponseEmpty ? (

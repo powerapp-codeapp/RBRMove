@@ -82,6 +82,15 @@
           "required": true,
           "maxLength": 100
         },
+        "iar_logicalname": {
+          "type": "string",
+          "title": "Logical Name",
+          "x-ms-dataverse-attribute": "iar_logicalname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "iar_LogicalName",
+          "required": true,
+          "maxLength": 100
+        },
         "iar_logickey": {
           "type": "string",
           "title": "Logic Key",
@@ -380,6 +389,7 @@
       "required": [
         "createdbyyominame",
         "createdonbehalfbyyominame",
+        "iar_logicalname",
         "iar_logickey",
         "iar_masterid",
         "iar_name",

@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
 import { SharedButton } from '../../../components/shared';
+import { AiGenerationProgressBar, AiInlineErrorAlert } from './AiGenerationFeedback';
 
 export const AI_REGEN_BUTTON_LABEL = 'Regenerate with AI';
 export const AI_REGEN_ACTIVE_MESSAGE =
@@ -15,6 +16,8 @@ export function formatAiRegenValidationHint(missingFields: string[]): string {
 export interface AiRegenerationBannerProps {
   isRegenerateActive: boolean;
   isAiLoading: boolean;
+  aiError?: string | null;
+  onDismissAiError?: () => void;
   inactiveHint?: string;
   onDismiss: () => void;
   onRegenerate: () => void;
@@ -23,26 +26,29 @@ export interface AiRegenerationBannerProps {
 export const AiRegenerationBanner: React.FC<AiRegenerationBannerProps> = ({
   isRegenerateActive,
   isAiLoading,
+  aiError,
+  onDismissAiError,
   inactiveHint,
   onDismiss,
   onRegenerate,
 }) => {
   return (
-    <div
-      style={{
-        backgroundColor: isRegenerateActive ? '#EFF6FF' : '#F8FAFC',
-        border: isRegenerateActive ? '1px solid #BFDBFE' : '1px solid #E2E8F0',
-        borderRadius: '8px',
-        padding: '12px 16px',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: '14px',
-        boxShadow: isRegenerateActive ? '0 1px 3px rgba(0, 0, 153, 0.08)' : 'none',
-        transition: 'all 0.2s ease',
-        flexShrink: 0,
-      }}
-    >
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flexShrink: 0 }}>
+      <div
+        style={{
+          backgroundColor: isRegenerateActive ? '#EFF6FF' : '#F8FAFC',
+          border: isRegenerateActive ? '1px solid #BFDBFE' : '1px solid #E2E8F0',
+          borderRadius: '8px',
+          padding: '12px 16px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '14px',
+          boxShadow: isRegenerateActive ? '0 1px 3px rgba(0, 0, 153, 0.08)' : 'none',
+          transition: 'all 0.2s ease',
+          flexShrink: 0,
+        }}
+      >
       <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flex: 1 }}>
         <div
           style={{
@@ -110,6 +116,27 @@ export const AiRegenerationBanner: React.FC<AiRegenerationBannerProps> = ({
           {isAiLoading ? 'Regenerating...' : AI_REGEN_BUTTON_LABEL}
         </SharedButton>
       </div>
+    </div>
+
+      {isAiLoading && (
+        <div
+          style={{
+            padding: '10px 14px',
+            backgroundColor: '#F8FAFC',
+            border: '1px solid #E2E8F0',
+            borderRadius: '6px',
+          }}
+        >
+          <AiGenerationProgressBar
+            isLoading={isAiLoading}
+            label="Regenerating Audit Finding with AI..."
+            maxWidth="100%"
+            compact
+          />
+        </div>
+      )}
+
+      <AiInlineErrorAlert message={aiError} onDismiss={onDismissAiError} />
     </div>
   );
 };

@@ -53,6 +53,8 @@ export interface CreateIssueStudioViewProps {
   isRegenerateActive: boolean;
   regenerateInactiveHint?: string;
   isAiLoading: boolean;
+  aiError?: string | null;
+  onDismissAiError?: () => void;
   onDismissRegenerateBanner: () => void;
   onRegenerateAi: () => void;
   aiData: AiFields;
@@ -71,7 +73,12 @@ export interface CreateIssueStudioViewProps {
   // Footer actions
   onOpenGuidelines: () => void;
   onSaveDraft: () => void;
-  onSubmitFinding: () => void;
+  onSubmitFinding: (submitIntent?: 'managerCompleted' | 'submitToBusiness') => void;
+  creatorBaseRole?: string;
+  isCrossFunction?: boolean;
+  hasBizResponse?: boolean;
+  submitDisabledReason?: string | null;
+  submitToBusinessDisabledReason?: string | null;
   savePhase?: 'idle' | 'saving' | 'saved' | 'submitting' | 'submitted';
 }
 
@@ -95,6 +102,8 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
   isRegenerateActive,
   regenerateInactiveHint,
   isAiLoading,
+  aiError,
+  onDismissAiError,
   onDismissRegenerateBanner,
   onRegenerateAi,
   aiData,
@@ -107,9 +116,26 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
   onOpenGuidelines,
   onSaveDraft,
   onSubmitFinding,
+  creatorBaseRole = 'auditor',
+  isCrossFunction = false,
+  hasBizResponse = false,
+  submitDisabledReason = null,
+  submitToBusinessDisabledReason = null,
   savePhase = 'idle',
 }) => {
   const isSaveBusy = savePhase === 'saving' || savePhase === 'submitting' || savePhase === 'saved' || savePhase === 'submitted';
+  const isSubmitHidden = creatorBaseRole === 'director' || creatorBaseRole === 'vp' || creatorBaseRole === 'unknown' || creatorBaseRole === 'primary-business-contact';
+  const crossFunctionTooltip = `Cross-function finding (${selectedFunction}): only ${selectedFunction} reviewers can submit this issue forward.`;
+  const submitLabel =
+    creatorBaseRole === 'team-coordinator'
+      ? 'Submit to Manager'
+      : creatorBaseRole === 'manager'
+        ? 'Submit Issue'
+        : 'Submit to TC';
+  const isPrimarySubmitDisabled =
+    isAiLoading || isSaveBusy || isCrossFunction || Boolean(submitDisabledReason);
+  const isSubmitToBizDisabled =
+    isAiLoading || isSaveBusy || isCrossFunction || Boolean(submitToBusinessDisabledReason);
   return (
     <div
       className="create-issue-studio-root"
@@ -348,6 +374,8 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
                 isRegenerateActive={isRegenerateActive}
                 inactiveHint={regenerateInactiveHint}
                 isAiLoading={isAiLoading}
+                aiError={aiError}
+                onDismissAiError={onDismissAiError}
                 onDismiss={onDismissRegenerateBanner}
                 onRegenerate={onRegenerateAi}
               />
@@ -519,49 +547,86 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
               startIcon={<BookOpen size={14} />}
               onClick={onOpenGuidelines}
               disabled={isSaveBusy}
-              style={{
-                borderColor: '#000099',
-                color: '#000099',
-                fontWeight: 600,
-              }}
             >
               AI POV
             </SharedButton>
           </span>
         </SharedTooltip>
 
-        <SharedTooltip title="Save finding as draft in current reviewer tier" placement="top">
+        {!isSubmitHidden && (creatorBaseRole !== 'manager' || hasBizResponse) && (
+          <SharedTooltip
+            title={
+              isCrossFunction
+                ? crossFunctionTooltip
+                : submitDisabledReason ||
+                  (creatorBaseRole === 'manager'
+                    ? 'Mark finding review as Manager Completed'
+                    : 'Advance finding to next review tier')
+            }
+            placement="top"
+          >
+            <span>
+              <SharedButton
+                variant={savePhase === 'submitted' ? 'success' : 'outline'}
+                loading={savePhase === 'submitting'}
+                startIcon={savePhase === 'submitted' ? <CheckCircle2 size={14} /> : <Send size={14} />}
+                onClick={() =>
+                  onSubmitFinding(creatorBaseRole === 'manager' ? 'managerCompleted' : undefined)
+                }
+                disabled={isPrimarySubmitDisabled}
+              >
+                {savePhase === 'submitting'
+                  ? 'Submitting...'
+                  : savePhase === 'submitted'
+                    ? 'Submitted'
+                    : submitLabel}
+              </SharedButton>
+            </span>
+          </SharedTooltip>
+        )}
+
+        {!isSubmitHidden && creatorBaseRole === 'manager' && (
+          <SharedTooltip
+            title={
+              isCrossFunction
+                ? crossFunctionTooltip
+                : submitToBusinessDisabledReason ||
+                  'Route finding to Business Manager for Management Response'
+            }
+            placement="top"
+          >
+            <span>
+              <SharedButton
+                variant={!hasBizResponse && savePhase === 'submitted' ? 'success' : 'outline'}
+                loading={!hasBizResponse && savePhase === 'submitting'}
+                startIcon={!hasBizResponse && savePhase === 'submitted' ? <CheckCircle2 size={14} /> : <Send size={14} />}
+                onClick={() => onSubmitFinding('submitToBusiness')}
+                disabled={isSubmitToBizDisabled}
+              >
+                {!hasBizResponse && savePhase === 'submitting'
+                  ? 'Submitting...'
+                  : !hasBizResponse && savePhase === 'submitted'
+                    ? 'Submitted'
+                    : 'Submit to Business'}
+              </SharedButton>
+            </span>
+          </SharedTooltip>
+        )}
+
+        <SharedTooltip title="Add finding directly into your current review tier queue" placement="top">
           <span>
             <SharedButton
-              variant={savePhase === 'saved' ? 'success' : 'outline'}
+              variant={savePhase === 'saved' ? 'success' : 'primary'}
               loading={savePhase === 'saving'}
               startIcon={savePhase === 'saved' ? <CheckCircle2 size={14} /> : <Save size={14} />}
               onClick={onSaveDraft}
               disabled={isAiLoading || isSaveBusy}
             >
               {savePhase === 'saving'
-                ? 'Saving...'
+                ? 'Adding...'
                 : savePhase === 'saved'
-                  ? 'Saved'
-                  : 'Save Draft'}
-            </SharedButton>
-          </span>
-        </SharedTooltip>
-
-        <SharedTooltip title="Advance finding to next review tier" placement="top">
-          <span>
-            <SharedButton
-              variant={savePhase === 'submitted' ? 'success' : 'primary'}
-              loading={savePhase === 'submitting'}
-              startIcon={savePhase === 'submitted' ? <CheckCircle2 size={14} /> : <Send size={14} />}
-              onClick={onSubmitFinding}
-              disabled={isAiLoading || isSaveBusy}
-            >
-              {savePhase === 'submitting'
-                ? 'Submitting...'
-                : savePhase === 'submitted'
-                  ? 'Submitted'
-                  : 'Submit Finding'}
+                  ? 'Added'
+                  : 'Add Issue'}
             </SharedButton>
           </span>
         </SharedTooltip>

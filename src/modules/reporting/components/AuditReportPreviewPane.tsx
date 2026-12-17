@@ -15,6 +15,8 @@ interface AuditReportPreviewPaneProps {
   isCollapsed: boolean;
   onToggleCollapse: (collapsed: boolean) => void;
   onIncludeIssue: (issueId: string) => void;
+  canIncludeSelectedIssue?: boolean;
+  includeBlockedReason?: string;
   engagementFileName?: string;
   auditableEntityName?: string;
 }
@@ -25,6 +27,8 @@ export const AuditReportPreviewPane: React.FC<AuditReportPreviewPaneProps> = ({
   isCollapsed,
   onToggleCollapse,
   onIncludeIssue,
+  canIncludeSelectedIssue = true,
+  includeBlockedReason,
   engagementFileName = 'Audit Report',
   auditableEntityName = 'GA&A Internal Audit',
 }) => {
@@ -131,6 +135,8 @@ export const AuditReportPreviewPane: React.FC<AuditReportPreviewPaneProps> = ({
                 <div>
                   <ReportPreviewExcludedNotice
                     onIncludeIssue={() => onIncludeIssue(selectedIssue.id)}
+                    canInclude={canIncludeSelectedIssue}
+                    disabledReason={includeBlockedReason}
                     excludedBy={selectedIssue.excludedBy || selectedIssue.lastEditedBy}
                   />
                   <div

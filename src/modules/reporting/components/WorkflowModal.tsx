@@ -63,13 +63,15 @@ const BYPASSED_STAGE = { label: 'Bypassed', color: '#64748B', bg: '#F1F5F9' };
 function deriveOriginTierFromStatusText(statusText?: string | null): number | null {
   const s = String(statusText || '').toLowerCase().trim();
   if (!s) return null;
-  if (s.includes('vp')) return 5;
-  if (s.includes('director') && !s.includes('ready for director') && !s.includes('pending submission')) return 4;
+  if (s === 'pending vp' || s === 'in progress vp' || s === 're-evaluation vp') return 5;
+  if (s === 'pending director' || s === 'in progress director' || s === 're-evaluation director' || s === 'director completed') return 4;
   if (
-    s.includes('in progress manager') ||
-    s.includes('in progress mgr') ||
-    s.includes('review completed manager') ||
-    s.includes('manager completed') ||
+    s === 'pending manager' ||
+    s === 'in progress manager' ||
+    s === 'in progress mgr' ||
+    s === 'manager completed' ||
+    s === 'review completed manager' ||
+    s === 're-evaluation manager' ||
     s.includes('waiting for other') ||
     s.includes('waiting on other') ||
     s.includes('waiting other') ||
@@ -78,8 +80,8 @@ function deriveOriginTierFromStatusText(statusText?: string | null): number | nu
   ) {
     return 3;
   }
-  if (s.includes('in progress tc') || s.includes('pending manager')) return 2;
-  if (s.includes('staff') || s.includes('draft') || s.includes('pending tc')) return 1;
+  if (s === 'pending tc' || s === 'in progress tc' || s === 're-evaluation tc') return 2;
+  if (s === 'pending staff' || s === 'in progress staff' || s === 're-evaluation staff' || s === 'draft' || s === 'drafting') return 1;
   return null;
 }
 
@@ -129,6 +131,7 @@ function extractIssueWorkflowLogEvidence(
 
   // Manager completed review / routed to Business or Director
   const mgrLog = findTransition([
+    'manager completed',
     'review completed manager',
     'waiting for other',
     'waiting on other',
@@ -138,7 +141,7 @@ function extractIssueWorkflowLogEvidence(
   ]);
 
   const dirLog = findTransition(
-    hasCriticalIssue ? ['pending vp'] : ['completed', 'signed off']
+    hasCriticalIssue ? ['pending vp', 'director completed'] : ['completed', 'signed off', 'pending vp']
   );
 
   const vpLog = findTransition(['completed', 'signed off']);
@@ -178,6 +181,8 @@ function inferIssueOriginTier(
   }
 
   const s = String(issue?.status || '').toLowerCase().trim();
+  if (s === 'pending vp' || s === 'in progress vp') return 5;
+  if (s === 'pending director' || s === 'in progress director' || s === 'director completed') return 4;
   if (s.includes('in progress manager') || s.includes('in progress mgr')) return 3;
   if (s.includes('in progress tc')) return 2;
   return 1;
@@ -209,6 +214,8 @@ export const resolveIssueStageStatuses = (
 
   const isStaffBypassed = !evidence.staffLog && originTier > 1;
   const isTcBypassed = !evidence.tcLog && originTier > 2;
+  const isMgrBypassed = !evidence.mgrLog && originTier > 3;
+  const isDirBypassed = !evidence.dirLog && originTier > 4;
 
   const completedStaffStage = isStaffBypassed
     ? BYPASSED_STAGE
@@ -216,6 +223,20 @@ export const resolveIssueStageStatuses = (
   const completedTcStage = isTcBypassed
     ? BYPASSED_STAGE
     : { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+  const completedMgrStage = isMgrBypassed
+    ? BYPASSED_STAGE
+    : { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+  const completedDirStage = isDirBypassed
+    ? BYPASSED_STAGE
+    : { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+
+  const vpEngaged = Boolean(
+    hasCriticalIssue ||
+      evidence.vpLog ||
+      s.includes('vp') ||
+      originTier >= 5 ||
+      String(evidence.dirLog?.newState || '').toLowerCase().includes('vp')
+  );
 
   // Baseline stage statuses
   let staff = completedStaffStage;
@@ -225,7 +246,7 @@ export const resolveIssueStageStatuses = (
     ? { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' }
     : { label: 'Pending', color: '#63666a', bg: '#F8FAFC' };
   let director = { label: 'Pending', color: '#63666a', bg: '#F8FAFC' };
-  let vp = hasCriticalIssue
+  let vp = vpEngaged
     ? { label: 'Pending', color: '#63666a', bg: '#F8FAFC' }
     : { label: 'Not Required', color: '#64748B', bg: '#F1F5F9' };
 
@@ -260,25 +281,29 @@ export const resolveIssueStageStatuses = (
   ) {
     staff = completedStaffStage;
     tc = completedTcStage;
-    manager = s.includes('ready for director')
-      ? { label: '✓ Ready for Director', color: '#087D0D', bg: '#ECFDF5' }
-      : { label: '✓ Cleared (Wait)', color: '#087D0D', bg: '#ECFDF5' };
+    manager = { label: '✓ Completed', color: '#087D0D', bg: '#ECFDF5' };
     business = hasBizResponse
       ? { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' }
       : BYPASSED_STAGE;
-    director = s.includes('ready for director')
-      ? { label: 'Pending Submission', color: '#63666a', bg: '#F1F5F9' }
-      : { label: 'Pending Batch', color: '#63666a', bg: '#F1F5F9' };
+    director = { label: 'Pending', color: '#63666a', bg: '#F1F5F9' };
   } else if (s.includes('manager') || s.includes('mgr')) {
     staff = completedStaffStage;
     tc = completedTcStage;
     manager = s.includes('re-evaluation')
       ? { label: '↺ Re-evaluation', color: '#eb1700', bg: '#FFF1F0' }
       : { label: '⏳ In Progress', color: '#eb1700', bg: '#FFF1F0' };
+  } else if (s === 'director completed') {
+    staff = completedStaffStage;
+    tc = completedTcStage;
+    manager = completedMgrStage;
+    business = hasBizResponse
+      ? { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' }
+      : BYPASSED_STAGE;
+    director = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
   } else if (s.includes('director')) {
     staff = completedStaffStage;
     tc = completedTcStage;
-    manager = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    manager = completedMgrStage;
     business = hasBizResponse
       ? { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' }
       : BYPASSED_STAGE;
@@ -288,25 +313,25 @@ export const resolveIssueStageStatuses = (
   } else if (s.includes('vp')) {
     staff = completedStaffStage;
     tc = completedTcStage;
-    manager = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    manager = completedMgrStage;
     business = hasBizResponse
       ? { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' }
       : BYPASSED_STAGE;
-    director = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    director = completedDirStage;
     vp = s.includes('re-evaluation')
       ? { label: '↺ Re-evaluation', color: '#B45309', bg: '#FEF3C7' }
       : { label: '⏳ In Review', color: '#000099', bg: '#EFF6FF' };
   } else if (s === 'signed off' || s === 'completed') {
     staff = completedStaffStage;
     tc = completedTcStage;
-    manager = { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' };
+    manager = completedMgrStage;
     business = hasBizResponse
       ? { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' }
       : BYPASSED_STAGE;
-    director = hasCriticalIssue
-      ? { label: '✓ Completed', color: '#087D0D', bg: '#F0FDF4' }
+    director = vpEngaged
+      ? completedDirStage
       : { label: '✓ Signed Off', color: '#087D0D', bg: '#F0FDF4' };
-    vp = hasCriticalIssue
+    vp = vpEngaged
       ? { label: '✓ Signed Off', color: '#087D0D', bg: '#F0FDF4' }
       : { label: 'Not Required', color: '#64748B', bg: '#F1F5F9' };
   } else if (s === 'called back') {
@@ -485,13 +510,21 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
     return found?.displayName || found?.name;
   };
 
-  // Helper to compute domain metrics across all 6 stages
+  // Helper to compute function-wise domain metrics across all stages (WG3)
   const computeDomainMetrics = (issueArray: any[]) => {
     const activeIssueArray = issueArray.filter((iss) => !iss.isExcluded && iss.status !== 'Excluded');
     const total = activeIssueArray.length;
+    const domainHasCritical = activeIssueArray.some(
+      (iss) => getCriticalityRank(iss?.criticality || iss?.severity) === 1
+    );
+    const domainVpRequested = activeIssueArray.some((iss) =>
+      String(iss?.status || '').toLowerCase().includes('vp')
+    );
     if (total === 0) {
       return {
         total: 0,
+        domainHasCritical: false,
+        domainVpRequested: false,
         staffCompleted: 0,
         staffActive: 0,
         tcCompleted: 0,
@@ -521,19 +554,20 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
     let vpActive = 0;
 
     activeIssueArray.forEach((iss) => {
-      const stage = resolveIssueStageStatuses(iss, hasCriticalIssue, { assignedUsers });
+      const stage = resolveIssueStageStatuses(iss, domainHasCritical, { assignedUsers });
       const hasBizResp = Boolean((iss.businessManagementResponse || iss.managementResponse || '').trim());
 
-      if (stage.staff.label.includes('Completed')) staffCompleted++;
+      if (stage.staff.label.includes('Completed') || stage.staff.label === 'Bypassed') staffCompleted++;
       if (stage.staff.label.includes('In Progress') || stage.staff.label.includes('Re-evaluation')) staffActive++;
 
-      if (stage.tc.label.includes('Completed')) tcCompleted++;
+      if (stage.tc.label.includes('Completed') || stage.tc.label === 'Bypassed') tcCompleted++;
       if (stage.tc.label.includes('In Progress') || stage.tc.label.includes('Re-evaluation')) tcActive++;
 
       if (
         stage.manager.label.includes('Completed') ||
         stage.manager.label.includes('Cleared') ||
-        stage.manager.label.includes('Ready for Director')
+        stage.manager.label.includes('Ready for Director') ||
+        stage.manager.label === 'Bypassed'
       )
         mgrCompleted++;
       if (
@@ -543,7 +577,11 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
       )
         mgrActive++;
 
-      if (stage.director.label.includes('Completed') || stage.director.label.includes('Signed Off'))
+      if (
+        stage.director.label.includes('Completed') ||
+        stage.director.label.includes('Signed Off') ||
+        stage.director.label === 'Bypassed'
+      )
         dirCompleted++;
       if (stage.director.label.includes('In Progress') || stage.director.label.includes('Re-evaluation'))
         dirActive++;
@@ -559,6 +597,8 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
 
     return {
       total,
+      domainHasCritical,
+      domainVpRequested,
       staffCompleted,
       staffActive,
       tcCompleted,
@@ -578,7 +618,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
   const itMetrics = computeDomainMetrics(itIssues);
   const finOpsMetrics = computeDomainMetrics(finOpsIssues);
 
-  // Clean Pipeline Graph Renderer: Staff -> TC -> Manager -> Director (sub-route Director -> Business -> Manager) -> VP
+  // Clean Pipeline Graph Renderer: Staff -> TC -> Manager -> Director (sub-route Manager <-> Business) -> VP
   const renderPipelineDiagram = ({
     domainLabel,
     metrics,
@@ -596,6 +636,8 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
   }) => {
     const {
       total,
+      domainHasCritical,
+      domainVpRequested,
       staffCompleted,
       staffActive,
       tcCompleted,
@@ -610,6 +652,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
       vpActive,
       isAllCleared,
     } = metrics;
+    const isDomainVpRequired = domainHasCritical || domainVpRequested || vpCompleted > 0 || vpActive > 0;
 
     if (total === 0) {
       return (
@@ -684,9 +727,9 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
         title: 'VP',
         completed: vpCompleted,
         active: vpActive,
-        isDone: hasCriticalIssue && isVpDone,
-        isActive: hasCriticalIssue && vpActive > 0,
-        subtitle: !hasCriticalIssue ? 'Not Required' : undefined,
+        isDone: isDomainVpRequired && isVpDone,
+        isActive: isDomainVpRequired && vpActive > 0,
+        subtitle: !isDomainVpRequired ? 'Not Required' : undefined,
       },
     ];
 
@@ -1026,12 +1069,14 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
   };
 
   if (isIssueWorkflow && issue) {
-    const stages = resolveIssueStageStatuses(issue, hasCriticalIssue, {
+    const issueDomain: 'IT' | 'FinOps' = isITIssue(issue) ? 'IT' : 'FinOps';
+    const domainHasCritical = engagementIssues
+      .filter((iss) => !isIssueExcluded(iss) && (isITIssue(iss) ? 'IT' : 'FinOps') === issueDomain)
+      .some((iss) => getCriticalityRank(iss?.criticality || iss?.severity) === 1);
+    const stages = resolveIssueStageStatuses(issue, domainHasCritical, {
       issueLogs,
       assignedUsers,
     });
-    const isITDomain = isITIssue(issue);
-    const issueDomain: 'IT' | 'FinOps' = isITDomain ? 'IT' : 'FinOps';
     const funcLabel = issueDomain;
 
     // Resolve real engagement assignees from Dataverse security assignments (never hardcoded users or fake emails)
@@ -1120,7 +1165,8 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
       label.includes('Re-evaluation') ||
       label.includes('Biz Response');
 
-    // Exact workflow stage order: Staff -> TC -> Manager -> Business Response -> Director -> VP Sign-Off (if Critical)
+    const vpRowEngaged = isStageDone(stages.vp.label) || isStageActive(stages.vp.label) || stages.vp.label === 'Pending';
+    // Exact workflow stage order: Staff -> TC -> Manager -> Business Response -> Director -> VP Sign-Off
     const issueStageRows = [
       {
         step: 1,
@@ -1205,7 +1251,7 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
           ? dirLog?.performedByUserName || (stages.originTier === 4 ? issue.createdBy || dirName : dirName) || '—'
           : '—',
         completedAt: isStageDone(stages.director.label)
-          ? formatWorkflowTimestamp(dirLog?.timestamp || (!hasCriticalIssue ? issue.updatedAt : null))
+          ? formatWorkflowTimestamp(dirLog?.timestamp || (!vpRowEngaged ? issue.updatedAt : null))
           : '—',
       },
       {
@@ -1215,14 +1261,14 @@ export const WorkflowModal: React.FC<WorkflowModalProps> = ({
         rawLabel: stages.vp.label,
         color: stages.vp.color,
         bg: stages.vp.bg,
-        isDone: hasCriticalIssue && isStageDone(stages.vp.label),
-        isActive: hasCriticalIssue && isStageActive(stages.vp.label),
+        isDone: vpRowEngaged && isStageDone(stages.vp.label),
+        isActive: vpRowEngaged && isStageActive(stages.vp.label),
         completedBy:
-          hasCriticalIssue && isStageDone(stages.vp.label)
+          vpRowEngaged && isStageDone(stages.vp.label)
             ? vpLog?.performedByUserName || (stages.originTier === 5 ? issue.createdBy || vpName : vpName) || '—'
             : '—',
         completedAt:
-          hasCriticalIssue && isStageDone(stages.vp.label)
+          vpRowEngaged && isStageDone(stages.vp.label)
             ? formatWorkflowTimestamp(vpLog?.timestamp || issue.updatedAt)
             : '—',
       },

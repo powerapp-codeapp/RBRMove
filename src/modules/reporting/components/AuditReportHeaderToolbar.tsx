@@ -19,17 +19,17 @@ export interface AuditReportHeaderToolbarProps {
   isVP: boolean;
   isPreDirectorStage: boolean;
   allReadyForDirector: boolean;
-  allPendingDirector: boolean;
-  allPendingVP: boolean;
+  hasHigherTierBlockingReport?: boolean;
+  allFunctionAtDirectorStage: boolean;
+  allFunctionAtVpStage: boolean;
+  isCallerFunctionCompleted?: boolean;
+  callerDomainLabel?: string;
   allCompleted: boolean;
-  hasBusinessResponses: boolean;
   hasCriticalFinding: boolean;
   readyIssuesCount: number;
   totalActiveIssuesCount: number;
   onManagerSubmitToDirector: () => Promise<boolean | void> | boolean | void;
   onOpenSubmitToDirectorRemarks: () => void;
-  onDirectorSubmitToBusiness: () => Promise<boolean | void> | boolean | void;
-  onOpenSubmitToBusinessRemarks: () => void;
   onDirectorSubmitToVP: () => Promise<boolean | void> | boolean | void;
   onOpenSubmitToVPRemarks: () => void;
   onSignOffAuditReport: () => Promise<boolean | void> | boolean | void;
@@ -50,17 +50,17 @@ export const AuditReportHeaderToolbar: React.FC<AuditReportHeaderToolbarProps> =
   isVP,
   isPreDirectorStage,
   allReadyForDirector,
-  allPendingDirector,
-  allPendingVP,
+  hasHigherTierBlockingReport = false,
+  allFunctionAtDirectorStage,
+  allFunctionAtVpStage,
+  isCallerFunctionCompleted = false,
+  callerDomainLabel = '',
   allCompleted,
-  hasBusinessResponses,
   hasCriticalFinding,
   readyIssuesCount,
   totalActiveIssuesCount,
   onManagerSubmitToDirector,
   onOpenSubmitToDirectorRemarks,
-  onDirectorSubmitToBusiness,
-  onOpenSubmitToBusinessRemarks,
   onDirectorSubmitToVP,
   onOpenSubmitToVPRemarks,
   onSignOffAuditReport,
@@ -100,32 +100,27 @@ export const AuditReportHeaderToolbar: React.FC<AuditReportHeaderToolbarProps> =
             </div>
           )}
 
-          {/* 1. Pre-Director Stage: Submit to Director */}
+          {/* 1. Pre-Director Stage: Manager Submit to Director (Engagement-wide IT + FinOps) */}
           {isManager && isPreDirectorStage && (
             <WorkflowSubmitButton
               label="Submit to Director"
-              disabled={!allReadyForDirector}
+              disabled={!allReadyForDirector || totalActiveIssuesCount === 0}
               title={
-                allReadyForDirector
-                  ? 'Submit Audit Report to Director'
-                  : `Complete Manager review on all active issues before submitting to Director (${readyIssuesCount} of ${totalActiveIssuesCount} ready).`
+                totalActiveIssuesCount === 0
+                  ? 'Add or include at least one active finding before submitting Audit Report to Director.'
+                  : allReadyForDirector
+                    ? 'Submit Audit Report to Director'
+                    : hasHigherTierBlockingReport
+                      ? 'Call Back any Director/VP findings first so every active issue is Manager Completed before submitting to Director.'
+                      : `Complete Manager review on all active issues before submitting to Director (${readyIssuesCount} of ${totalActiveIssuesCount} ready).`
               }
               onClickDirect={onManagerSubmitToDirector}
               onOpenRemarks={onOpenSubmitToDirectorRemarks}
             />
           )}
 
-          {/* 2. Audit Director: Submit to Business (Round 1) */}
-          {isDirector && allPendingDirector && !hasBusinessResponses && (
-            <WorkflowSubmitButton
-              label="Submit to Business"
-              onClickDirect={onDirectorSubmitToBusiness}
-              onOpenRemarks={onOpenSubmitToBusinessRemarks}
-            />
-          )}
-
-          {/* 3. Director / VP Report Submit: Submit to VP (Post-Business Response) */}
-          {isDirector && allPendingDirector && hasBusinessResponses && (
+          {/* 2. Audit Director: Submit to VP (Function-Wise RL1–RL3) */}
+          {isDirector && allFunctionAtDirectorStage && (
             <WorkflowSubmitButton
               label="Submit to VP"
               variant={hasCriticalFinding ? 'primary' : 'secondary'}
@@ -133,14 +128,14 @@ export const AuditReportHeaderToolbar: React.FC<AuditReportHeaderToolbarProps> =
               onOpenRemarks={onOpenSubmitToVPRemarks}
               title={
                 hasCriticalFinding
-                  ? 'Mandatory VP Sign-Off Rule (contains Critical finding)'
-                  : 'Escalate Audit Report to Vice President for executive review'
+                  ? `Escalate ${callerDomainLabel || 'function'} findings to Vice President (Mandatory VP Sign-Off Rule: Critical issue present)`
+                  : `Escalate ${callerDomainLabel || 'function'} findings to Vice President for executive review`
               }
             />
           )}
 
-          {/* 4. Director Report Action: Sign Off (Post-Business Response) */}
-          {isDirector && allPendingDirector && hasBusinessResponses && (
+          {/* 3. Audit Director: Complete & Sign Off (Function-Wise, enabled when 0 Critical in function) */}
+          {isDirector && allFunctionAtDirectorStage && (
             <WorkflowSubmitButton
               label="Sign Off"
               variant="success"
@@ -149,25 +144,25 @@ export const AuditReportHeaderToolbar: React.FC<AuditReportHeaderToolbarProps> =
               onOpenRemarks={onOpenSignOffRemarks}
               title={
                 hasCriticalFinding
-                  ? 'Mandatory VP Sign-Off Rule: Contains Critical finding; sign-off must be performed by Vice President.'
-                  : 'Officially complete and sign off the Audit Report'
+                  ? `Mandatory VP Sign-Off Rule: ${callerDomainLabel || 'Function'} contains Critical finding; sign-off must be performed by Vice President.`
+                  : `Officially complete and sign off ${callerDomainLabel || 'function'} Audit Report findings`
               }
             />
           )}
 
-          {/* 5. VP Report Action: Sign Off */}
-          {isVP && allPendingVP && (
+          {/* 4. VP Report Action: Complete & Sign Off (Function-Wise) */}
+          {isVP && allFunctionAtVpStage && (
             <WorkflowSubmitButton
               label="Sign Off"
               variant="success"
               onClickDirect={onSignOffAuditReport}
               onOpenRemarks={onOpenSignOffRemarks}
-              title="Officially complete and sign off the Audit Report"
+              title={`Officially complete and sign off ${callerDomainLabel || 'function'} Audit Report findings`}
             />
           )}
 
-          {/* 6. Completed status indicator if all issues are Completed */}
-          {allCompleted && (
+          {/* 5. Completed status indicator (Engagement-wide Completed, OR Function-Wise Completed while opposite track remains open) */}
+          {(allCompleted || isCallerFunctionCompleted) && (
             <div
               style={{
                 display: 'flex',
@@ -183,7 +178,11 @@ export const AuditReportHeaderToolbar: React.FC<AuditReportHeaderToolbarProps> =
               }}
             >
               <CheckCircle2 size={14} />
-              <span>Report Completed</span>
+              <span>
+                {allCompleted
+                  ? 'Report Completed'
+                  : `${callerDomainLabel || 'Track'} Completed (Waiting on Other Track)`}
+              </span>
             </div>
           )}
 

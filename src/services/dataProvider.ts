@@ -20,6 +20,7 @@ export interface IDataProvider {
   acquireIssueLock(issueId: string, engagementId?: string, user?: { userId?: string; name?: string; email?: string; role?: string }): Promise<IssueLock>;
   releaseIssueLock(issueId: string, engagementId?: string, user?: { userId?: string; name?: string; email?: string; role?: string }, reason?: string): Promise<IssueLock>;
   callBackIssue(issueId: string, engagementId?: string, callerUser?: { userId?: string; name?: string; email?: string; role?: string }, reason?: string, targetStatus?: string): Promise<Issue>;
+  pullIssue(issueId: string, engagementId?: string, callerUser?: { userId?: string; name?: string; email?: string; role?: string }, reason?: string, allEngagementIssues?: Issue[], assignedUsers?: any[]): Promise<Issue>;
   sendToPeer(issueId: string, engagementId?: string, senderUser?: { userId?: string; name?: string; email?: string; role?: string }, recipient?: any, remarks?: string, targetStatus?: string): Promise<Issue>;
   excludeIssue(issueId: string, engagementId?: string, user?: { userId?: string; name?: string; email?: string; role?: string }, reason?: string): Promise<Issue>;
   includeIssue(issueId: string, engagementId?: string, user?: { userId?: string; name?: string; email?: string; role?: string }, reason?: string, targetStatus?: string): Promise<Issue>;

@@ -175,7 +175,12 @@ const FIELD_DISPLAY_LABELS: Record<string, string> = {
   iar_issuetype: 'Issue Type',
   iar_issuesource: 'Issue Source',
   iar_primarybusinessowner: 'Accountable Contact',
+  iar_secondarybusinessowners: 'Supporting Contact(s)',
+  iar_issuebusinessowners: 'Supporting Contact(s)',
+  iar_supportingcontacts: 'Supporting Contact(s)',
   iar_complianceobserver: 'Compliance Observer',
+  iar_findingowners: 'Issue/Finding Owner(s)',
+  iar_issueowners: 'Issue/Finding Owner(s)',
   iar_businessmanagementreason: 'Reason for On-Behalf Response',
   iar_businessmanagementresponse: 'Business Management Response',
   iar_agreedremediationdate: 'Agreed Remediation Date',
@@ -375,11 +380,22 @@ export const IssueLogsDialog: React.FC<IssueLogsDialogProps> = ({
         badgeType = 'ai';
         category = 'AI';
         actionTitle = 'Executive Summary Regenerated';
-      } else if (act === 'PULL_SUMMARY' || Number(l.logSubType) === 11) {
+      } else if (act === 'PULL_ISSUE' || act === 'PULL_SUMMARY' || Number(l.logSubType) === 11) {
         badgeType = 'pull';
         category = 'WORKFLOW';
         isJustification = true;
-        actionTitle = nextStr ? `Pulled Summary Forward (${nextStr})` : 'Summary Pulled Forward';
+        const isExecPull =
+          moduleFilter === 'executive' ||
+          Number((l as any).module) === 822500002 ||
+          String((l as any).module || '').toLowerCase().includes('exec') ||
+          act === 'PULL_SUMMARY';
+        actionTitle = isExecPull
+          ? nextStr
+            ? `Pulled Summary Forward (${nextStr})`
+            : 'Summary Pulled Forward'
+          : nextStr
+            ? `Pulled Issue Forward (${nextStr})`
+            : 'Issue Pulled Forward';
       } else if (act === 'COMPLETE_BOTH_FUNCTIONS' || Number(l.logSubType) === 13) {
         badgeType = 'signoff';
         category = 'WORKFLOW';

@@ -502,7 +502,10 @@
             "Re-evaluation TC",
             "Re-evaluation Manager",
             "Re-evaluation Director",
-            "Re-evaluation VP"
+            "Re-evaluation VP",
+            "In progress Director",
+            "In progress VP",
+            "Director Completed"
           ],
           "x-ms-enum-values": [
             822500000,
@@ -522,9 +525,15 @@
             822500014,
             822500015,
             822500016,
-            822500017
+            822500017,
+            822500018,
+            822500019,
+            822500020
           ],
           "Color": [
+            null,
+            null,
+            null,
             null,
             null,
             null,

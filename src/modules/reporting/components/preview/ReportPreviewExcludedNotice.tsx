@@ -4,11 +4,15 @@ import { SharedButton } from '../../../../components/shared/buttons/SharedButton
 
 interface ReportPreviewExcludedNoticeProps {
   onIncludeIssue: () => void;
+  canInclude?: boolean;
+  disabledReason?: string;
   excludedBy?: string | null;
 }
 
 export const ReportPreviewExcludedNotice: React.FC<ReportPreviewExcludedNoticeProps> = ({
   onIncludeIssue,
+  canInclude = true,
+  disabledReason,
   excludedBy,
 }) => {
   return (
@@ -45,10 +49,14 @@ export const ReportPreviewExcludedNotice: React.FC<ReportPreviewExcludedNoticePr
         size="small"
         startIcon={<RotateCcw size={11} />}
         onClick={onIncludeIssue}
+        disabled={!canInclude}
+        title={canInclude ? 'Restore this issue back into your active report queue' : (disabledReason || 'Not permitted to include this finding')}
         style={{
           minHeight: 'var(--control-min-height-compact, 1.5rem)',
           fontSize: 'var(--type-caption-size, 11px)',
           padding: '0 10px',
+          opacity: canInclude ? 1 : 0.55,
+          cursor: canInclude ? 'pointer' : 'not-allowed',
         }}
       >
         Include in Report

@@ -151,17 +151,7 @@
           "x-ms-schema-name": "iar_OwnerNameName",
           "x-ms-dataverse-attribute-of": "iar_ownername",
           "x-ms-read-only": true,
-          "maxLength": 200
-        },
-        "iar_ownernameyominame": {
-          "type": "string",
-          "title": "iar_ownernameyominame",
-          "x-ms-dataverse-attribute": "iar_ownernameyominame",
-          "x-ms-dataverse-type": "StringType",
-          "x-ms-schema-name": "iar_OwnerNameYomiName",
-          "x-ms-dataverse-attribute-of": "iar_ownername",
-          "x-ms-read-only": true,
-          "maxLength": 200
+          "maxLength": 100
         },
         "importsequencenumber": {
           "type": "string",

@@ -262,7 +262,14 @@
             "Exception - Remed Date",
             "Accountable Contact",
             "Supporting Contacts",
-            "Compliance Observer"
+            "Compliance Observer",
+            "Properties",
+            "Report Reference",
+            "Issue Owners",
+            "Recommendation Title",
+            "Initial Agreed Remediation Date",
+            "Assignments",
+            "Management Response"
           ],
           "x-ms-enum-values": [
             1,
@@ -298,9 +305,23 @@
             31,
             32,
             33,
-            34
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41
           ],
           "Color": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
             null,
             null,
             null,

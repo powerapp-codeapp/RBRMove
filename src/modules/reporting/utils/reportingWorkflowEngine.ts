@@ -813,6 +813,58 @@ export const isITIssue = (iss: any): boolean => {
   return false;
 };
 
+export const isManagerCompletedStatus = (status?: string | null): boolean => {
+  const s = String(status || '').toLowerCase().trim();
+  return (
+    s === 'manager completed' ||
+    s === 'review completed manager' ||
+    s.includes('review completed manager') ||
+    s.includes('manager completed (waiting') ||
+    s.includes('waiting for other') ||
+    s.includes('ready for director')
+  );
+};
+
+export const isDirectorCompletedStatus = (status?: string | null): boolean => {
+  const s = String(status || '').toLowerCase().trim();
+  return s === 'director completed';
+};
+
+export const isSameFunctionForRole = (issue: any, userRole?: string): boolean => {
+  if (!issue || !userRole) return true;
+  const { domain } = getRoleDetails(userRole);
+  if (domain === 'IT') return isITIssue(issue);
+  if (domain === 'FinOps') return !isITIssue(issue);
+  return true;
+};
+
+export const derivePendingStatusForRole = (userRole?: string): string => {
+  const { baseRole } = getRoleDetails(userRole);
+  if (baseRole === 'vp') return 'Pending VP';
+  if (baseRole === 'director') return 'Pending Director';
+  if (baseRole === 'manager') return 'Pending Manager';
+  if (baseRole === 'team-coordinator') return 'Pending TC';
+  return 'Pending Staff';
+};
+
+export const deriveInProgressStatusForRole = (userRole?: string): string => {
+  const { baseRole } = getRoleDetails(userRole);
+  if (baseRole === 'vp') return 'In progress VP';
+  if (baseRole === 'director') return 'In progress Director';
+  if (baseRole === 'manager') return 'In Progress Manager';
+  if (baseRole === 'team-coordinator') return 'In progress TC';
+  return 'In progress Staff';
+};
+
+export const deriveReevaluationStatusForRole = (userRole?: string): string => {
+  const { baseRole } = getRoleDetails(userRole);
+  if (baseRole === 'vp') return 'Re-evaluation VP';
+  if (baseRole === 'director') return 'Re-evaluation Director';
+  if (baseRole === 'manager') return 'Re-evaluation Manager';
+  if (baseRole === 'team-coordinator') return 'Re-evaluation TC';
+  return 'Re-evaluation Staff';
+};
+
 export const isIssueNeedingUserAction = (iss: any, role?: string): boolean => {
   if (!iss) return false;
   const { domain, baseRole } = getRoleDetails(role);
@@ -830,15 +882,15 @@ export const isIssueNeedingUserAction = (iss: any, role?: string): boolean => {
     return statusLower.includes('business') || levelLower.includes('business') || targetRole.includes('business');
   }
 
-  // Completed, Excluded, Review Completed Manager, or Waiting issues do not require user action
+  // Completed, Excluded, Manager Completed, Director Completed, or Waiting issues do not require per-issue workpaper action
   const statusLower = (iss.status || '').toLowerCase().trim();
   const levelLower = (iss.currentLevel || '').toLowerCase().trim();
   if (
     isIssueExcluded(iss) ||
     statusLower === 'completed' ||
     statusLower === 'signed off' ||
-    statusLower.includes('waiting for other') ||
-    statusLower.includes('review completed manager') ||
+    isManagerCompletedStatus(statusLower) ||
+    isDirectorCompletedStatus(statusLower) ||
     (levelLower.includes('signed off') && baseRole !== 'vp')
   ) {
     return false;
@@ -885,7 +937,6 @@ export const isIssueNeedingUserAction = (iss: any, role?: string): boolean => {
       statusLower === 'in progress manager' ||
       statusLower === 're-evaluation manager' ||
       statusLower === 'manager review' ||
-      statusLower === 'ready for director submission' ||
       statusLower.includes('pending sign-off')
     );
   }
@@ -893,7 +944,9 @@ export const isIssueNeedingUserAction = (iss: any, role?: string): boolean => {
   if (baseRole === 'director') {
     return (
       targetRole === 'director' ||
-      (!statusLower.includes('ready for director') && (levelLower.includes('director') || statusLower.includes('director'))) ||
+      (!isManagerCompletedStatus(statusLower) &&
+        !isDirectorCompletedStatus(statusLower) &&
+        (levelLower.includes('director') || statusLower.includes('director'))) ||
       statusLower.includes('in executive review')
     );
   }
@@ -981,7 +1034,34 @@ export const isAuditNeedingAction = (
     return true;
   }
 
-  // 3. Check if any individual active issue requires action by this user's role & domain
+  // 3. Report-level batch readiness & per-issue action checks:
+  // - Manager: keep engagement in "My Action Audits" when all active issues across IT + FinOps are Manager Completed (ready to Submit to Director)
+  // - Director: keep engagement in "My Action Audits" when all active issues in Director's function are at Director stage / Director Completed (ready to Submit to VP / Sign Off)
+  const activeIssues = (job.issuesList || []).filter((iss: any) => !isIssueExcluded(iss));
+  if (
+    baseRole === 'manager' &&
+    activeIssues.length > 0 &&
+    activeIssues.every((iss: any) => isManagerCompletedStatus(iss.status))
+  ) {
+    return true;
+  }
+  if (baseRole === 'director') {
+    const fnActiveIssues = activeIssues.filter((iss: any) => isSameFunctionForRole(iss, role));
+    if (
+      fnActiveIssues.length > 0 &&
+      fnActiveIssues.every((iss: any) => {
+        const s = String(iss.status || '').toLowerCase().trim();
+        return (
+          s === 'pending director' ||
+          s === 'in progress director' ||
+          s === 're-evaluation director' ||
+          s === 'director completed'
+        );
+      })
+    ) {
+      return true;
+    }
+  }
   return (job.issuesList || []).some((iss: any) => isIssueNeedingUserAction(iss, role));
 };
 
@@ -1531,6 +1611,7 @@ export function evaluateIssueStageEditability(
     ) {
       return 3;
     }
+    if (isDirectorCompletedStatus(statusNorm)) return 4.5;
     if (statusNorm.includes('director')) return 4;
     if (statusNorm.includes('vp')) return 5;
     if (statusNorm === 'completed' || statusNorm === 'signed off') return 6;
@@ -1575,9 +1656,8 @@ export function evaluateIssueStageEditability(
 
   const isCompletedStatus = statusNorm === 'completed' || statusNorm === 'signed off';
   const isBusinessStage = statusNorm.includes('business');
-  const isReviewCompletedManager = statusNorm.includes('review completed manager');
-  const isReadyForDirector = statusNorm.includes('ready for director');
-  const isWaitingForOtherIssues = statusNorm.includes('waiting for other');
+  const isManagerCompletedStage = isManagerCompletedStatus(statusNorm);
+  const isDirectorCompletedStage = isDirectorCompletedStatus(statusNorm);
 
   const isFurtherStage = userTier !== 99 && issueTier > userTier && issueTier > 0;
 
@@ -1603,16 +1683,16 @@ export function evaluateIssueStageEditability(
     };
   }
 
-  if (isReviewCompletedManager || isWaitingForOtherIssues || isReadyForDirector) {
+  if (isManagerCompletedStage || isDirectorCompletedStage) {
     return {
       isReadOnly: true,
       isStageEditable: false,
       isFurtherStage,
       userTier,
       issueTier,
-      reason: isReadyForDirector
-        ? 'Ready for Director Submission — awaiting batch submission to Director.'
-        : `In ${statusRaw} — awaiting remaining findings in Manager review.`,
+      reason: isDirectorCompletedStage
+        ? 'Director Completed — awaiting Director / VP report action.'
+        : 'Manager Completed — awaiting remaining findings before Submit to Director.',
     };
   }
 
@@ -1624,8 +1704,7 @@ export function evaluateIssueStageEditability(
     statusNorm === 'in progress staff' ||
     statusNorm === 're-evaluation staff' ||
     ((statusNorm.includes('staff') || statusNorm.includes('auditor')) &&
-      !isReviewCompletedManager &&
-      !isReadyForDirector &&
+      !isManagerCompletedStage &&
       !isBusinessStage);
 
   const isTcActiveStage =
@@ -1634,24 +1713,29 @@ export function evaluateIssueStageEditability(
     statusNorm === 're-evaluation tc' ||
     ((statusNorm.includes('tc') || statusNorm.includes('coordinator')) &&
       !statusNorm.includes('manager') &&
-      !isReviewCompletedManager &&
-      !isReadyForDirector &&
+      !isManagerCompletedStage &&
       !isBusinessStage);
 
   const isManagerActiveStage =
-    statusNorm === 'pending manager' ||
-    statusNorm === 'in progress manager' ||
-    statusNorm === 're-evaluation manager' ||
-    statusNorm.includes('manager') ||
-    statusNorm.includes('mgr');
+    !isManagerCompletedStage &&
+    !isBusinessStage &&
+    (statusNorm === 'pending manager' ||
+      statusNorm === 'in progress manager' ||
+      statusNorm === 're-evaluation manager' ||
+      statusNorm.includes('manager') ||
+      statusNorm.includes('mgr'));
 
   const isDirectorActiveStage =
-    statusNorm === 'pending director' ||
-    statusNorm === 're-evaluation director' ||
-    statusNorm.includes('director');
+    !isDirectorCompletedStage &&
+    !isManagerCompletedStage &&
+    (statusNorm === 'pending director' ||
+      statusNorm === 'in progress director' ||
+      statusNorm === 're-evaluation director' ||
+      statusNorm.includes('director'));
 
   const isVpActiveStage =
     statusNorm === 'pending vp' ||
+    statusNorm === 'in progress vp' ||
     statusNorm === 're-evaluation vp' ||
     statusNorm.includes('vp');
 

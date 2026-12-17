@@ -91,8 +91,21 @@ export const SendToModal: React.FC<SendToModalProps> = ({
     }
   ], []);
 
-  // Compute available recipients: strictly lower-tier, same-function audit team members assigned to this engagement
-  // (excludes logged-in user, Business Contacts, cross-functional users, and same/higher-tier roles per US30)
+  // Allowed Send To recipient tiers per finalized Stream 5 Matrix (Rows 41-236, same-function only):
+  // - Staff -> Manager
+  // - TC -> Staff (NO TC -> Manager)
+  // - Manager -> TC, Staff, VP
+  // - Director -> Manager, TC, Staff
+  // - VP -> Director, Manager, TC, Staff
+  const ALLOWED_SEND_TO_TARGETS: Record<number, number[]> = {
+    1: [3],
+    2: [1],
+    3: [2, 1, 5],
+    4: [3, 2, 1],
+    5: [4, 3, 2, 1],
+    99: [5, 4, 3, 2, 1],
+  };
+
   const issueDomain: 'IT' | 'FinOps' = issue && !isITIssue(issue) ? 'FinOps' : 'IT';
 
   const getRoleTier = (baseRole: string, rawRole?: string): number => {
@@ -108,6 +121,7 @@ export const SendToModal: React.FC<SendToModalProps> = ({
   const rawSenderRole = userRole || currentUser?.role || '';
   const { baseRole: senderBaseRole } = getRoleDetails(rawSenderRole);
   const senderTier = getRoleTier(senderBaseRole, rawSenderRole);
+  const allowedTargetTiers = ALLOWED_SEND_TO_TARGETS[senderTier] || [];
   const isDirectorOrVP = senderBaseRole === 'director' || senderBaseRole === 'vp';
 
   const peerList = useMemo(() => {
@@ -138,11 +152,12 @@ export const SendToModal: React.FC<SendToModalProps> = ({
         const roleTier = getRoleTier(roleBase, roleKey);
         const isSameFunction = roleDomain === issueDomain || roleDomain === 'All';
         const isBusinessContact = roleBase === 'primary-business-contact';
-        const isAllowedTier = roleTier > 0 && (senderTier === 99 || roleTier < senderTier);
+        const isAllowedTier = roleTier > 0 && allowedTargetTiers.includes(roleTier);
         const targetInfo = deriveReevaluationStatusForRole(u.roleName || u.roleId);
 
         return {
           ...u,
+          roleBase,
           isCurrent,
           isSameFunction,
           isBusinessContact,
@@ -151,7 +166,7 @@ export const SendToModal: React.FC<SendToModalProps> = ({
         };
       })
       .filter((u) => !u.isCurrent && u.isSameFunction && !u.isBusinessContact && u.isAllowedTier);
-  }, [assignedUsers, defaultRoster, currentUser, issueDomain, senderTier]);
+  }, [assignedUsers, defaultRoster, currentUser, issueDomain, allowedTargetTiers]);
 
   useEffect(() => {
     if (isOpen) {
@@ -300,7 +315,12 @@ export const SendToModal: React.FC<SendToModalProps> = ({
             >
               <span style={{ fontSize: '14px' }}>ℹ️</span>
               <span>
-                <strong>Report Unbundling Notice:</strong> Handing over this finding will route it to the selected recipient and automatically unbundle all other report findings back to the Audit Manager as <strong>Review Completed Manager</strong>.
+                <strong>Report Unbundling Notice:</strong> Handing over this finding will route it to the selected recipient and automatically revert bundled report findings to{' '}
+                <strong>
+                  {senderBaseRole === 'vp' && (selectedPeer as any)?.roleBase === 'director'
+                    ? 'Director Completed'
+                    : 'Manager Completed'}
+                </strong>.
               </span>
             </div>
           )}

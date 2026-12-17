@@ -6,6 +6,7 @@ import {
   Ban,
   PanelLeftClose,
   RotateCcw,
+  ArrowUpRight,
   Send,
   Save,
   CheckCircle2,
@@ -19,12 +20,11 @@ import { SharedSelectButton } from '../../../../components/shared/buttons/Shared
 import { WorkflowSubmitButton } from '../WorkflowSubmitButton';
 import { stripHtmlToText } from '../../../../utils/richTextUtils';
 import {
-  getIssueMandatoryAiFields,
-  getIssueRemediationDatesValidation,
-  isTbdRating,
-  isValidSubmissionRating,
-  TBD_RATING_SUBMISSION_ERROR,
+  validateBaseIssueGate,
+  validateManagerCompletedGate,
+  validateSubmitToBusinessGate,
 } from '../../utils/workflowValidation';
+import { isDirectorCompletedStatus, isManagerCompletedStatus } from '../../utils/reportingWorkflowEngine';
 
 export type SectionTab = 'all' | 'basic' | 'ai' | 'taxonomies' | 'biz';
 
@@ -52,9 +52,12 @@ interface WorkpaperHeaderToolbarProps {
   userTier: number;
   userRole?: string;
   canCallBack: boolean;
+  canPullIssue?: boolean;
+  pullDisabledTooltip?: string;
   canSendTo: boolean;
   canMarkNotMyFunction?: boolean;
   canExclude: boolean;
+  canInclude?: boolean;
   canShowIssueButtons: boolean;
   showBizTab?: boolean;
   activeSectionTab: SectionTab;
@@ -71,6 +74,7 @@ interface WorkpaperHeaderToolbarProps {
     targetStatus: any;
   }) => void;
   onOpenCallback?: (issueId: string) => void;
+  onOpenPullIssue?: (issueId: string) => void;
   onOpenSendTo?: (issueId: string) => void;
   onMarkNotAnIssue?: (issueId: string) => void;
   onExcludeIssue?: (issueId: string) => void;
@@ -94,9 +98,12 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
   userTier,
   userRole,
   canCallBack,
+  canPullIssue = false,
+  pullDisabledTooltip = '',
   canSendTo,
   canMarkNotMyFunction = false,
   canExclude,
+  canInclude = false,
   canShowIssueButtons,
   showBizTab = true,
   activeSectionTab,
@@ -108,6 +115,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
   onSaveDraft,
   onOpenRemarksModal,
   onOpenCallback,
+  onOpenPullIssue,
   onOpenSendTo,
   onMarkNotAnIssue,
   onExcludeIssue,
@@ -271,7 +279,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                 </span>
               </>
             )}
-            {canEdit && (
+            {canInclude && (
               <>
                 <span style={{ color: '#94A3B8' }}>&mdash;</span>
                 <button
@@ -447,17 +455,19 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
               );
             })()}
 
-            {/* Workflow SUBMIT button with Gate Validations & Cross-Function checks */}
-            {canEdit && (isStageEditable ?? !isFurtherStage) && (!isLocked || isLockedByCurrentUser) && onAdvanceWorkflow && (() => {
+            {/* Workflow SUBMIT button (Staff, TC, Manager only — hidden for Director and VP) */}
+            {canEdit && (isStageEditable ?? !isFurtherStage) && (!isLocked || isLockedByCurrentUser) && onAdvanceWorkflow && userTier !== 4 && userTier !== 5 && (() => {
               const statusNorm = (issue.status || '').trim().toLowerCase();
+              const isManagerCompleted = isManagerCompletedStatus(statusNorm);
+              const isDirectorCompleted = isDirectorCompletedStatus(statusNorm);
               const isPendingStaff = !statusNorm || statusNorm.includes('staff') || statusNorm.includes('draft') || statusNorm.includes('auditor');
               const isPendingTC = (statusNorm.includes('tc') || statusNorm.includes('coordinator')) && !statusNorm.includes('manager');
-              const isPendingManager = (statusNorm.includes('manager') || statusNorm.includes('mgr')) && !statusNorm.includes('completed') && !statusNorm.includes('waiting');
+              const isPendingManager = !isManagerCompleted && !isDirectorCompleted && !statusNorm.includes('business') && (statusNorm.includes('manager') || statusNorm.includes('mgr'));
               const isPendingBusiness = statusNorm.includes('business');
-              const aiValidation = getIssueMandatoryAiFields(issue);
-              const missingAiLabels = aiValidation.missingFields.map((f) => f.label).join(', ');
-              const dateValidation = getIssueRemediationDatesValidation(issue);
-              const dateErrSuffix = !dateValidation.isValid && dateValidation.errorMessage ? ` ${dateValidation.errorMessage}` : '';
+
+              const baseGate = validateBaseIssueGate(issue);
+              const submitBizGate = validateSubmitToBusinessGate(issue);
+              const mgrCompletedGate = validateManagerCompletedGate(issue);
 
               // Cross-function restriction: Peers can edit and save, but cannot submit
               if (isCrossFunction) {
@@ -477,53 +487,24 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                 );
               }
 
-              // Manager Tier Evaluation (Gate 2 & Gate 3)
+              // Manager Tier Evaluation:
+              // - No Biz Response -> "Submit to Business" (Base + Accountable Contact)
+              // - Biz Response Exists -> BOTH "Submit to Business" AND "Submit Issue" (Manager Completed)
               if (userTier === 3 || (userTier === 99 && isPendingManager)) {
                 const hasBusinessResponse = Boolean(
                   issue.businessManagementResponse ||
                   issue.managementResponse ||
                   (issue as any).businessResponse
                 );
-                const hasPrimaryBusinessOwner = Boolean(
-                  issue.primaryBusinessOwnerId ||
-                  issue.primaryBusinessOwnerName ||
-                  issue.accountableContact ||
-                  issue.businessContactName
-                );
-                const hasAgreedRemediationDate = Boolean(
-                  issue.agreedRemediationDate ||
-                  issue.initialAgreedRemediationDate ||
-                  issue.remediationTargetDate
-                );
-                const isCriticalityTbd = isTbdRating(issue.criticality);
-                const hasCriticality = isValidSubmissionRating(issue.criticality);
 
-                // If Business Response NOT yet provided -> Manager's action is "Submit to Business" (Gate 2)
-                if (!hasBusinessResponse) {
-                  const hasBizContactFields =
-                    hasPrimaryBusinessOwner && hasAgreedRemediationDate;
-                  const canSubmitToBusiness = aiValidation.isValid && hasBizContactFields && dateValidation.isValid;
-                  const missingBizParts: string[] = [];
-                  if (!aiValidation.isValid) {
-                    missingBizParts.push(`Mandatory AI fields (${missingAiLabels})`);
-                  }
-                  if (!hasBizContactFields) {
-                    missingBizParts.push('Accountable Contact and Agreed Remediation Date');
-                  }
-                  const bizTooltipParts: string[] = [];
-                  if (missingBizParts.length > 0) {
-                    bizTooltipParts.push(`${missingBizParts.join(' and ')} must be populated before submitting to Business.`);
-                  }
-                  if (!dateValidation.isValid && dateValidation.errorMessage) {
-                    bizTooltipParts.push(dateValidation.errorMessage);
-                  }
-                  return (
+                return (
+                  <>
                     <WorkflowSubmitButton
                       label="Submit to Business"
-                      disabled={!canSubmitToBusiness}
+                      disabled={!submitBizGate.isValid}
                       title={
-                        !canSubmitToBusiness
-                          ? bizTooltipParts.join(' ')
+                        !submitBizGate.isValid
+                          ? submitBizGate.errorMessage || 'Complete required fields before submitting to Business.'
                           : 'Submit finding to Business Contact for management response'
                       }
                       onClickDirect={() => onAdvanceWorkflow('Pending Business Manager')}
@@ -536,58 +517,39 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                         })
                       }
                     />
-                  );
-                }
-
-                // If Business Response IS provided (direct or on-behalf) -> Manager's action is "Submit Issue" (Gate 3)
-                const hasOtherGate3Fields =
-                  aiValidation.isValid &&
-                  hasPrimaryBusinessOwner &&
-                  hasAgreedRemediationDate &&
-                  hasBusinessResponse;
-                const canSubmitToDirector = hasOtherGate3Fields && hasCriticality && dateValidation.isValid;
-                return (
-                  <WorkflowSubmitButton
-                    label="Submit Issue"
-                    disabled={!canSubmitToDirector}
-                    title={
-                      !canSubmitToDirector
-                        ? !dateValidation.isValid && hasOtherGate3Fields && hasCriticality
-                          ? dateValidation.errorMessage || 'Remediation dates cannot be in the past.'
-                          : isCriticalityTbd && hasOtherGate3Fields
-                            ? `${TBD_RATING_SUBMISSION_ERROR}${dateErrSuffix}`
-                            : !aiValidation.isValid
-                              ? `Mandatory AI fields (${missingAiLabels}), Rating, Accountable Contact, Agreed Remediation Date, and Business Management Response are required before submitting to Director.${dateErrSuffix}`
-                              : isCriticalityTbd
-                                ? `${TBD_RATING_SUBMISSION_ERROR} Also ensure Accountable Contact, Agreed Remediation Date, and Business Management Response are filled.${dateErrSuffix}`
-                                : `Rating, Accountable Contact, Agreed Remediation Date, and Business Management Response are mandatory before submitting to Director.${dateErrSuffix}`
-                        : 'Submit cleared finding for Manager Review Completion & Director clearance'
-                    }
-                    onClickDirect={() => onAdvanceWorkflow('Ready for Director Submission' as any)}
-                    onOpenRemarks={() =>
-                      onOpenRemarksModal({
-                        isOpen: true,
-                        title: 'Submit Issue for Manager Review Completion',
-                        actionLabel: 'Submit Issue',
-                        targetStatus: 'Ready for Director Submission' as any,
-                      })
-                    }
-                  />
+                    {hasBusinessResponse && (
+                      <WorkflowSubmitButton
+                        label="Submit Issue"
+                        disabled={!mgrCompletedGate.isValid}
+                        title={
+                          !mgrCompletedGate.isValid
+                            ? mgrCompletedGate.errorMessage || 'Complete required Manager fields before completing issue.'
+                            : 'Complete Manager review and mark finding as Manager Completed'
+                        }
+                        onClickDirect={() => onAdvanceWorkflow('Manager Completed')}
+                        onOpenRemarks={() =>
+                          onOpenRemarksModal({
+                            isOpen: true,
+                            title: 'Complete Manager Issue Review',
+                            actionLabel: 'Submit Issue',
+                            targetStatus: 'Manager Completed',
+                          })
+                        }
+                      />
+                    )}
+                  </>
                 );
               }
 
               // TC Tier Evaluation
               if (userTier === 2 || (userTier === 99 && isPendingTC)) {
-                const canSubmitTc = aiValidation.isValid && dateValidation.isValid;
                 return (
                   <WorkflowSubmitButton
                     label="Submit to Manager"
-                    disabled={!canSubmitTc}
+                    disabled={!baseGate.isValid}
                     title={
-                      !canSubmitTc
-                        ? !aiValidation.isValid
-                          ? `All 5 AI fields are mandatory before submitting (${missingAiLabels}).${dateErrSuffix}`
-                          : dateValidation.errorMessage || 'Remediation dates cannot be in the past.'
+                      !baseGate.isValid
+                        ? baseGate.errorMessage || 'Complete mandatory fields before submitting to Manager.'
                         : 'Submit finding to Audit Manager'
                     }
                     onClickDirect={() => onAdvanceWorkflow('Pending Manager')}
@@ -605,16 +567,13 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
 
               // Staff Tier Evaluation
               if (userTier === 1 || (userTier === 99 && isPendingStaff)) {
-                const canSubmitStaff = aiValidation.isValid && dateValidation.isValid;
                 return (
                   <WorkflowSubmitButton
                     label="Submit to TC"
-                    disabled={!canSubmitStaff}
+                    disabled={!baseGate.isValid}
                     title={
-                      !canSubmitStaff
-                        ? !aiValidation.isValid
-                          ? `All 5 AI fields are mandatory before submitting (${missingAiLabels}).${dateErrSuffix}`
-                          : dateValidation.errorMessage || 'Remediation dates cannot be in the past.'
+                      !baseGate.isValid
+                        ? baseGate.errorMessage || 'Complete mandatory fields before submitting to TC.'
                         : 'Submit finding to Team Coordinator'
                     }
                     onClickDirect={() => onAdvanceWorkflow('Pending TC')}
@@ -678,9 +637,35 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                       disabled: !canCallBack,
                       title: !canCallBack
                         ? !canEdit
-                          ? 'Call Back is not available for Non-Function issues.'
-                          : `Call Back is not valid: this finding is currently in ${issue.status || 'current stage'}, which has not progressed past your review tier (${userRole || 'Reviewer'}).`
+                          ? 'Call Back is not available in read-only mode.'
+                          : String(issue.status || '').toLowerCase().includes('re-evaluation')
+                            ? 'Call Back is not available while the finding is in Re-evaluation.'
+                            : `Call Back is restricted to same-function stages valid for your role (${userRole || 'Reviewer'}).`
                         : 'Call back this finding from higher review stage to your review bucket',
+                    },
+                  ]
+                  : []),
+                ...(onOpenPullIssue
+                  ? [
+                    {
+                      key: 'pull-issue',
+                      label: 'Pull Issue',
+                      icon: (
+                        <ArrowUpRight
+                          style={{
+                            width: '13px',
+                            height: '13px',
+                            color: canPullIssue ? '#000099' : '#94A3B8',
+                          }}
+                        />
+                      ),
+                      onClick: () => {
+                        if (canPullIssue) onOpenPullIssue(issue.id);
+                      },
+                      disabled: !canPullIssue,
+                      title: canPullIssue
+                        ? 'Pull this lower-tier finding forward into your review queue'
+                        : pullDisabledTooltip || 'Pull Issue is not available for this finding stage or role.',
                     },
                   ]
                   : []),
@@ -703,7 +688,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                       },
                       disabled: !canSendTo,
                       title: !canSendTo
-                        ? 'Send To is disabled because this finding is not currently in your review queue.'
+                        ? 'Send To is disabled because this finding is not in your same-function active review queue.'
                         : 'Hand over this finding to another assigned team member on this engagement',
                     },
                   ]
@@ -722,7 +707,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                   ),
                   disabled: !canMarkNotMyFunction,
                   title: !canMarkNotMyFunction
-                    ? 'Mark Not my Function Issue is only active for the current owner of this finding.'
+                    ? 'Mark Not my Function Issue is available to same-function reviewers on active, Manager Completed, or Director Completed findings (not Completed).'
                     : `Re-assign finding function from ${issue.function || (issue.tech === 'FinOps' ? 'FinOps' : 'IT')} to ${(issue.function || (issue.tech === 'FinOps' ? 'FinOps' : 'IT')) === 'IT' ? 'FinOps' : 'IT'} and route to Pending Staff`,
                   onClick: () => {
                     if (canMarkNotMyFunction) onMarkNotAnIssue?.(issue.id);
@@ -748,15 +733,17 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                       }}
                     />
                   ),
-                  disabled: isExcluded ? !canEdit : !canExclude,
-                  title: !(isExcluded ? canEdit : canExclude)
-                    ? 'Exclude / Include is not available while this finding is read-only.'
+                  disabled: isExcluded ? !canInclude : !canExclude,
+                  title: !(isExcluded ? canInclude : canExclude)
+                    ? isExcluded
+                      ? `Include Issue is restricted to assigned ${issue.function || 'track'} reviewers.`
+                      : 'Exclude Issue is only active for same-function reviewers in your active review queue.'
                     : isExcluded
                       ? 'Include this finding back into the Audit Report'
                       : 'Mark this finding as Excluded from the Audit Report',
                   onClick: () => {
                     if (isExcluded) {
-                      if (canEdit) onIncludeIssue?.(issue.id);
+                      if (canInclude) onIncludeIssue?.(issue.id);
                     } else {
                       if (canExclude) onExcludeIssue?.(issue.id);
                     }

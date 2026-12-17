@@ -118,10 +118,18 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
       );
     }
     if (userBaseRole === 'director') {
-      return statusLower === 'pending director' || statusLower === 're-evaluation director';
+      return (
+        statusLower === 'pending director' ||
+        statusLower === 'in progress director' ||
+        statusLower === 're-evaluation director'
+      );
     }
     if (userBaseRole === 'vp') {
-      return statusLower === 'pending vp' || statusLower === 're-evaluation vp';
+      return (
+        statusLower === 'pending vp' ||
+        statusLower === 'in progress vp' ||
+        statusLower === 're-evaluation vp'
+      );
     }
     return false;
   };

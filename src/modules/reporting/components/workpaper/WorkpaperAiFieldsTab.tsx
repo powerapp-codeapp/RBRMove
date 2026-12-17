@@ -5,6 +5,7 @@ import {
   AI_REGEN_BUTTON_LABEL,
   AI_REGEN_IDLE_MESSAGE,
 } from '../AiRegenerationBanner';
+import { AiGenerationProgressBar, AiInlineErrorAlert } from '../AiGenerationFeedback';
 import type { Issue } from '../../../../types/dataverse.types';
 import { SharedAiRichTextWithReferenceInput } from '../../../../components/shared';
 import { SharedButton } from '../../../../components/shared/buttons/SharedButton';
@@ -28,6 +29,8 @@ interface WorkpaperAiFieldsTabProps {
   isRegenerateActive: boolean;
   regenerateInactiveHint?: string;
   isAiLoadingLocal: boolean;
+  aiRegenError?: string | null;
+  onDismissAiRegenError?: () => void;
   fieldRemarks: FieldRemarksState;
   onFieldChange: (field: keyof Issue, value: any) => void;
   onFieldRemarkChange: (field: keyof FieldRemarksState, remark: string) => void;
@@ -50,6 +53,8 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
   isRegenerateActive,
   regenerateInactiveHint,
   isAiLoadingLocal,
+  aiRegenError,
+  onDismissAiRegenError,
   fieldRemarks,
   onFieldChange,
   onFieldRemarkChange,
@@ -188,6 +193,26 @@ export const WorkpaperAiFieldsTab: React.FC<WorkpaperAiFieldsTabProps> = ({
           AI POV
         </SharedButton>
       </div>
+
+      {isAiLoadingLocal && (
+        <div
+          style={{
+            padding: '10px 14px',
+            backgroundColor: '#F8FAFC',
+            border: '1px solid #E2E8F0',
+            borderRadius: '6px',
+          }}
+        >
+          <AiGenerationProgressBar
+            isLoading={isAiLoadingLocal}
+            label="Regenerating Audit Finding with AI..."
+            maxWidth="100%"
+            compact
+          />
+        </div>
+      )}
+
+      <AiInlineErrorAlert message={aiRegenError} onDismiss={onDismissAiRegenError} />
 
       {/* Standard 5 AI Fields + References with Rich Text formatting and AI features */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>

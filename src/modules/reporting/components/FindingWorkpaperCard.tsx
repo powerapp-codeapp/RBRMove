@@ -7,8 +7,18 @@ import {
   type AiRewriteAction,
 } from '../../../components/shared';
 import { MessageSquare, PanelLeftOpen } from 'lucide-react';
-import { synthesizeAiDraft } from '../utils/aiSynthesisHelper';
-import { getRoleDetails, isITIssue } from '../utils/reportingWorkflowEngine';
+import {
+  AI_GENERATION_FAILED_MESSAGE,
+  runWithAiTimeout,
+} from '../utils/aiGenerationTimeout';
+import {
+  deriveInProgressStatusForRole,
+  getRoleDetails,
+  isDirectorCompletedStatus,
+  isITIssue,
+  isManagerCompletedStatus,
+  isSameFunctionForRole,
+} from '../utils/reportingWorkflowEngine';
 import { validateAiIssueBaseInputs } from '../utils/workflowValidation';
 import { AiVersionCompareModal, type AiFields } from './AiVersionCompareModal';
 import { formatAiRegenValidationHint } from './AiRegenerationBanner';
@@ -67,6 +77,7 @@ interface FindingWorkpaperCardProps {
   onToggleLock?: (issueId: string) => void;
   onAcquireLock?: (issueId: string) => void;
   onOpenCallback?: (issueId: string) => void;
+  onOpenPullIssue?: (issueId: string) => void;
   onOpenSendTo?: (issueId: string) => void;
   onMarkNotAnIssue?: (issueId: string) => void;
   isCollapsed?: boolean;
@@ -103,6 +114,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   onToggleLock,
   onAcquireLock,
   onOpenCallback,
+  onOpenPullIssue,
   onOpenSendTo,
   onMarkNotAnIssue,
   isCollapsed = false,
@@ -234,7 +246,8 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     if (!s || s.includes('staff') || s.includes('draft') || s.includes('auditor')) return 1;
     if ((s.includes('tc') || s.includes('coordinator')) && !s.includes('manager')) return 2;
     if (s.includes('business')) return 3.5;
-    if (s.includes('ready for director') || s.includes('manager') || s.includes('mgr') || s.includes('waiting for other issues')) return 3;
+    if (isManagerCompletedStatus(s) || s.includes('manager') || s.includes('mgr')) return 3;
+    if (isDirectorCompletedStatus(s)) return 4.5;
     if (s.includes('director')) return 4;
     if (s.includes('vp')) return 5;
     if (s.includes('completed') || s.includes('signed off')) return 6;
@@ -255,18 +268,20 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     return 1;
   };
 
+  const effectiveRoleStr = userRole || currentUser?.role;
   const statusNorm = (issue.status || '').toLowerCase().trim();
   const issueTier = getStatusTier(issue.status);
-  const userTier = getUserTier(userRole || currentUser?.role);
+  const userTier = getUserTier(effectiveRoleStr);
   const isUserAdmin = userTier === 99;
   const isFurtherStage = !isUserAdmin && issueTier > userTier;
+  const isSameFunction = isSameFunctionForRole(issue, effectiveRoleStr) && !isCrossFunction;
 
   const isExcludedStatus = isExcluded || statusNorm === 'excluded';
   const isCompletedStatus = statusNorm === 'completed' || statusNorm === 'signed off';
   const isBusinessStage = statusNorm.includes('business');
-  const isReviewCompletedManager = statusNorm.includes('review completed manager');
-  const isReadyForDirector = statusNorm.includes('ready for director');
-  const isWaitingForOtherIssues = statusNorm.includes('waiting for other issues');
+  const isManagerCompleted = isManagerCompletedStatus(statusNorm);
+  const isDirectorCompleted = isDirectorCompletedStatus(statusNorm);
+  const isReevaluationStage = statusNorm.includes('re-evaluation');
 
   const isStaffActiveStage =
     !statusNorm ||
@@ -276,8 +291,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     statusNorm === 'in progress staff' ||
     statusNorm === 're-evaluation staff' ||
     ((statusNorm.includes('staff') || statusNorm.includes('auditor')) &&
-      !isReviewCompletedManager &&
-      !isReadyForDirector &&
+      !isManagerCompleted &&
       !isBusinessStage);
 
   const isTcActiveStage =
@@ -286,15 +300,12 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     statusNorm === 're-evaluation tc' ||
     ((statusNorm.includes('tc') || statusNorm.includes('coordinator')) &&
       !statusNorm.includes('manager') &&
-      !isReviewCompletedManager &&
-      !isReadyForDirector &&
+      !isManagerCompleted &&
       !isBusinessStage);
 
   const isManagerActiveStage =
-    !isReviewCompletedManager &&
-    !isReadyForDirector &&
+    !isManagerCompleted &&
     !isBusinessStage &&
-    !isWaitingForOtherIssues &&
     (statusNorm === 'pending manager' ||
       statusNorm === 'in progress manager' ||
       statusNorm === 're-evaluation manager' ||
@@ -302,14 +313,17 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       statusNorm.includes('mgr'));
 
   const isDirectorActiveStage =
-    !isReadyForDirector &&
+    !isDirectorCompleted &&
+    !isManagerCompleted &&
     !isBusinessStage &&
     (statusNorm === 'pending director' ||
+      statusNorm === 'in progress director' ||
       statusNorm === 're-evaluation director' ||
       statusNorm.includes('director'));
 
   const isVpActiveStage =
     statusNorm === 'pending vp' ||
+    statusNorm === 'in progress vp' ||
     statusNorm === 're-evaluation vp' ||
     statusNorm.includes('vp');
 
@@ -318,9 +332,8 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       isExcludedStatus ||
       isCompletedStatus ||
       isBusinessStage ||
-      isReviewCompletedManager ||
-      isReadyForDirector ||
-      isWaitingForOtherIssues
+      isManagerCompleted ||
+      isDirectorCompleted
     ) {
       return false;
     }
@@ -336,9 +349,8 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     isExcludedStatus,
     isCompletedStatus,
     isBusinessStage,
-    isReviewCompletedManager,
-    isReadyForDirector,
-    isWaitingForOtherIssues,
+    isManagerCompleted,
+    isDirectorCompleted,
     userTier,
     isStaffActiveStage,
     isTcActiveStage,
@@ -352,15 +364,15 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     if (userTier === 1) return statusNorm === 'in progress staff';
     if (userTier === 2) return statusNorm === 'in progress tc';
     if (userTier === 3) return statusNorm === 'in progress manager';
-    if (userTier === 4) return statusNorm === 'pending director';
-    if (userTier === 5) return statusNorm === 'pending vp';
+    if (userTier === 4) return statusNorm === 'in progress director';
+    if (userTier === 5) return statusNorm === 'in progress vp';
     if (userTier === 99) {
       return (
         statusNorm === 'in progress staff' ||
         statusNorm === 'in progress tc' ||
         statusNorm === 'in progress manager' ||
-        statusNorm === 'pending director' ||
-        statusNorm === 'pending vp'
+        statusNorm === 'in progress director' ||
+        statusNorm === 'in progress vp'
       );
     }
     return false;
@@ -383,68 +395,159 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   );
 
   const canCallBack = useMemo(() => {
-    if (isExcluded) return false;
+    if (isExcludedStatus) return false;
     if (!canEdit) return false;
+    if (!isSameFunction) return false; // CB3: strict same-function Call Back
     if (isLocked && !isLockedByCurrentUser) return false;
-    const status = (issue.status || '').trim();
-    if (status === 'Completed' || status === 'Signed Off' || status === 'Excluded') return false;
+    if (isReevaluationStage) return false; // RE1 (3.2): cannot Call Back during Re-evaluation
 
-    if (userTier === 4) {
-      const s = status.toLowerCase();
-      return s.includes('business') || s === 'pending vp';
+    // CB6: Post-Completion Call Back permitted for all 5 review tiers (Staff–VP) unless read-only/sealed
+    if (isCompletedStatus) {
+      return userTier >= 1 && userTier <= 5;
     }
 
-    if (userTier < 4) {
+    // CB4: Pending Business Manager Call Back permitted strictly for Manager only
+    if (isBusinessStage) {
+      return userTier === 3;
+    }
+
+    // Director (4) can Call Back VP stages (Pending VP / In progress VP — Re-eval blocked above)
+    if (userTier === 4) {
+      return issueTier === 5;
+    }
+
+    // Staff (1), TC (2), Manager (3) can Call Back strictly higher stages (including Manager Completed & Director Completed)
+    if (userTier >= 1 && userTier < 4) {
       return issueTier > userTier;
     }
 
     if (userTier === 99) {
-      return status !== 'Pending Staff' && status !== 'Draft';
+      const s = (issue.status || '').trim();
+      return s !== 'Pending Staff' && s !== 'Draft';
     }
 
     return false;
-  }, [isExcluded, canEdit, isLocked, isLockedByCurrentUser, issue.status, issueTier, userTier]);
-
-  const isCurrentIssueOwner = useMemo(() => {
-    const issOwnerId = ((issue as any).currentOwnerId || '').replace(/[{}]/g, '').trim().toLowerCase();
-    const issOwnerEmail = ((issue as any).currentOwnerEmail || '').trim().toLowerCase();
-    const issOwnerName = (issue.currentOwner || (issue as any).owner || '').trim().toLowerCase();
-    const hasExplicitOwner = Boolean(
-      issOwnerId || issOwnerEmail || (issOwnerName && issOwnerName !== 'unassigned')
-    );
-    if (hasExplicitOwner) {
-      return Boolean(
-        (currentUserId && issOwnerId && currentUserId === issOwnerId) ||
-        (currentUserEmail && issOwnerEmail && currentUserEmail === issOwnerEmail) ||
-        (currentUserName && issOwnerName && currentUserName === issOwnerName)
-      );
-    }
-    return !isUserAdmin && isStageEditable && !isCrossFunction;
   }, [
-    issue,
-    currentUserId,
-    currentUserEmail,
-    currentUserName,
-    isUserAdmin,
-    isStageEditable,
-    isCrossFunction,
+    isExcludedStatus,
+    canEdit,
+    isSameFunction,
+    isLocked,
+    isLockedByCurrentUser,
+    isReevaluationStage,
+    isCompletedStatus,
+    isBusinessStage,
+    userTier,
+    issueTier,
+    issue.status,
   ]);
 
+  const { canPullIssue, pullDisabledTooltip } = useMemo(() => {
+    if (isExcludedStatus) {
+      return {
+        canPullIssue: false,
+        pullDisabledTooltip: 'Excluded issues cannot be pulled forward.',
+      };
+    }
+    if (!canEdit) {
+      return {
+        canPullIssue: false,
+        pullDisabledTooltip: editRestrictionReason || 'You do not have edit permission to pull this issue forward.',
+      };
+    }
+    if (isLocked && !isLockedByCurrentUser) {
+      return {
+        canPullIssue: false,
+        pullDisabledTooltip: `This finding is locked by ${issue.lockedBy?.name || 'another user'}.`,
+      };
+    }
+    if (isCompletedStatus) {
+      return {
+        canPullIssue: false,
+        pullDisabledTooltip: 'Completed findings cannot be pulled forward.',
+      };
+    }
+    if (isBusinessStage) {
+      return {
+        canPullIssue: false,
+        pullDisabledTooltip: 'Issues pending with Business Management cannot be pulled forward.',
+      };
+    }
+    if (isReevaluationStage) {
+      return {
+        canPullIssue: false,
+        pullDisabledTooltip: 'Issues currently in Re-evaluation cannot be pulled forward.',
+      };
+    }
+    if (userTier < 2 || userTier > 5) {
+      return {
+        canPullIssue: false,
+        pullDisabledTooltip: 'Only Team Coordinator, Manager, Director, and VP reviewers can pull lower-tier issues forward.',
+      };
+    }
+    const roleDomain = getRoleDetails(userRole || currentUser?.role).domain;
+    const issueIsIT = isITIssue(issue);
+    const isCrossFunctionForPull =
+      (roleDomain === 'IT' && !issueIsIT) ||
+      (roleDomain === 'FinOps' && issueIsIT);
+    if (isCrossFunctionForPull) {
+      return {
+        canPullIssue: false,
+        pullDisabledTooltip: `Cross-function pull is not allowed: this finding belongs to ${issueIsIT ? 'IT' : 'FinOps'}.`,
+      };
+    }
+
+    const canPullFromTier =
+      (userTier === 2 && issueTier === 1) ||
+      (userTier === 3 && (issueTier === 1 || issueTier === 2)) ||
+      (userTier === 4 && (issueTier === 1 || issueTier === 2 || issueTier === 3)) ||
+      (userTier === 5 && issueTier >= 1 && issueTier <= 4.5 && issueTier !== 3.5);
+
+    if (!canPullFromTier) {
+      return {
+        canPullIssue: false,
+        pullDisabledTooltip: `Pull Issue is only available when the finding is in a strictly lower review stage than your role (${userRole || 'Reviewer'}).`,
+      };
+    }
+
+    return {
+      canPullIssue: true,
+      pullDisabledTooltip: '',
+    };
+  }, [
+    isExcludedStatus,
+    canEdit,
+    editRestrictionReason,
+    isLocked,
+    isLockedByCurrentUser,
+    issue,
+    isCompletedStatus,
+    isBusinessStage,
+    isReevaluationStage,
+    userTier,
+    userRole,
+    currentUser?.role,
+    issueTier,
+  ]);
+
+  // ST-03: Active queue same-function reviewers can always use Send To without requiring explicit iar_CurrentOwner match
   const canSendTo =
     canEdit &&
-    !isCrossFunction &&
-    !isExcluded &&
+    isSameFunction &&
+    !isExcludedStatus &&
     isStageEditable &&
-    isCurrentIssueOwner &&
     (!isLocked || isLockedByCurrentUser);
 
+  // NMF-01: Enabled on active stages + Manager Completed (Manager) + Director Completed (Director); blocked on Completed
   const canMarkNotMyFunction =
     canEdit &&
-    !isCrossFunction &&
-    !isExcluded &&
-    isStageEditable &&
-    isCurrentIssueOwner &&
-    (!isLocked || isLockedByCurrentUser);
+    isSameFunction &&
+    !isExcludedStatus &&
+    !isCompletedStatus &&
+    !isBusinessStage &&
+    (!isLocked || isLockedByCurrentUser) &&
+    (isStageEditable ||
+      (userTier === 3 && isManagerCompleted) ||
+      (userTier === 4 && isDirectorCompleted));
 
   const isFieldDisabled = !canEdit || isExcluded || !isStageEditable || (isLocked && !isLockedByCurrentUser);
 
@@ -478,13 +581,13 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     let nextLabel = 'In progress Staff';
     if (userTier === 2) nextLabel = 'In progress TC';
     else if (userTier === 3) nextLabel = 'In Progress Manager';
-    else if (userTier === 4) nextLabel = 'Pending Director';
-    else if (userTier === 5) nextLabel = 'Pending VP';
+    else if (userTier === 4) nextLabel = 'In progress Director';
+    else if (userTier === 5) nextLabel = 'In progress VP';
     else if (userTier === 99) {
       if (isTcActiveStage) nextLabel = 'In progress TC';
       else if (isManagerActiveStage) nextLabel = 'In Progress Manager';
-      else if (isDirectorActiveStage) nextLabel = 'Pending Director';
-      else if (isVpActiveStage) nextLabel = 'Pending VP';
+      else if (isDirectorActiveStage) nextLabel = 'In progress Director';
+      else if (isVpActiveStage) nextLabel = 'In progress VP';
     }
     return `Save and mark issue as ${nextLabel}`;
   }, [
@@ -505,11 +608,19 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     isVpActiveStage,
   ]);
 
+  // EX-01 / EX-02 / IN-02: Strict same-function (IT vs FinOps, including VP) for Exclude & Include
   const canExclude =
     canEdit &&
-    !isFieldDisabled &&
-    issue.status !== 'Completed' &&
-    issue.status !== 'Signed Off';
+    isSameFunction &&
+    !isExcludedStatus &&
+    isStageEditable &&
+    !isCompletedStatus &&
+    (!isLocked || isLockedByCurrentUser);
+
+  const canInclude =
+    canEdit &&
+    isSameFunction &&
+    isExcludedStatus;
 
   const canShowIssueButtons = !isExcluded;
 
@@ -541,7 +652,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       : [];
   }, [issue.complianceObserverId, issue.complianceObserverName, issue.complianceObserverEmail]);
 
-  const supportingSeedUsers = useMemo(() => {
+  const findingOwnerSeedUsers = useMemo(() => {
     const seeds: Array<{ value: string; label: string; email?: string }> = [];
     if (Array.isArray(issue.findingOwners)) {
       for (const fo of issue.findingOwners) {
@@ -558,6 +669,25 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     }
     return seeds;
   }, [issue.findingOwners]);
+
+  const supportingSeedUsers = useMemo(() => {
+    const seeds: Array<{ value: string; label: string; email?: string }> = [];
+    if (Array.isArray(issue.secondaryBusinessOwnerIds) && issue.secondaryBusinessOwnerIds.length > 0) {
+      const nameParts = String(issue.secondaryBusinessOwnerNames || '')
+        .split(',')
+        .map((s) => s.trim());
+      issue.secondaryBusinessOwnerIds.forEach((secId, idx) => {
+        const secName = nameParts[idx];
+        if (secId && secName) {
+          seeds.push({
+            value: secId,
+            label: secName,
+          });
+        }
+      });
+    }
+    return seeds.length > 0 ? seeds : findingOwnerSeedUsers;
+  }, [issue.secondaryBusinessOwnerIds, issue.secondaryBusinessOwnerNames, findingOwnerSeedUsers]);
 
   const accountableSelectedIds = useMemo(() => {
     const id = issue.primaryBusinessOwnerId || issue.businessContactId;
@@ -594,7 +724,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     supportingSelectedIds,
     observerSeedUsers,
     observerSelectedIds,
-    findingOwnerSeedUsers: supportingSeedUsers,
+    findingOwnerSeedUsers,
     findingOwnerSelectedIds,
   });
 
@@ -713,6 +843,14 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
 
   const [isBannerDismissed, setIsBannerDismissed] = useState(false);
   const [isAiLoadingLocal, setIsAiLoadingLocal] = useState(false);
+  const [aiRegenError, setAiRegenError] = useState<string | null>(null);
+  const regenRequestSeqRef = useRef<number>(0);
+  const activeIssueIdRef = useRef<string>(issue.id);
+  useEffect(() => {
+    return () => {
+      regenRequestSeqRef.current += 1;
+    };
+  }, []);
   const [isCompareOpen, setIsCompareOpen] = useState(false);
   const [isGuidelinesDrawerOpen, setIsGuidelinesDrawerOpen] = useState(false);
   const [aiEvaluationData, setAiEvaluationData] = useState<QualityGuidelinesPayload | null>(null);
@@ -749,17 +887,54 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   });
   const [bizOnBehalfErrors, setBizOnBehalfErrors] = useState<BizOnBehalfErrors>({});
 
-  // Staff role (tier 1) cannot add/edit on-behalf business management responses
-  const canAddBizOnBehalf =
-    userTier !== 1 &&
-    canEdit &&
-    !isExcluded &&
-    issue.status !== 'Completed' &&
-    issue.status !== 'Signed Off' &&
-    (!isLocked || isLockedByCurrentUser);
-
   const isBizResponseEmpty = !(issue.businessManagementResponse || issue.managementResponse || '').trim();
-  const canViewBizTab = !isBizResponseEmpty || userTier !== 1;
+
+  // Stream 7 (MR1–MR3): Staff, TC, Manager can Add & Edit (same function, active stage + Manager on Pending Business Manager);
+  // Director & VP can ONLY Edit existing response (cannot Add when empty).
+  const isBizQueueEligible =
+    isSameFunction &&
+    canEdit &&
+    !isExcludedStatus &&
+    !isCompletedStatus &&
+    (!isLocked || isLockedByCurrentUser) &&
+    (isStageEditable || (userTier === 3 && isBusinessStage));
+
+  const canAddBizOnBehalf = isBizQueueEligible && (userTier <= 3 || !isBizResponseEmpty);
+  const canViewBizTab = true;
+
+  const bizOnBehalfBlockedReason = useMemo(() => {
+    if (canAddBizOnBehalf) return undefined;
+    if (!canEdit) {
+      return editRestrictionReason || 'Read-only mode: Management Response cannot be added or modified.';
+    }
+    if (isLocked && !isLockedByCurrentUser) {
+      return `Locked by ${issue.lockedBy?.name || 'another user'}.`;
+    }
+    if (!isSameFunction) {
+      return `Cross-function restriction: only ${issue.function || 'assigned'} reviewers can add or edit the Management Response.`;
+    }
+    if (isCompletedStatus) {
+      return 'Finding is Completed; Management Response is locked.';
+    }
+    if (userTier >= 4 && isBizResponseEmpty && isStageEditable) {
+      return 'Director and VP can edit an existing Management Response, but cannot add a missing response (must originate from Business or Staff/TC/Manager before report submission).';
+    }
+    return `Management Response edits are only permitted when the finding is in your active review queue (${issue.status || 'current stage'}).`;
+  }, [
+    canAddBizOnBehalf,
+    canEdit,
+    editRestrictionReason,
+    isLocked,
+    isLockedByCurrentUser,
+    issue.lockedBy?.name,
+    isSameFunction,
+    issue.function,
+    isCompletedStatus,
+    userTier,
+    isBizResponseEmpty,
+    isStageEditable,
+    issue.status,
+  ]);
 
   useEffect(() => {
     if (!canViewBizTab && activeSectionTab === 'biz') {
@@ -841,6 +1016,10 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
   };
 
   useEffect(() => {
+    activeIssueIdRef.current = issue.id;
+    regenRequestSeqRef.current += 1;
+    setIsAiLoadingLocal(false);
+    setAiRegenError(null);
     setAiEvaluationData(null);
     setAiEvaluationError(null);
     lastEvalSigRef.current = '';
@@ -924,6 +1103,14 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
 
   const handleRegenerateAi = async () => {
     if (isFieldDisabled || !aiInputsValidation.isValid) return;
+    const targetIssueId = issue.id;
+    const requestId = ++regenRequestSeqRef.current;
+    const isStale = () =>
+      !isMountedRef.current ||
+      regenRequestSeqRef.current !== requestId ||
+      activeIssueIdRef.current !== targetIssueId;
+
+    setAiRegenError(null);
     setIsAiLoadingLocal(true);
 
     const prev: AiFields = {
@@ -936,7 +1123,6 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     };
     setPreviousAiData(prev);
 
-    const nextVer = (issue.activeAiVersionNumber || 1) + 1;
     let candidate: AiFields | null = null;
 
     try {
@@ -946,55 +1132,43 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
         .replace(/\s+/g, ' ')
         .trim();
 
-      const flowRes: any = await AIIssueGenerationService.Run({
-        text: issue.engagementId || issue.jobId || 'Engagement',
-        text_1: issue.engagementId || issue.jobId || '',
-        text_2: `${issue.engagementId || issue.jobId || 'ENG'}_${Date.now()}`,
-        text_3: issue.id || `GEN-${Date.now().toString().slice(-6)}`,
-        boolean: currentFunction === 'IT',
-        text_4: cleanOrig,
-        text_5: 'Regeneration',
-        text_7: JSON.stringify({
-          criticality: issue.criticality,
-          processArea: issue.processArea,
-          remarks: fieldRemarks,
-        }),
-      });
-
-      if (flowRes?.data?.generateoutput) {
-        candidate = parseAiIssueGenerationOutput(flowRes.data.generateoutput, '');
-      }
-    } catch {
-      // Fallback to local synthesizer when flow is unavailable
-    }
-
-    if (!candidate) {
-      await new Promise((res) => setTimeout(res, 800));
-      const synthesized = synthesizeAiDraft(
-        issue.testProcedureCode || '',
-        currentOriginalIssue,
-        currentFunction,
-        {
-          updatedIssueHeader: fieldRemarks.title,
-          description: fieldRemarks.issueNarrative,
-          rootCause: fieldRemarks.rootCause,
-          impact: fieldRemarks.impact,
-          recommendation: fieldRemarks.recommendation,
-        },
-        nextVer,
-        issue.processArea || 'Access Control & IAM',
-        issue.criticality || 'Major',
-        issue.engagementId || issue.jobId || 'REP-2026-001'
+      const flowRes: any = await runWithAiTimeout(() =>
+        AIIssueGenerationService.Run({
+          text: issue.engagementId || issue.jobId || 'Engagement',
+          text_1: issue.engagementId || issue.jobId || '',
+          text_2: `${issue.engagementId || issue.jobId || 'ENG'}_${Date.now()}`,
+          text_3: issue.id || `GEN-${Date.now().toString().slice(-6)}`,
+          boolean: currentFunction === 'IT',
+          text_4: cleanOrig,
+          text_5: 'Regeneration',
+          text_7: JSON.stringify({
+            criticality: issue.criticality,
+            processArea: issue.processArea,
+            remarks: fieldRemarks,
+          }),
+        })
       );
 
-      candidate = {
-        updatedIssueHeader: synthesized.updatedIssueHeader,
-        description: synthesized.description,
-        rootCause: synthesized.rootCause,
-        impact: synthesized.impact,
-        recommendation: synthesized.recommendation,
-        nonComplianceReferences: synthesized.nonComplianceReferences || issue.nonComplianceReferences || '',
-      };
+      if (isStale()) return;
+
+      const hasFlowError =
+        flowRes?.isSuccess === false ||
+        flowRes?.success === false ||
+        Boolean(flowRes?.error);
+
+      if (!hasFlowError && flowRes?.data?.generateoutput) {
+        candidate = parseAiIssueGenerationOutput(flowRes.data.generateoutput, '');
+      }
+    } catch (flowErr) {
+      console.warn('[FindingWorkpaperCard] Regeneration flow failed or timed out after 2 minutes:', flowErr);
+    }
+
+    if (isStale()) return;
+
+    if (!candidate) {
+      setIsAiLoadingLocal(false);
+      setAiRegenError(AI_GENERATION_FAILED_MESSAGE);
+      return;
     }
 
     setCandidateAiData(candidate);
@@ -1007,6 +1181,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       nonComplianceReferences: 'candidate',
     });
 
+    setAiRegenError(null);
     setIsAiLoadingLocal(false);
     setIsCompareOpen(true);
   };
@@ -1108,6 +1283,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     }
     if (field === 'originalIssue' || field === 'testProcedureCode' || field === 'function') {
       setIsBannerDismissed(false);
+      setAiRegenError(null);
     }
     setHasUnsavedEdits(true);
     const extraPatch: Partial<Issue> = {};
@@ -1147,6 +1323,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       patch.function !== undefined
     ) {
       setIsBannerDismissed(false);
+      setAiRegenError(null);
     }
     setHasUnsavedEdits(true);
     onUpdateIssue({
@@ -1385,18 +1562,18 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
       savedBadgeTimerRef.current = null;
     }
 
-    let nextDraftStatus = 'In progress Staff';
-    if (userTier === 2) nextDraftStatus = 'In progress TC';
-    else if (userTier === 3) nextDraftStatus = 'In Progress Manager';
-    else if (userTier === 4) nextDraftStatus = 'Pending Director';
-    else if (userTier === 5) nextDraftStatus = 'Pending VP';
-    else if (userTier === 99) {
-      if (isTcActiveStage) nextDraftStatus = 'In progress TC';
-      else if (isManagerActiveStage) nextDraftStatus = 'In Progress Manager';
-      else if (isDirectorActiveStage) nextDraftStatus = 'Pending Director';
-      else if (isVpActiveStage) nextDraftStatus = 'Pending VP';
-      else nextDraftStatus = 'In progress Staff';
-    }
+    const nextDraftStatus =
+      userTier === 99
+        ? isTcActiveStage
+          ? 'In progress TC'
+          : isManagerActiveStage
+            ? 'In Progress Manager'
+            : isDirectorActiveStage
+              ? 'In progress Director'
+              : isVpActiveStage
+                ? 'In progress VP'
+                : 'In progress Staff'
+        : deriveInProgressStatusForRole(effectiveRoleStr);
 
     setSaveButtonPhase('saving');
     const updatedIssue: Issue = {
@@ -1463,9 +1640,12 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
         userTier={userTier}
         userRole={userRole}
         canCallBack={canCallBack}
+        canPullIssue={canPullIssue}
+        pullDisabledTooltip={pullDisabledTooltip}
         canSendTo={canSendTo}
         canMarkNotMyFunction={canMarkNotMyFunction}
         canExclude={canExclude}
+        canInclude={canInclude}
         canShowIssueButtons={canShowIssueButtons}
         showBizTab={canViewBizTab}
         activeSectionTab={activeSectionTab}
@@ -1477,6 +1657,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
         onSaveDraft={handleSaveDraft}
         onOpenRemarksModal={(cfg) => setRemarksModalConfig(cfg)}
         onOpenCallback={onOpenCallback}
+        onOpenPullIssue={onOpenPullIssue}
         onOpenSendTo={onOpenSendTo}
         onMarkNotAnIssue={onMarkNotAnIssue}
         onExcludeIssue={onExcludeIssue}
@@ -1528,6 +1709,8 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
             isRegenerateActive={isRegenerateActive}
             regenerateInactiveHint={regenerateInactiveHint}
             isAiLoadingLocal={isAiLoadingLocal}
+            aiRegenError={aiRegenError}
+            onDismissAiRegenError={() => setAiRegenError(null)}
             fieldRemarks={fieldRemarks}
             onFieldChange={handleFieldChange}
             onFieldRemarkChange={handleFieldRemarkChange}
@@ -1587,6 +1770,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
             isBizResponseEmpty={isBizResponseEmpty}
             isEditingBizOnBehalf={isEditingBizOnBehalf}
             canAddBizOnBehalf={canAddBizOnBehalf}
+            bizOnBehalfBlockedReason={bizOnBehalfBlockedReason}
             onToggleBizOnBehalf={handleToggleBizOnBehalf}
             currentCommentUserName={currentCommentUser.name}
             currentCommentUserRole={currentCommentUser.role}

@@ -7,6 +7,7 @@ import {
   acquireIssueLock,
   releaseIssueLock,
   callBackIssue,
+  pullIssue,
   sendToPeer,
   excludeIssue,
   includeIssue,
@@ -79,6 +80,10 @@ class DataverseService implements IDataProvider {
     return callBackIssue(issueId, engagementId, callerUser, reason, targetStatus, allEngagementIssues, assignedUsers);
   }
 
+  pullIssue(issueId: string, engagementId?: string, callerUser?: { userId?: string; name?: string; email?: string; role?: string }, reason?: string, allEngagementIssues?: any[], assignedUsers?: any[]) {
+    return pullIssue(issueId, engagementId, callerUser, reason, allEngagementIssues, assignedUsers);
+  }
+
   sendToPeer(issueId: string, engagementId?: string, senderUser?: { userId?: string; name?: string; email?: string; role?: string }, recipient?: any, remarks?: string, allEngagementIssuesOrTargetStatus?: any, assignedUsers?: any[]) {
     const issues = Array.isArray(allEngagementIssuesOrTargetStatus) ? allEngagementIssuesOrTargetStatus : undefined;
     return sendToPeer(issueId, engagementId, senderUser, recipient, remarks, issues, assignedUsers);
@@ -88,8 +93,8 @@ class DataverseService implements IDataProvider {
     return excludeIssue(issueId, engagementId, user, reason, newReportRef);
   }
 
-  includeIssue(issueId: string, engagementId?: string, user?: { userId?: string; name?: string; email?: string; role?: string }, reason?: string, targetStatus?: string, assignedUsers?: any[], currentIssue?: any, newReportRef?: number) {
-    return includeIssue(issueId, engagementId, user, reason, targetStatus, assignedUsers, currentIssue, newReportRef);
+  includeIssue(issueId: string, engagementId?: string, user?: { userId?: string; name?: string; email?: string; role?: string }, reason?: string, targetStatus?: string, assignedUsers?: any[], currentIssue?: any, newReportRef?: number, allEngagementIssues?: any[]) {
+    return includeIssue(issueId, engagementId, user, reason, targetStatus, assignedUsers, currentIssue, newReportRef, allEngagementIssues);
   }
 
   syncIssueReportReferences(issues: any[], engagementId?: string) {
@@ -112,8 +117,8 @@ class DataverseService implements IDataProvider {
     return batchAdvanceEngagementIssues(engagementId, issues, targetStatus, remarks, user, assignedUsers);
   }
 
-  signOffAuditReport(engagementId: string, issues: any[], user?: any, remarks?: string, assignedUsers?: any[]) {
-    return signOffAuditReport(engagementId, issues, user, remarks, assignedUsers);
+  signOffAuditReport(engagementId: string, issues: any[], user?: any, remarks?: string, assignedUsers?: any[], isExecutiveReportStarted?: boolean, allEngagementIssues?: any[]) {
+    return signOffAuditReport(engagementId, issues, user, remarks, assignedUsers, isExecutiveReportStarted, allEngagementIssues);
   }
 
   saveBusinessResponseOnBehalf(

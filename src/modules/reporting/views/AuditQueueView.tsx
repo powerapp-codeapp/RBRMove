@@ -374,14 +374,25 @@ export const AuditQueueView: React.FC = () => {
           currentUser.name
         );
         const roleDomainOnSelectedJob = roleOnSelectedJob ? getRoleDetails(roleOnSelectedJob).domain : '';
+        const resolvedCreatorBaseRole = getRoleDetails(roleOnSelectedJob || currentUser?.role).baseRole;
+        const defaultPendingByCreator =
+          resolvedCreatorBaseRole === 'vp'
+            ? 'Pending VP'
+            : resolvedCreatorBaseRole === 'director'
+              ? 'Pending Director'
+              : resolvedCreatorBaseRole === 'manager'
+                ? 'Pending Manager'
+                : resolvedCreatorBaseRole === 'team-coordinator'
+                  ? 'Pending TC'
+                  : 'Pending Staff';
 
         const newIssue = created?.issue || {
           id: created?.iar_issuesid || `ISSUE-${Date.now().toString().slice(-4)}`,
           title: newIssueData.title || 'New Finding',
           header: newIssueData.title || 'New Finding',
           criticality: newIssueData.criticality || '',
-          status: newIssueData.status || (statusAction === 'submit' ? 'Pending TC' : 'Pending Staff'),
-          currentLevel: newIssueData.status || (statusAction === 'submit' ? 'Pending TC' : 'Pending Staff'),
+          status: newIssueData.status || defaultPendingByCreator,
+          currentLevel: newIssueData.status || defaultPendingByCreator,
           createdBy: currentUser?.name || 'Auditor',
           lastEditedBy: currentUser?.name || 'Auditor',
           lastUpdated: new Date().toISOString().split('T')[0],
@@ -396,28 +407,13 @@ export const AuditQueueView: React.FC = () => {
               const unbundledSet = new Set(
                 (created?.unbundledSiblingIds || []).map((id: string) => id.toLowerCase())
               );
-              const readyForDirSet = new Set(
-                (created?.readyForDirectorSiblingIds || []).map((id: string) => id.toLowerCase())
-              );
               const syncedSiblings = existingList.map((sib: any) => {
                 const sibId = String(sib.id || '').replace(/[{}]/g, '').toLowerCase();
                 if (unbundledSet.has(sibId)) {
                   return {
                     ...sib,
-                    status: 'Review Completed Manager',
-                    currentLevel: 'Review Completed Manager',
-                  };
-                }
-                if (
-                  readyForDirSet.has(sibId) ||
-                  (newIssue.status === 'Ready for Director Submission' &&
-                    (sib.status === 'Review Completed Manager' ||
-                      sib.status === 'Manager Completed (Waiting for Other Issues)'))
-                ) {
-                  return {
-                    ...sib,
-                    status: 'Ready for Director Submission',
-                    currentLevel: 'Ready for Director Submission',
+                    status: 'Manager Completed',
+                    currentLevel: 'Manager Completed',
                   };
                 }
                 return sib;
@@ -445,12 +441,12 @@ export const AuditQueueView: React.FC = () => {
           selectedJobForIssue.fileName ||
           selectedJobForIssue.engagement ||
           'the engagement';
-        const isSubmitted = statusAction === 'submit' || (newIssue.status && !newIssue.status.includes('Draft') && !newIssue.status.includes('Staff'));
+        const isSubmitted = statusAction === 'submit';
         setToastMessage({
-          title: isSubmitted ? 'Issue Submitted to Review' : 'Issue Saved as Draft',
+          title: isSubmitted ? 'Issue Submitted to Review' : 'Issue Added to Queue',
           description: isSubmitted
             ? `Issue "${stripHtmlToText(newIssue.title)}" submitted to review for ${engDisplayLabel}.`
-            : `New draft issue "${stripHtmlToText(newIssue.title)}" saved in ${engDisplayLabel}.`,
+            : `New issue "${stripHtmlToText(newIssue.title)}" added in ${engDisplayLabel} (${newIssue.status || defaultPendingByCreator}).`,
           severity: 'success'
         });
 

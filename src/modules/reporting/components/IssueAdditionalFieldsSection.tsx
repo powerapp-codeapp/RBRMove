@@ -30,6 +30,7 @@ export interface IssueAdditionalFieldsState {
   reasonToAddManagementResponse: string;
   setReasonToAddManagementResponse: (v: string) => void;
   canAddBizOnBehalf?: boolean;
+  bizOnBehalfBlockedReason?: string;
   businessManagementAttachment?: string;
   onOpenBizOnBehalf?: () => void;
   onClearBizOnBehalf?: () => void;
@@ -228,23 +229,23 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
         placeholder="Search Compliance Observer by name or email..."
       />
 
-      {/* 4. On-Behalf Management Response (hidden for Staff role; opens shared dialog) */}
-      {state.canAddBizOnBehalf && state.onOpenBizOnBehalf && (
-        <div
-          style={{
-            backgroundColor: '#F8FAFC',
-            border: '1px solid #E2E8F0',
-            borderRadius: '8px',
-            padding: '14px 16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '10px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-            <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>
-              Management Response & On-Behalf Entry
-            </div>
+      {/* 4. On-Behalf Management Response (always visible per MR3 with informational restriction notice when blocked) */}
+      <div
+        style={{
+          backgroundColor: '#F8FAFC',
+          border: '1px solid #E2E8F0',
+          borderRadius: '8px',
+          padding: '14px 16px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '10px',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+          <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>
+            Management Response & On-Behalf Entry
+          </div>
+          {state.canAddBizOnBehalf && state.onOpenBizOnBehalf && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               {(state.managementResponse || state.reasonToAddManagementResponse) && state.onClearBizOnBehalf && (
                 <button
@@ -283,48 +284,64 @@ export const IssueAdditionalFieldsSection: React.FC<IssueAdditionalFieldsSection
                 {state.managementResponse ? 'Edit On-Behalf Response' : 'Add Response on Behalf'}
               </SharedButton>
             </div>
-          </div>
-
-          {state.managementResponse ? (
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '6px',
-                padding: '10px 12px',
-                backgroundColor: '#EFF6FF',
-                border: '1px solid #BFDBFE',
-                borderRadius: '6px',
-                fontSize: '12px',
-                color: '#1E293B',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#000099', fontWeight: 700 }}>
-                <CheckCircle2 size={14} color="#000099" />
-                <span>On-Behalf Management Response Recorded</span>
-              </div>
-              {state.reasonToAddManagementResponse && (
-                <div style={{ fontSize: '11.5px', color: '#475569' }}>
-                  <strong>Reason:</strong> {state.reasonToAddManagementResponse}
-                </div>
-              )}
-              <div style={{ fontSize: '12px', color: '#0F172A', whiteSpace: 'pre-wrap' }}>
-                {state.managementResponse}
-              </div>
-              {state.businessManagementAttachment && (
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', color: '#1E40AF', fontWeight: 600 }}>
-                  <Paperclip size={12} />
-                  <span>{state.businessManagementAttachment}</span>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div style={{ fontSize: '11.5px', color: '#64748B' }}>
-              Optionally capture the official business management response, reason, and offline evidence attachment on behalf of the Business Owner.
-            </div>
           )}
         </div>
-      )}
+
+        {!state.canAddBizOnBehalf && state.bizOnBehalfBlockedReason && (
+          <div
+            style={{
+              padding: '8px 12px',
+              borderRadius: '6px',
+              backgroundColor: '#EFF6FF',
+              border: '1px solid #BFDBFE',
+              color: '#1E3A8A',
+              fontSize: '11.5px',
+              lineHeight: '1.4',
+            }}
+          >
+            {state.bizOnBehalfBlockedReason}
+          </div>
+        )}
+
+        {state.managementResponse ? (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
+              padding: '10px 12px',
+              backgroundColor: '#EFF6FF',
+              border: '1px solid #BFDBFE',
+              borderRadius: '6px',
+              fontSize: '12px',
+              color: '#1E293B',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#000099', fontWeight: 700 }}>
+              <CheckCircle2 size={14} color="#000099" />
+              <span>On-Behalf Management Response Recorded</span>
+            </div>
+            {state.reasonToAddManagementResponse && (
+              <div style={{ fontSize: '11.5px', color: '#475569' }}>
+                <strong>Reason:</strong> {state.reasonToAddManagementResponse}
+              </div>
+            )}
+            <div style={{ fontSize: '12px', color: '#0F172A', whiteSpace: 'pre-wrap' }}>
+              {state.managementResponse}
+            </div>
+            {state.businessManagementAttachment && (
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', color: '#1E40AF', fontWeight: 600 }}>
+                <Paperclip size={12} />
+                <span>{state.businessManagementAttachment}</span>
+              </div>
+            )}
+          </div>
+        ) : state.canAddBizOnBehalf ? (
+          <div style={{ fontSize: '11.5px', color: '#64748B' }}>
+            Optionally capture the official business management response, reason, and offline evidence attachment on behalf of the Business Owner.
+          </div>
+        ) : null}
+      </div>
 
       {/* 5. Details */}
       <SharedRichTextInput

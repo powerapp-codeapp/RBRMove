@@ -6,6 +6,7 @@ import { synthesizeAiDraft } from '../utils/aiSynthesisHelper';
 import { CreateIssueDialog } from './CreateIssueDialog';
 import { IssueLogsDialog } from './IssueLogsDialog';
 import { CallbackModal } from './CallbackModal';
+import { PullIssueModal } from './PullIssueModal';
 import { SendToModal } from './SendToModal';
 import { ExcludeIssueModal } from './ExcludeIssueModal';
 import { InactivityCountdownModal } from './InactivityCountdownModal';
@@ -44,6 +45,12 @@ export interface StudioDialogContainerProps {
   onCloseCallback: () => void;
   callbackTargetIssue: Issue | null;
   onConfirmCallback: (issueId: string, reason: string, targetStatus: string) => Promise<void> | void;
+
+  // Pull Issue Modal
+  isPullModalOpen?: boolean;
+  onClosePullModal?: () => void;
+  pullTargetIssue?: Issue | null;
+  onConfirmPullIssue?: (issueId: string, reason: string, targetStatus: string) => Promise<void> | void;
 
   // Send To Modal
   isSendToModalOpen: boolean;
@@ -100,6 +107,10 @@ export const StudioDialogContainer: React.FC<StudioDialogContainerProps> = ({
   onCloseCallback,
   callbackTargetIssue,
   onConfirmCallback,
+  isPullModalOpen = false,
+  onClosePullModal,
+  pullTargetIssue = null,
+  onConfirmPullIssue,
   isSendToModalOpen,
   onCloseSendTo,
   sendToTargetIssue,
@@ -276,6 +287,19 @@ export const StudioDialogContainer: React.FC<StudioDialogContainerProps> = ({
         userRole={currentRole}
         onConfirmCallback={onConfirmCallback}
       />
+
+      {/* Pull Issue Forward Modal */}
+      {onClosePullModal && onConfirmPullIssue && (
+        <PullIssueModal
+          isOpen={isPullModalOpen}
+          onClose={onClosePullModal}
+          issue={pullTargetIssue}
+          allIssues={issues}
+          currentUser={currentUser}
+          userRole={currentRole}
+          onConfirmPullIssue={onConfirmPullIssue}
+        />
+      )}
 
       {/* Send To Peer Handover Modal */}
       <SendToModal

@@ -11,19 +11,7 @@
   "localAppUrl": "http://localhost:5173",
   "logoPath": "Default",
   "connectionReferences": {
-    "542f796a-c0b6-4945-ae14-9517d5779620": {
-      "id": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
-      "displayName": "Logic flows",
-      "dataSources": [
-        "aiissuegeneration"
-      ],
-      "workflowDetails": {
-        "workflowEntityId": "dc7339ee-68c1-f111-b377-7c1e520e2b9b",
-        "workflowDisplayName": "AIIssueGeneration",
-        "workflowName": "dc7339ee-68c1-f111-b377-7c1e520e2b9b"
-      }
-    },
-    "92a6edda-5219-4bd0-91b9-f24549dfda62": {
+    "269d83cc-f796-4e0b-b58d-e6b15de81d50": {
       "id": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
       "displayName": "Logic flows",
       "dataSources": [
@@ -35,7 +23,7 @@
         "workflowName": "846f04ab-66c1-f111-b377-7c1e520e2b9b"
       }
     },
-    "ee0342f9-8834-426d-b088-579848e2ebe2": {
+    "c3dbe867-f7ac-456b-b2dc-ac96eca41713": {
       "id": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
       "displayName": "Logic flows",
       "dataSources": [
@@ -47,7 +35,7 @@
         "workflowName": "a0b87eb2-99f3-f111-bcd0-7c1e520e2b9b"
       }
     },
-    "429c9b97-6464-4eef-8bc4-72593ce95156": {
+    "3b320426-ded1-4ea5-801d-7ea9dc0e22bf": {
       "id": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
       "displayName": "Logic flows",
       "dataSources": [
@@ -59,7 +47,7 @@
         "workflowName": "9d6d0627-bbf3-f111-bcd0-7c1e520e2b9b"
       }
     },
-    "030f55d9-72be-4371-82ac-b7d00c6280b8": {
+    "7af5a63a-fd4d-48f9-9728-ff6baa96ef46": {
       "id": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
       "displayName": "Logic flows",
       "dataSources": [
@@ -71,7 +59,7 @@
         "workflowName": "2c46d0ab-c095-43b1-7ab4-49ae950555fe"
       }
     },
-    "2b2fe87e-bea9-428b-91fa-b7254b420001": {
+    "ac0c742c-eddb-4600-a7e1-3624019a2dbf": {
       "id": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
       "displayName": "Logic flows",
       "dataSources": [
@@ -81,6 +69,18 @@
         "workflowEntityId": "79df1a01-43f5-f111-bcd0-7c1e520e2b9b",
         "workflowDisplayName": "AIExecutiveGeneration",
         "workflowName": "76cf16c2-e032-ed7d-8d92-d501b51a5980"
+      }
+    },
+    "264613bc-1b0a-43a3-aea2-47ac76dd9f9c": {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
+      "displayName": "Logic flows",
+      "dataSources": [
+        "aiissuegeneration"
+      ],
+      "workflowDetails": {
+        "workflowEntityId": "dc7339ee-68c1-f111-b377-7c1e520e2b9b",
+        "workflowDisplayName": "AIIssueGeneration",
+        "workflowName": "dc7339ee-68c1-f111-b377-7c1e520e2b9b"
       }
     }
   },

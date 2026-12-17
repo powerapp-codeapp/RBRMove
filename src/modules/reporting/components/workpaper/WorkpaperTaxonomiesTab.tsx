@@ -201,7 +201,28 @@ export const WorkpaperTaxonomiesTab: React.FC<WorkpaperTaxonomiesTabProps> = ({
       <SharedMultiSelect
         label="Supporting Contact(s)"
         value={supportingContactIds}
-        onChange={(vals) => onFieldChange('secondaryBusinessOwnerIds', vals)}
+        onChange={(vals) => {
+          const existingNamesById = new Map<string, string>();
+          if (Array.isArray(issue.secondaryBusinessOwnerIds) && issue.secondaryBusinessOwnerNames) {
+            const parts = String(issue.secondaryBusinessOwnerNames)
+              .split(',')
+              .map((s) => s.trim());
+            issue.secondaryBusinessOwnerIds.forEach((sid, idx) => {
+              if (sid && parts[idx]) existingNamesById.set(sid, parts[idx]);
+            });
+          }
+          const resolvedNames = vals.map(
+            (id) =>
+              supSearch.systemUsers.find((u) => u.value === id)?.label ||
+              systemUsers.find((u) => u.value === id)?.label ||
+              existingNamesById.get(id) ||
+              id
+          );
+          patchFields({
+            secondaryBusinessOwnerIds: vals,
+            secondaryBusinessOwnerNames: resolvedNames.join(', '),
+          });
+        }}
         onInputChange={(val, reason) => supSearch.handleSearchUsers?.(val, reason)}
         loading={supSearch.isUsersLoading}
         loadingText="Searching contacts..."

@@ -40,7 +40,29 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
   const effectiveRole = userRole || currentUser?.role || 'Staff Auditor';
   const targetInfo = deriveReevaluationStatusForRole(effectiveRole);
   const { baseRole: effectiveBaseRole } = getRoleDetails(effectiveRole);
-  const isDirectorOrVP = effectiveBaseRole === 'director' || effectiveBaseRole === 'vp';
+  const statusNorm = (issue.status || '').toLowerCase().trim();
+  const isCompletedStatus = statusNorm === 'completed' || statusNorm === 'signed off';
+  const isReportTierStatus =
+    isCompletedStatus ||
+    statusNorm.includes('director') ||
+    statusNorm.includes('vp') ||
+    statusNorm.includes('ready for director');
+
+  const unbundleTargetLabel = (() => {
+    if (!isReportTierStatus) return null;
+    if (isCompletedStatus) {
+      if (effectiveBaseRole === 'vp') return 'Pending VP';
+      if (effectiveBaseRole === 'director') return 'Pending Director';
+      return 'Manager Completed';
+    }
+    if (effectiveBaseRole === 'director' && statusNorm.includes('vp')) {
+      return 'Director Completed';
+    }
+    if (effectiveBaseRole === 'auditor' || effectiveBaseRole === 'team-coordinator' || effectiveBaseRole === 'manager') {
+      return 'Manager Completed';
+    }
+    return null;
+  })();
 
   const handleConfirm = async () => {
     if (!reason.trim()) {
@@ -173,7 +195,7 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
             </div>
           </div>
 
-          {isDirectorOrVP && (
+          {unbundleTargetLabel && (
             <div
               style={{
                 backgroundColor: '#FEF3C7',
@@ -190,7 +212,8 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
             >
               <span style={{ fontSize: '14px' }}>ℹ️</span>
               <span>
-                <strong>Report Unbundling Notice:</strong> Calling back this finding will pull it into your review queue and automatically unbundle all remaining report findings back to the Audit Manager as <strong>Review Completed Manager</strong>.
+                <strong>Report Unbundling Notice:</strong> Calling back this finding will pull it into your review queue and automatically revert remaining report findings to{' '}
+                <strong>{unbundleTargetLabel}</strong>.
               </span>
             </div>
           )}

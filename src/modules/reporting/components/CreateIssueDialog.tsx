@@ -1,13 +1,13 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { GuidelinesDrawer } from './GuidelinesDrawer';
-import { getRoleDetails, getUserRoleOnEngagement } from '../utils/reportingWorkflowEngine';
 import {
-  isTbdRating,
-  isValidSubmissionRating,
-  TBD_RATING_SUBMISSION_ERROR,
+  derivePendingStatusForRole,
+  getRoleDetails,
+  getUserRoleOnEngagement,
+} from '../utils/reportingWorkflowEngine';
+import {
   validateAiIssueBaseInputs,
-  validateMandatoryAiFields,
-  validateRemediationDates,
+  validateIssueWorkflowGate,
 } from '../utils/workflowValidation';
 import {
   insertIssueIntoCriticalityBucket,
@@ -39,6 +39,10 @@ import {
 import type { QualityGuidelinesPayload } from '../data/mockGuidelinesData';
 import { useSplitContactSearches } from '../hooks/useSystemUserSearch';
 import { stripHtmlToText } from '../../../utils/richTextUtils';
+import {
+  AI_GENERATION_FAILED_MESSAGE,
+  runWithAiTimeout,
+} from '../utils/aiGenerationTimeout';
 
 // Subcomponents
 import {
@@ -259,17 +263,40 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   });
   const [bizOnBehalfErrors, setBizOnBehalfErrors] = useState<BizOnBehalfErrors>({});
 
-  const creatorBaseRole = useMemo(() => {
-    const resolvedRole =
+  const resolvedCreatorRole = useMemo(() => {
+    return (
       (job ? getUserRoleOnEngagement(job, currentUser?.email, currentUser?.userId, currentUser?.name) : null) ||
-      userRole;
-    return getRoleDetails(resolvedRole).baseRole;
+      userRole
+    );
   }, [job, currentUser?.email, currentUser?.userId, currentUser?.name, userRole]);
 
+  const creatorRoleDetails = useMemo(
+    () => getRoleDetails(resolvedCreatorRole),
+    [resolvedCreatorRole]
+  );
+  const creatorBaseRole = creatorRoleDetails.baseRole;
+  const isCrossFunctionCreate =
+    (creatorRoleDetails.domain === 'IT' && selectedFunction === 'FinOps') ||
+    (creatorRoleDetails.domain === 'FinOps' && selectedFunction === 'IT');
+
+  const bizOnBehalfBlockedReason = useMemo(() => {
+    if (isCrossFunctionCreate) {
+      return `Cross-function restriction: On-behalf Management Response can only be added by ${selectedFunction} reviewers.`;
+    }
+    if (creatorBaseRole === 'director' || creatorBaseRole === 'vp') {
+      return 'On-behalf Management Response cannot be added by Director or VP during creation (must originate from Business or Staff/TC/Manager before report submission).';
+    }
+    if (creatorBaseRole === 'unknown' || creatorBaseRole === 'primary-business-contact') {
+      return 'Only assigned audit team reviewers (Staff, TC, Manager) for this function can add an on-behalf Management Response.';
+    }
+    return undefined;
+  }, [isCrossFunctionCreate, selectedFunction, creatorBaseRole]);
+
   const canAddBizOnBehalf =
-    creatorBaseRole !== 'auditor' &&
-    creatorBaseRole !== 'unknown' &&
-    creatorBaseRole !== 'primary-business-contact';
+    !isCrossFunctionCreate &&
+    (creatorBaseRole === 'auditor' ||
+      creatorBaseRole === 'team-coordinator' ||
+      creatorBaseRole === 'manager');
 
   const handleOpenBizOnBehalf = () => {
     if (!canAddBizOnBehalf) return;
@@ -420,6 +447,9 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   // AI Generation & Studio Mode State
   // ---------------------------------------------------------------------------
   const [isAiLoading, setIsAiLoading] = useState(false);
+  const [aiGenerationError, setAiGenerationError] = useState<string | null>(null);
+  const aiRequestSeqRef = useRef<number>(0);
+  const failedAiLogIdsRef = useRef<Set<string>>(new Set());
   const [savePhase, setSavePhase] = useState<'idle' | 'saving' | 'saved' | 'submitting' | 'submitted'>('idle');
   const saveDoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
@@ -427,6 +457,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      aiRequestSeqRef.current += 1;
       if (saveDoneTimerRef.current) {
         clearTimeout(saveDoneTimerRef.current);
       }
@@ -593,6 +624,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const handleTestProcedureChange = (val: string) => {
     setTestProcedure(val);
     setIsBannerDismissed(false);
+    setAiGenerationError(null);
     const found = testProcedureOptions.find((o) => o.value === val);
     if (found?.function === 'IT' || found?.function === 'FinOps') {
       setSelectedFunction(found.function);
@@ -602,11 +634,13 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const handleOriginalIssueChange = (val: string) => {
     setOriginalIssue(val);
     setIsBannerDismissed(false);
+    setAiGenerationError(null);
   };
 
   const handleFunctionChange = (func: 'IT' | 'FinOps') => {
     setSelectedFunction(func);
     setIsBannerDismissed(false);
+    setAiGenerationError(null);
   };
 
   const baseInputsValidation = useMemo(
@@ -705,7 +739,10 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       setAssignments('');
 
       // AI States reset
+      aiRequestSeqRef.current += 1;
+      failedAiLogIdsRef.current.clear();
       setIsAiLoading(false);
+      setAiGenerationError(null);
       setIsAiGenerated(false);
       setIsFullScreen(false);
       setCurrentVersionNumber(1);
@@ -740,6 +777,8 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         recommendation: '',
         nonComplianceReferences: '',
       });
+    } else {
+      aiRequestSeqRef.current += 1;
     }
   }, [open, resolvedDefaultFunction]);
 
@@ -754,79 +793,6 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       setTestProcedure('');
     }
   }, [open, testProcedure, testProcedureOptions]);
-
-  // Corporate Synthesis Generator (Local Fallback for Resilience)
-  const synthesizeLocalDraft = (
-    procVal: string,
-    issueText: string,
-    func: 'IT' | 'FinOps',
-    remarksMap: Record<keyof AiFields, string>,
-    _cycleNum: number
-  ): AiFields => {
-    const selectedProc = testProcedureOptions.find((p) => p.value === procVal);
-    const procCodeDisplay = selectedProc?.code || '';
-    const procTitle = selectedProc?.name || selectedProc?.label || 'Audit Review';
-    const cleanIssueText = String(issueText || '')
-      .replace(/<[^>]*>/g, ' ')
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    const textLower = cleanIssueText.toLowerCase();
-
-    let citation = 'Standard S-15: Security Architecture & Operational Governance';
-    let stdCode = 'STD-IAPP-S15';
-    if (textLower.includes('access') || textLower.includes('user') || textLower.includes('dormant') || textLower.includes('entitlement')) {
-      citation = 'Standard S-07: Semi-Annual User Entitlement Review & Deprovisioning';
-      stdCode = 'STD-IAPP-S07';
-    } else if (textLower.includes('telemetry') || textLower.includes('sensor') || textLower.includes('calibration')) {
-      citation = 'Standard S-12: Automated System Telemetry Logging & Monitoring Protocols';
-      stdCode = 'STD-IAPP-S12';
-    } else if (textLower.includes('scrap') || textLower.includes('variance') || textLower.includes('inventory')) {
-      citation = 'Standard S-04: Material Scrap & Inventory Financial Reconciliation';
-      stdCode = 'STD-IAPP-S04';
-    } else if (textLower.includes('gxp') || textLower.includes('software') || textLower.includes('validation')) {
-      citation = 'Standard S-19: GxP Electronic Records Integrity (21 CFR Part 11)';
-      stdCode = 'STD-IAPP-S19';
-    }
-
-    const headerRemark = remarksMap.updatedIssueHeader ? ` (${remarksMap.updatedIssueHeader})` : '';
-    const descRemark = remarksMap.description ? `\n\n[Auditor Note]: ${remarksMap.description}` : '';
-    const rootRemark = remarksMap.rootCause ? ` Specifically addressing: ${remarksMap.rootCause}.` : '';
-    const impactRemark = remarksMap.impact ? ` Critical exposure factor: ${remarksMap.impact}.` : '';
-    const recRemark = remarksMap.recommendation ? `\n4. ${remarksMap.recommendation}` : '';
-
-    return {
-      updatedIssueHeader: `${procCodeDisplay ? `${procCodeDisplay}: ` : ''}Inadequate Controls over ${procTitle}${headerRemark}`,
-      description: `During field audit testing of ${procTitle} for the ${resolvedEngagementName} environment, audit identified that ${cleanIssueText}.\n\nApplicable Standard Citation: Under Johnson & Johnson ${citation} (${stdCode}), operational environments must maintain continuous verifiable evidence of compliance.${descRemark}`,
-      rootCause: `Systemic governance and automated synchronization gaps${processArea ? ` in ${processArea}` : ''}. Root cause analysis indicates lack of scheduled exception monitoring feeds and absence of secondary verification protocols under the ${func} operating model.${rootRemark}`,
-      impact: `Criticality rated as ${criticality}. Uncontrolled variance exposes the operational environment to potential compliance citations, unauthorized data modification, and SOX/GxP regulatory escalation.${impactRemark}`,
-      recommendation: `1. Implement automated real-time exception alerting and scheduled synchronization for ${procTitle}.\n2. Establish mandatory dual-custody authorization for configuration overrides within ${func} operations.\n3. Conduct retrospective audit reconciliations on a quarterly basis.${recRemark}`,
-      nonComplianceReferences: JSON.stringify([
-        {
-          no: 1,
-          framework_name: 'ISO_IEC_27001_2022_INFOSEC_MANAGEMENT_SYSTEMS',
-          violated_section_clause: 'A.9.2.3',
-          reason: 'Privileged access rights are not monitored properly.',
-          references: {
-            page_number: 'Page 12',
-            filename: 'ISO_IEC_27001_2022_INFOSEC_MANAGEMENT_SYSTEMS',
-            file_id: 'FILE-001',
-          },
-        },
-        {
-          no: 2,
-          framework_name: 'ISO_IEC_27002_2022_Infosec,cybersecurity_and_privacy_protection-Infosec_controls',
-          violated_section_clause: 'Control 5.18',
-          reason: 'Accountability for high-impact activities is weak.',
-          references: {
-            page_number: 'Page 45',
-            filename: 'ISO_IEC_27002_2022_Infosec,cybersecurity_and_privacy_protection-Infosec_controls',
-            file_id: 'FILE-002',
-          },
-        },
-      ]),
-    };
-  };
 
   // Trigger Initial AI Generation (Calls Flow & Logs to Dataverse)
   const handleGenerateAi = async () => {
@@ -843,6 +809,10 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       return;
     }
 
+    const requestId = ++aiRequestSeqRef.current;
+    const isStale = () => !isMountedRef.current || aiRequestSeqRef.current !== requestId;
+
+    setAiGenerationError(null);
     setIsAiLoading(true);
 
     const logGenId = `GEN-${Date.now().toString().slice(-6)}`;
@@ -869,51 +839,69 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
 
       if (parentLogRes?.data?.iar_aiissuegeneratedlogsid) {
         createdParentLogId = String(parentLogRes.data.iar_aiissuegeneratedlogsid).replace(/[{}]/g, '').trim();
-        setAiSessionLogId(createdParentLogId);
-        if (!aiSessionLogIdsRef.current.includes(createdParentLogId)) {
-          aiSessionLogIdsRef.current.push(createdParentLogId);
+        if (!isStale()) {
+          setAiSessionLogId(createdParentLogId);
+          if (!aiSessionLogIdsRef.current.includes(createdParentLogId)) {
+            aiSessionLogIdsRef.current.push(createdParentLogId);
+          }
         }
       }
     } catch (logErr) {
       console.warn('[CreateIssueDialog] Log initialization in Dataverse had error, proceeding with flow:', logErr);
     }
 
-    // Step 2: Invoke Power Automate Flow AIIssueGeneration
+    if (isStale()) return;
+
+    // Step 2: Invoke Power Automate Flow AIIssueGeneration with strict 2-minute timeout
     let synthesizedResult: AiFields | null = null;
 
     try {
-      const flowRes: any = await AIIssueGenerationService.Run({
-        text: resolvedEngagementName,
-        text_1: engagementId,
-        text_2: `${engagementId}_${Date.now()}`,
-        text_3: createdParentLogId || logGenId,
-        boolean: selectedFunction === 'IT',
-        text_4: originalIssue.trim(),
-        text_5: 'Generation',
-        text_7: additionalInfoJson,
-      });
+      const flowRes: any = await runWithAiTimeout(() =>
+        AIIssueGenerationService.Run({
+          text: resolvedEngagementName,
+          text_1: engagementId,
+          text_2: `${engagementId}_${Date.now()}`,
+          text_3: createdParentLogId || logGenId,
+          boolean: selectedFunction === 'IT',
+          text_4: originalIssue.trim(),
+          text_5: 'Generation',
+          text_7: additionalInfoJson,
+        })
+      );
 
-      if (flowRes?.data?.generateoutput) {
+      if (isStale()) return;
+
+      const hasFlowError =
+        flowRes?.isSuccess === false ||
+        flowRes?.success === false ||
+        Boolean(flowRes?.error);
+
+      if (!hasFlowError && flowRes?.data?.generateoutput) {
         synthesizedResult = parseAiIssueGenerationOutput(flowRes.data.generateoutput);
       }
     } catch (flowErr) {
-      console.warn('[CreateIssueDialog] AIIssueGeneration flow offline/timed out; applying enterprise synthesis engine:', flowErr);
+      console.warn('[CreateIssueDialog] AIIssueGeneration flow failed or timed out after 2 minutes:', flowErr);
     }
 
-    // Step 3: Fallback synthesis if flow output was not received
+    if (isStale()) return;
+
+    // Step 3: Surface inline retry prompt on timeout, error, or empty/unparseable response
     if (!synthesizedResult) {
-      await new Promise((res) => setTimeout(res, 900));
-      synthesizedResult = synthesizeLocalDraft(
-        testProcedure,
-        originalIssue,
-        selectedFunction,
-        fieldRemarks,
-        1
-      );
+      if (createdParentLogId) {
+        failedAiLogIdsRef.current.add(createdParentLogId);
+        Iar_aiissuegeneratedlogsesService.update(createdParentLogId, {
+          iar_aigenerationstatus: 3 as any, // Failed
+        }).catch(() => {});
+      }
+      setIsAiLoading(false);
+      setAiGenerationError(AI_GENERATION_FAILED_MESSAGE);
+      return;
     }
 
     // Step 4: Record 6 field snapshots in iar_aigeneratedfieldlogses
     const fldMap = await persistAiFieldLogSnapshots(createdParentLogId, synthesizedResult);
+    if (isStale()) return;
+
     aiFieldLogIdsRef.current = fldMap;
     baselineAiDataRef.current = { ...synthesizedResult };
     fieldEditTypeRef.current = {};
@@ -927,6 +915,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       selectedFunction,
     });
     setIsBannerDismissed(false);
+    setAiGenerationError(null);
     setIsAiLoading(false);
 
     // Transition into studio split view
@@ -938,6 +927,10 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     if (!baseInputsValidation.isValid) {
       return;
     }
+    const requestId = ++aiRequestSeqRef.current;
+    const isStale = () => !isMountedRef.current || aiRequestSeqRef.current !== requestId;
+
+    setAiGenerationError(null);
     setIsAiLoading(true);
     setPreviousAiData({ ...aiData });
     previousFieldLogIdsRef.current = { ...aiFieldLogIdsRef.current };
@@ -967,48 +960,66 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
 
       if (regenLogRes?.data?.iar_aiissuegeneratedlogsid) {
         createdRegenLogId = String(regenLogRes.data.iar_aiissuegeneratedlogsid).replace(/[{}]/g, '').trim();
-        setAiSessionLogId(createdRegenLogId);
-        if (!aiSessionLogIdsRef.current.includes(createdRegenLogId)) {
-          aiSessionLogIdsRef.current.push(createdRegenLogId);
+        if (!isStale()) {
+          setAiSessionLogId(createdRegenLogId);
+          if (!aiSessionLogIdsRef.current.includes(createdRegenLogId)) {
+            aiSessionLogIdsRef.current.push(createdRegenLogId);
+          }
         }
       }
     } catch (logErr) {
       console.warn('[CreateIssueDialog] Regeneration log initialization failed, proceeding with flow:', logErr);
     }
 
+    if (isStale()) return;
+
     let regenerated: AiFields | null = null;
 
     try {
-      const flowRes: any = await AIIssueGenerationService.Run({
-        text: resolvedEngagementName,
-        text_1: engagementId,
-        text_2: `${engagementId}_${Date.now()}`,
-        text_3: createdRegenLogId || aiSessionLogId || regenGenId,
-        boolean: selectedFunction === 'IT',
-        text_4: originalIssue.trim(),
-        text_5: 'Regeneration',
-        text_7: additionalInfoJson,
-      });
+      const flowRes: any = await runWithAiTimeout(() =>
+        AIIssueGenerationService.Run({
+          text: resolvedEngagementName,
+          text_1: engagementId,
+          text_2: `${engagementId}_${Date.now()}`,
+          text_3: createdRegenLogId || aiSessionLogId || regenGenId,
+          boolean: selectedFunction === 'IT',
+          text_4: originalIssue.trim(),
+          text_5: 'Regeneration',
+          text_7: additionalInfoJson,
+        })
+      );
 
-      if (flowRes?.data?.generateoutput) {
+      if (isStale()) return;
+
+      const hasFlowError =
+        flowRes?.isSuccess === false ||
+        flowRes?.success === false ||
+        Boolean(flowRes?.error);
+
+      if (!hasFlowError && flowRes?.data?.generateoutput) {
         regenerated = parseAiIssueGenerationOutput(flowRes.data.generateoutput);
       }
-    } catch {
-      // Graceful fallback to client engine
+    } catch (flowErr) {
+      console.warn('[CreateIssueDialog] Regeneration flow failed or timed out after 2 minutes:', flowErr);
     }
 
+    if (isStale()) return;
+
     if (!regenerated) {
-      await new Promise((res) => setTimeout(res, 800));
-      regenerated = synthesizeLocalDraft(
-        testProcedure,
-        originalIssue,
-        selectedFunction,
-        fieldRemarks,
-        nextVer
-      );
+      if (createdRegenLogId) {
+        failedAiLogIdsRef.current.add(createdRegenLogId);
+        Iar_aiissuegeneratedlogsesService.update(createdRegenLogId, {
+          iar_aigenerationstatus: 3 as any, // Failed
+        }).catch(() => {});
+      }
+      setIsAiLoading(false);
+      setAiGenerationError(AI_GENERATION_FAILED_MESSAGE);
+      return;
     }
 
     const candFldMap = await persistAiFieldLogSnapshots(createdRegenLogId, regenerated);
+    if (isStale()) return;
+
     candidateFieldLogIdsRef.current = candFldMap;
     candidateBaselineRef.current = { ...regenerated };
 
@@ -1022,6 +1033,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       nonComplianceReferences: 'candidate',
     });
 
+    setAiGenerationError(null);
     setIsAiLoading(false);
     setIsCompareDialogOpen(true);
   };
@@ -1238,154 +1250,157 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     return stripped.length > 0;
   };
 
-  // Validate mandatory stage-gate fields before saving or submitting
-  const validateBeforeSaveOrSubmit = (action: 'draft' | 'submit'): string | null => {
-    if (!testProcedure) {
-      return 'Please select a Test Procedure.';
-    }
-    if (!hasRichText(originalIssue)) {
-      return 'Please enter the Original Issue narrative.';
-    }
-    const dateValidation = validateRemediationDates({
-      initialAgreedRemediationDate,
-      revisedRemediationDate,
-    });
-    if (!dateValidation.isValid && dateValidation.errorMessage) {
-      setIsAdditionalOpen(true);
-      return dateValidation.errorMessage;
-    }
-    if (action !== 'submit') {
-      return null;
-    }
-
-    const aiValidation = validateMandatoryAiFields({
+  // Build gate validation payload snapshot (reused by both Save/Submit validation & live button disabled tooltips)
+  const buildGateSnapshot = () => {
+    const selectedProc = testProcedureOptions.find((p) => p.value === testProcedure);
+    return {
+      testProcedureCode: selectedProc?.code || selectedProc?.name || testProcedure,
+      testProcedureTitle: selectedProc?.name || selectedProc?.label,
+      testProcedureId: selectedProc?.id || testProcedure,
+      function: selectedFunction,
+      originalIssue,
       title: aiData.updatedIssueHeader,
       description: aiData.description,
+      issueNarrative: aiData.description,
       rootCause: aiData.rootCause,
       impact: aiData.impact,
       recommendation: aiData.recommendation,
-    });
-    if (!aiValidation.isValid) {
-      return `Please fill in all mandatory AI fields before submitting: ${aiValidation.missingFields
-        .map((f) => f.label)
-        .join(', ')}.`;
+      primaryBusinessOwnerId: primaryBusinessOwner || undefined,
+      soxReportable,
+      criticality,
+      managementResponse,
+      businessManagementResponse: managementResponse,
+      initialAgreedRemediationDate,
+      agreedRemediationDate: initialAgreedRemediationDate,
+      revisedRemediationDate,
+      processArea,
+      accountableProcessArea: processArea,
+    };
+  };
+
+  const hasBizResponse = hasRichText(managementResponse);
+
+  const submitValidationReasons = useMemo(() => {
+    const snapshot = buildGateSnapshot();
+    const baseGate = validateIssueWorkflowGate(snapshot, 'base');
+    const bizGate = validateIssueWorkflowGate(snapshot, 'submitToBusiness');
+    const mgrGate = validateIssueWorkflowGate(snapshot, 'managerCompleted');
+
+    const mgrReason = !mgrGate.isValid
+      ? mgrGate.errorMessage || 'Mandatory fields are missing.'
+      : hasBizResponse && !reasonToAddManagementResponse.trim()
+        ? 'Please provide the Reason to add Management Response before completing review submission.'
+        : null;
+
+    const bizReason = !bizGate.isValid
+      ? bizGate.errorMessage || 'Mandatory fields are missing.'
+      : null;
+
+    const primaryReason =
+      creatorBaseRole === 'manager'
+        ? hasBizResponse
+          ? mgrReason
+          : bizReason
+        : !baseGate.isValid
+          ? baseGate.errorMessage || 'Mandatory fields are missing.'
+          : null;
+
+    return {
+      primaryReason,
+      submitToBusinessReason: bizReason,
+    };
+  }, [
+    testProcedureOptions,
+    testProcedure,
+    selectedFunction,
+    originalIssue,
+    aiData,
+    primaryBusinessOwner,
+    soxReportable,
+    criticality,
+    managementResponse,
+    initialAgreedRemediationDate,
+    revisedRemediationDate,
+    processArea,
+    hasBizResponse,
+    reasonToAddManagementResponse,
+    creatorBaseRole,
+  ]);
+
+  // Validate mandatory stage-gate fields before saving ('Add Issue') or submitting
+  const validateBeforeSaveOrSubmit = (
+    action: 'draft' | 'submit',
+    submitIntent?: 'managerCompleted' | 'submitToBusiness'
+  ): string | null => {
+    const gate =
+      action === 'draft' || (creatorBaseRole !== 'manager')
+        ? 'base'
+        : submitIntent === 'submitToBusiness' || (!submitIntent && !hasBizResponse)
+          ? 'submitToBusiness'
+          : 'managerCompleted';
+
+    const gateRes = validateIssueWorkflowGate(buildGateSnapshot(), gate);
+
+    if (!gateRes.isValid) {
+      const additionalKeys = new Set([
+        'primaryBusinessOwner',
+        'soxReportable',
+        'criticality',
+        'managementResponse',
+        'agreedRemediationDate',
+        'processArea',
+      ]);
+      if (gateRes.dateError || gateRes.missingFields.some((f) => additionalKeys.has(f.key))) {
+        setIsAdditionalOpen(true);
+      }
+      return gateRes.errorMessage || 'Mandatory fields are missing.';
     }
 
-    const { baseRole } = getRoleDetails(userRole);
-    const hasBizResponse = hasRichText(managementResponse);
-
-    // Manager submitting WITHOUT Business Management Response -> Pending Business Manager
-    if (baseRole === 'manager' && !hasBizResponse) {
-      const missing: string[] = [];
-      if (!primaryBusinessOwner) missing.push('Accountable contact');
-      if (!initialAgreedRemediationDate) missing.push('Initial agreed remediation date');
-      if (missing.length > 0) {
-        setIsAdditionalOpen(true);
-        return `Before submitting to Business, please fill in: ${missing.join(', ')}.`;
-      }
-      return null;
-    }
-
-    // Manager / Director / VP submitting WITH Business Management Response -> Manager Review Completion / Director / VP
-    if ((baseRole === 'manager' || baseRole === 'director' || baseRole === 'vp') && hasBizResponse) {
-      const missing: string[] = [];
-      const ratingIsTbd = isTbdRating(criticality);
-      if (!isValidSubmissionRating(criticality) && !ratingIsTbd) missing.push('Rating');
-      if (!primaryBusinessOwner) missing.push('Accountable contact');
-      if (!initialAgreedRemediationDate) missing.push('Initial agreed remediation date');
-      if (!reasonToAddManagementResponse.trim()) missing.push('Reason to add Management Response');
-      if (ratingIsTbd || missing.length > 0) {
-        setIsAdditionalOpen(true);
-        if (ratingIsTbd && missing.length === 0) {
-          return TBD_RATING_SUBMISSION_ERROR;
-        }
-        if (ratingIsTbd) {
-          return `${TBD_RATING_SUBMISSION_ERROR} Also please fill in: ${missing.join(', ')}.`;
-        }
-        return `Before completing review submission with a Management Response, please fill in: ${missing.join(', ')}.`;
-      }
+    if (
+      action === 'submit' &&
+      gate === 'managerCompleted' &&
+      hasBizResponse &&
+      !reasonToAddManagementResponse.trim()
+    ) {
+      setIsAdditionalOpen(true);
+      return 'Please provide the Reason to add Management Response before completing review submission.';
     }
 
     return null;
   };
 
-  // Resolve creator-driven initial review status per updated requirements
-  const resolveTargetStatus = (action: 'draft' | 'submit'): string => {
-    const { baseRole } = getRoleDetails(userRole);
-    const isTC = baseRole === 'team-coordinator';
-    const isManager = baseRole === 'manager';
-    const isDirector = baseRole === 'director';
-    const isVP = baseRole === 'vp';
-
-    const activeSiblings = (job?.issuesList || []).filter(
-      (iss: any) => !iss.isExcluded && iss.status !== 'Excluded' && iss.status !== 822500009
-    );
-    const hasBizResponse = hasRichText(managementResponse);
-
+  // Resolve creator-driven initial review status per updated Add Issue & Submit matrices
+  const resolveTargetStatus = (
+    action: 'draft' | 'submit',
+    submitIntent?: 'managerCompleted' | 'submitToBusiness'
+  ): string => {
     if (action === 'draft') {
-      if (isTC) return 'In progress TC';
-      if (isManager) return 'In Progress Manager';
-      if (isDirector) {
-        const allSiblingsAtDirector = activeSiblings.every(
-          (iss: any) => iss.status === 'Pending Director'
-        );
-        return allSiblingsAtDirector ? 'Pending Director' : 'Pending Manager';
-      }
-      if (isVP) {
-        const allSiblingsAtVP = activeSiblings.every(
-          (iss: any) => iss.status === 'Pending VP'
-        );
-        return allSiblingsAtVP ? 'Pending VP' : 'Pending Manager';
-      }
-      return 'In progress Staff';
-    } else {
-      if (isTC) return 'Pending Manager';
-
-      if (isManager) {
-        if (!hasBizResponse) {
-          return 'Pending Business Manager';
-        }
-        const hasOtherIncompleteIssues = activeSiblings.some(
-          (iss: any) =>
-            iss.status !== 'Review Completed Manager' &&
-            iss.status !== 'Manager Completed (Waiting for Other Issues)' &&
-            iss.status !== 'Ready for Director Submission' &&
-            iss.status !== 'Pending Director' &&
-            iss.status !== 'Pending VP' &&
-            iss.status !== 'Completed' &&
-            iss.status !== 'Signed Off'
-        );
-        return hasOtherIncompleteIssues ? 'Review Completed Manager' : 'Ready for Director Submission';
-      }
-
-      if (isDirector) {
-        if (!hasBizResponse) {
-          return 'Pending Manager';
-        }
-        const allSiblingsAtDirector = activeSiblings.every(
-          (iss: any) => iss.status === 'Pending Director'
-        );
-        return allSiblingsAtDirector ? 'Pending Director' : 'Review Completed Manager';
-      }
-
-      if (isVP) {
-        if (!hasBizResponse) {
-          return 'Pending Manager';
-        }
-        const allSiblingsAtVP = activeSiblings.every(
-          (iss: any) => iss.status === 'Pending VP'
-        );
-        return allSiblingsAtVP ? 'Pending VP' : 'Review Completed Manager';
-      }
-
-      return 'Pending TC';
+      // Stream 1 (IC-03): Add Issue places finding directly into Pending [Creator Role] preserving selected Function
+      return derivePendingStatusForRole(resolvedCreatorRole);
     }
+
+    if (creatorBaseRole === 'team-coordinator') return 'Pending Manager';
+    if (creatorBaseRole === 'manager') {
+      const hasBizResponse = hasRichText(managementResponse);
+      if (submitIntent === 'submitToBusiness' || (!submitIntent && !hasBizResponse)) {
+        return 'Pending Business Manager';
+      }
+      return 'Manager Completed';
+    }
+    return 'Pending TC';
   };
 
-  // Save Finding (either as draft or submit)
-  const handleSaveFinding = async (action: 'draft' | 'submit' = 'draft', isManualDraft = false) => {
+  // Save Finding (either as 'Add Issue' or Submit)
+  const handleSaveFinding = async (
+    action: 'draft' | 'submit' = 'draft',
+    isManualDraft = false,
+    submitIntent?: 'managerCompleted' | 'submitToBusiness'
+  ) => {
     if (savePhase !== 'idle') return;
-    const validationErr = validateBeforeSaveOrSubmit(action);
+    if (action === 'submit' && (isCrossFunctionCreate || creatorBaseRole === 'director' || creatorBaseRole === 'vp')) {
+      return;
+    }
+    const validationErr = validateBeforeSaveOrSubmit(action, submitIntent);
     if (validationErr) {
       setValidationToast({
         title: 'Mandatory Fields Required',
@@ -1410,7 +1425,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       ? originalIssue.trim()
       : aiData.description || originalIssue.trim();
 
-    const targetStatus = resolveTargetStatus(action);
+    const targetStatus = resolveTargetStatus(action, submitIntent);
 
     const primaryOwnerObj = systemUsers.find((u) => u.value === primaryBusinessOwner);
     const sessionLogIdsSnapshot = Array.from(
@@ -1556,18 +1571,22 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
 
   // Close handler that thoroughly resets studio and full-screen state
   const handleClose = () => {
-    // If user created AI generation/regeneration logs but cancelled without creating issue, mark logs cancelled (5)
+    aiRequestSeqRef.current += 1;
+
+    // If user created AI generation/regeneration logs but cancelled without creating issue, mark non-failed logs cancelled (5)
     if (!hasSavedIssueRef.current) {
       const cancelIds = Array.from(
         new Set([...aiSessionLogIdsRef.current, ...(aiSessionLogId ? [aiSessionLogId] : [])].filter(Boolean))
       );
       for (const id of cancelIds) {
+        if (failedAiLogIdsRef.current.has(id)) continue;
         Iar_aiissuegeneratedlogsesService.update(id, {
           iar_aigenerationstatus: 5 as any, // Issue Cancelled
         }).catch(() => {});
       }
     }
 
+    failedAiLogIdsRef.current.clear();
     aiSessionLogIdsRef.current = [];
     aiFieldLogIdsRef.current = {};
     candidateFieldLogIdsRef.current = {};
@@ -1577,6 +1596,8 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     fieldEditTypeRef.current = {};
     hasSavedIssueRef.current = false;
     setAiSessionLogId('');
+    setIsAiLoading(false);
+    setAiGenerationError(null);
 
     if (saveDoneTimerRef.current) {
       clearTimeout(saveDoneTimerRef.current);
@@ -1617,6 +1638,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     reasonToAddManagementResponse,
     setReasonToAddManagementResponse,
     canAddBizOnBehalf,
+    bizOnBehalfBlockedReason,
     businessManagementAttachment: bizAttachment,
     onOpenBizOnBehalf: handleOpenBizOnBehalf,
     onClearBizOnBehalf: handleClearBizOnBehalf,
@@ -1740,6 +1762,8 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
           onToggleAdditional={() => setIsAdditionalOpen(!isAdditionalOpen)}
           additionalFieldsState={additionalFieldsState}
           isAiLoading={isAiLoading}
+          aiError={aiGenerationError}
+          onDismissAiError={() => setAiGenerationError(null)}
           onGenerateAi={handleGenerateAi}
         />
 
@@ -1793,6 +1817,8 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         isRegenerateActive={isRegenerateActive}
         regenerateInactiveHint={regenerateInactiveHint}
         isAiLoading={isAiLoading}
+        aiError={aiGenerationError}
+        onDismissAiError={() => setAiGenerationError(null)}
         onDismissRegenerateBanner={() => setIsBannerDismissed(true)}
         onRegenerateAi={handleRegenerateAi}
         aiData={aiData}
@@ -1806,7 +1832,12 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
           void runAiEvaluation(false);
         }}
         onSaveDraft={() => handleSaveFinding('draft', false)}
-        onSubmitFinding={() => handleSaveFinding('submit', false)}
+        onSubmitFinding={(submitIntent) => handleSaveFinding('submit', false, submitIntent)}
+        creatorBaseRole={creatorBaseRole}
+        isCrossFunction={isCrossFunctionCreate}
+        hasBizResponse={hasBizResponse}
+        submitDisabledReason={submitValidationReasons.primaryReason}
+        submitToBusinessDisabledReason={submitValidationReasons.submitToBusinessReason}
         savePhase={savePhase}
       />
 

@@ -253,6 +253,42 @@ export class MockDataverseProvider implements IDataProvider {
     return Promise.resolve({ ...issue });
   }
 
+  async pullIssue(
+    issueId: string,
+    _engagementId?: string,
+    user?: { userId?: string; name?: string; email?: string; role?: string },
+    reason?: string,
+    _allEngagementIssues?: Issue[],
+    _assignedUsers?: any[],
+    targetStatus?: string
+  ): Promise<Issue> {
+    const issue = this.findOrCreateIssue(issueId, _engagementId);
+    const priorState = issue.status;
+    const nextStatus = (targetStatus || 'In progress TC') as IssueStatus;
+    issue.status = nextStatus;
+    issue.isLocked = false;
+    issue.lockedBy = null;
+    issue.lockedAt = null;
+    (issue as any).workflowRemarks = reason;
+    (issue as any).currentOwner = user?.name || 'Reviewer';
+
+    this.auditLogs.push({
+      logId: `LOG-${Date.now()}`,
+      entityName: 'cr_issue',
+      recordId: issueId,
+      action: 'PULL_ISSUE',
+      previousState: priorState,
+      newState: nextStatus,
+      performedByUserId: user?.userId || 'USR-CURRENT',
+      performedByUserName: user?.name || 'Reviewer',
+      userRole: user?.role || 'Reviewer',
+      remarks: reason || `Pulled issue forward to ${nextStatus}`,
+      timestamp: new Date().toISOString()
+    });
+
+    return Promise.resolve({ ...issue });
+  }
+
   async sendToPeer(
     issueId: string,
     _engagementId?: string,

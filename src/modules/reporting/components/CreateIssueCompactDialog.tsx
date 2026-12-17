@@ -15,6 +15,7 @@ import {
   IssueAdditionalFieldsSection,
   type IssueAdditionalFieldsState,
 } from './IssueAdditionalFieldsSection';
+import { AiGenerationProgressBar, AiInlineErrorAlert } from './AiGenerationFeedback';
 import { validateAiIssueBaseInputs } from '../utils/workflowValidation';
 
 export interface TestProcedureOption {
@@ -42,6 +43,8 @@ export interface CreateIssueCompactDialogProps {
   onToggleAdditional: () => void;
   additionalFieldsState: IssueAdditionalFieldsState;
   isAiLoading: boolean;
+  aiError?: string | null;
+  onDismissAiError?: () => void;
   onGenerateAi: () => void;
 }
 
@@ -61,6 +64,8 @@ export const CreateIssueCompactDialog: React.FC<CreateIssueCompactDialogProps> =
   onToggleAdditional,
   additionalFieldsState,
   isAiLoading,
+  aiError,
+  onDismissAiError,
   onGenerateAi,
 }) => {
   return (
@@ -135,6 +140,11 @@ export const CreateIssueCompactDialog: React.FC<CreateIssueCompactDialogProps> =
                 Synthesizing observation notes, testing scope, regulatory citations, root cause analysis, and policy standards...
               </div>
             </div>
+            <AiGenerationProgressBar
+              isLoading={isAiLoading}
+              label="Generating with AI..."
+              maxWidth="360px"
+            />
           </div>
         )}
 
@@ -214,6 +224,7 @@ export const CreateIssueCompactDialog: React.FC<CreateIssueCompactDialogProps> =
           }}
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', paddingTop: '2px' }}>
+            <AiInlineErrorAlert message={aiError} onDismiss={onDismissAiError} />
             {/* Stage 1 Row 1: Test Procedure (col 1) & Function (col 2) */}
             <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 0.75fr)', gap: '16px', alignItems: 'flex-start' }}>
               <div style={{ minWidth: 0 }}>

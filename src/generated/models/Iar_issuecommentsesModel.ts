@@ -41,7 +41,14 @@ export const Iar_issuecommentsesiar_field = {
   31: 'Exception - Remed Date',
   32: 'Accountable Contact',
   33: 'Supporting Contacts',
-  34: 'Compliance Observer'
+  34: 'Compliance Observer',
+  35: 'Properties',
+  36: 'Report Reference',
+  37: 'Issue Owners',
+  38: 'Recommendation Title',
+  39: 'Initial Agreed Remediation Date',
+  40: 'Assignments',
+  41: 'Management Response'
 } as const;
 export type Iar_issuecommentsesiar_field = keyof typeof Iar_issuecommentsesiar_field;
 export const Iar_issuecommentsesstatecode = {

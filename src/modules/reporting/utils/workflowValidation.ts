@@ -250,77 +250,194 @@ export function getIssueRemediationDatesValidation(
   });
 }
 
+export type IssueWorkflowGate = 'base' | 'submitToBusiness' | 'managerCompleted';
+
+export interface IssueGateValidationResult {
+  isValid: boolean;
+  missingFields: { key: string; label: string }[];
+  dateError: string | null;
+  errorMessage: string | null;
+}
+
+function hasAccountableContactValue(issue: Partial<Issue>): boolean {
+  return Boolean(
+    (issue.primaryBusinessOwnerId && issue.primaryBusinessOwnerId.trim()) ||
+      (issue.primaryBusinessOwnerName && issue.primaryBusinessOwnerName.trim()) ||
+      (issue.businessContactId && issue.businessContactId.trim()) ||
+      (issue.businessContactName && issue.businessContactName.trim()) ||
+      (issue.accountableContact && issue.accountableContact.trim()) ||
+      ((issue as any).primaryOwner && String((issue as any).primaryOwner).trim()) ||
+      ((issue as any).primaryContact && String((issue as any).primaryContact).trim())
+  );
+}
+
+function hasProcessAreaValue(issue: Partial<Issue>): boolean {
+  return Boolean(
+    (issue.processArea && issue.processArea.trim()) ||
+      (issue.accountableProcessArea && issue.accountableProcessArea.trim()) ||
+      ((issue as any).issueProcessArea && String((issue as any).issueProcessArea).trim())
+  );
+}
+
+function isValidSoxReportableValue(soxReportable?: string | null): boolean {
+  const clean = String(soxReportable || '').trim();
+  return Boolean(clean) && !isTbdRating(clean);
+}
+
 /**
- * Validates the Stage 2 Mandatory Fields Gate for Audit Manager submission
- * per FRD_REPORTING_MODULE.md Section 4.2 & DATAVERSE_SCHEMA_SPEC.md Section 4:
- * 
- * Before an issue can advance from Audit Manager review (Pending Manager -> Ready for Director Submission / batch submission),
- * the following 7 fields become strictly mandatory:
- * 1. Primary Business Owner (iar_PrimaryBusinessOwner)
- * 2. Criticality (iar_criticality)
- * 3. Root Cause (iar_rootcause)
- * 4. Impact (iar_impact)
- * 5. Recommendations (iar_recommendations)
- * 6. Accountable Function (iar_AccountableFunction)
- * 7. Accountable Process Area (iar_taxonomieses Process Area)
+ * Validates progressive workflow mandatory gates uniformly across Create Issue,
+ * Manual Save / Auto-Save, Staff/TC/Manager Submit, Pull Issue, and Report Submit/Sign-Off:
+ * - 'base': Test Procedure, Function, Original Issue, 5 narrative AI fields (References optional), non-past dates
+ * - 'submitToBusiness': 'base' + Accountable Contact (no Agreed Remediation Date required)
+ * - 'managerCompleted': 'base' + SOX Reportable (!TBD) + Criticality (!TBD) + Accountable Contact + Management Response + Agreed Remediation Date + Process Area (Accountable Function optional)
  */
-export function validateManagerSubmissionGate(issue: Issue): Stage2ValidationResult {
+export function validateIssueWorkflowGate(
+  issue?: Partial<Issue> | null,
+  gate: IssueWorkflowGate = 'base'
+): IssueGateValidationResult {
+  if (!issue) {
+    return {
+      isValid: false,
+      missingFields: [{ key: 'issue', label: 'Issue record' }],
+      dateError: null,
+      errorMessage: 'Mandatory fields Issue record is empty',
+    };
+  }
+
   const missing: { key: string; label: string }[] = [];
 
-  // 1. Primary Business Owner
-  const hasPrimaryOwner = Boolean(
-    (issue.primaryBusinessOwnerId && issue.primaryBusinessOwnerId.trim()) ||
-    (issue.primaryBusinessOwnerName && issue.primaryBusinessOwnerName.trim()) ||
-    ((issue as any).primaryOwner && String((issue as any).primaryOwner).trim()) ||
-    ((issue as any).primaryContact && String((issue as any).primaryContact).trim())
-  );
-  if (!hasPrimaryOwner) {
-    missing.push({ key: 'primaryBusinessOwner', label: 'Accountable Contact' });
+  // 1. Base AI inputs: Test Procedure, Function, Original Issue
+  const baseCheck = validateAiIssueBaseInputs({
+    testProcedure:
+      issue.testProcedureCode ||
+      (issue as any).testProcedure ||
+      issue.testProcedureTitle ||
+      issue.testProcedureId,
+    functionValue: issue.function || (issue as any).functionType,
+    originalIssue:
+      issue.originalIssue ||
+      (issue as any).descriptionInitial ||
+      issue.description,
+  });
+
+  if (!baseCheck.hasValidTestProcedure) missing.push({ key: 'testProcedure', label: 'Test procedure' });
+  if (!baseCheck.hasValidFunction) missing.push({ key: 'function', label: 'Function' });
+  if (!baseCheck.hasValidOriginalIssue) missing.push({ key: 'originalIssue', label: 'Original issue' });
+
+  // 2. All 5 narrative AI generated fields (References optional)
+  const aiCheck = getIssueMandatoryAiFields(issue);
+  for (const field of aiCheck.missingFields) {
+    missing.push(field);
   }
 
-  // 2. Rating (Criticality — must not be blank or 'TBD')
-  if (isTbdRating(issue.criticality)) {
-    missing.push({ key: 'criticality', label: 'Rating (except TBD)' });
-  } else if (!isValidSubmissionRating(issue.criticality)) {
-    missing.push({ key: 'criticality', label: 'Rating' });
+  // 3. Submit to Business & Manager Completed gates
+  if (gate === 'submitToBusiness' || gate === 'managerCompleted') {
+    if (!hasAccountableContactValue(issue)) {
+      missing.push({ key: 'primaryBusinessOwner', label: 'Accountable contact' });
+    }
   }
 
-  // 3. Root Cause
-  if (!hasMandatoryFieldContent(issue.rootCause)) {
-    missing.push({ key: 'rootCause', label: 'Root Cause' });
+  // 4. Manager Completed & Report-level gates (RL4)
+  if (gate === 'managerCompleted') {
+    if (isTbdRating(issue.soxReportable)) {
+      missing.push({ key: 'soxReportable', label: 'SOX Reportable (except TBD)' });
+    } else if (!isValidSoxReportableValue(issue.soxReportable)) {
+      missing.push({ key: 'soxReportable', label: 'SOX Reportable' });
+    }
+
+    if (isTbdRating(issue.criticality)) {
+      missing.push({ key: 'criticality', label: 'Criticality (except TBD)' });
+    } else if (!isValidSubmissionRating(issue.criticality)) {
+      missing.push({ key: 'criticality', label: 'Criticality' });
+    }
+
+    const mgmtResponse = issue.businessManagementResponse || issue.managementResponse;
+    if (!hasMandatoryFieldContent(mgmtResponse)) {
+      missing.push({ key: 'managementResponse', label: 'Management response' });
+    }
+
+    const agreedDate = normalizeToDateOnly(
+      issue.initialAgreedRemediationDate ??
+        issue.agreedRemediationDate ??
+        issue.remediationTargetDate
+    );
+    if (!agreedDate) {
+      missing.push({ key: 'agreedRemediationDate', label: 'Agreed remediation date' });
+    }
+
+    if (!hasProcessAreaValue(issue)) {
+      missing.push({ key: 'processArea', label: 'Process Area' });
+    }
   }
 
-  // 4. Impact
-  if (!hasMandatoryFieldContent(issue.impact)) {
-    missing.push({ key: 'impact', label: 'Impact' });
-  }
+  // 5. Non-past remediation dates guard (whenever filled)
+  const dateValidation = getIssueRemediationDatesValidation(issue);
+  const dateError = dateValidation.isValid ? null : dateValidation.errorMessage;
 
-  // 5. Recommendations
-  if (!hasMandatoryFieldContent(issue.recommendation ?? (issue as any).recommendations)) {
-    missing.push({ key: 'recommendation', label: 'Recommendations' });
-  }
+  const missingLabels = missing.map((f) => f.label);
+  const errorMessage =
+    missingLabels.length > 0
+      ? `Mandatory field(s) missing: ${missingLabels.join(', ')}${dateError ? ` (${dateError})` : ''}`
+      : dateError;
 
-  // 6. Accountable Function
-  const hasAccountableFunction = Boolean(
-    (issue.accountableFunction && issue.accountableFunction.trim()) ||
-    ((issue as any).accountableFunctionId && String((issue as any).accountableFunctionId).trim())
-  );
-  if (!hasAccountableFunction) {
-    missing.push({ key: 'accountableFunction', label: 'Accountable Function' });
-  }
+  return {
+    isValid: missing.length === 0 && !dateError,
+    missingFields: missing,
+    dateError,
+    errorMessage,
+  };
+}
 
-  // 7. Accountable Process Area
-  const hasProcessArea = Boolean(
-    (issue.processArea && issue.processArea.trim()) ||
-    (issue.accountableProcessArea && issue.accountableProcessArea.trim()) ||
-    ((issue as any).issueProcessArea && String((issue as any).issueProcessArea).trim())
-  );
-  if (!hasProcessArea) {
-    missing.push({ key: 'processArea', label: 'Accountable Process Area' });
+export function validateBaseIssueGate(issue?: Partial<Issue> | null): IssueGateValidationResult {
+  return validateIssueWorkflowGate(issue, 'base');
+}
+
+export function validateSubmitToBusinessGate(issue?: Partial<Issue> | null): IssueGateValidationResult {
+  return validateIssueWorkflowGate(issue, 'submitToBusiness');
+}
+
+export function validateManagerCompletedGate(issue?: Partial<Issue> | null): IssueGateValidationResult {
+  return validateIssueWorkflowGate(issue, 'managerCompleted');
+}
+
+/**
+ * Legacy Stage 2 validator retained for compatibility — delegates to Manager Completed gate.
+ */
+export function validateManagerSubmissionGate(issue: Issue): Stage2ValidationResult {
+  const res = validateManagerCompletedGate(issue);
+  return {
+    isValid: res.isValid,
+    missingFields: res.missingFields,
+  };
+}
+
+export interface PullIssueValidationResult {
+  isValid: boolean;
+  missingFields: string[];
+  errorMessage: string | null;
+}
+
+/**
+ * Validates mandatory fields required before pulling an issue forward (PI-04):
+ * Enforces Base mandatory fields only across all pull tiers (skips Manager-bundling fields).
+ * Returns exact error copy: "Mandatory fields <field name> is empty".
+ */
+export function validatePullIssueFields(
+  issue?: Partial<Issue> | null,
+  _targetTier: number = 2
+): PullIssueValidationResult {
+  const baseRes = validateBaseIssueGate(issue);
+  const missingLabels = baseRes.missingFields.map((f) => f.label);
+  let errorMessage: string | null = null;
+  if (missingLabels.length > 0) {
+    errorMessage = `Mandatory fields ${missingLabels.join(', ')} is empty`;
+  } else if (baseRes.dateError) {
+    errorMessage = baseRes.dateError;
   }
 
   return {
-    isValid: missing.length === 0,
-    missingFields: missing
+    isValid: baseRes.isValid,
+    missingFields: missingLabels,
+    errorMessage,
   };
 }
