@@ -1579,6 +1579,7 @@ export const FindingWorkpaperCard: React.FC<FindingWorkpaperCardProps> = ({
     const updatedIssue: Issue = {
       ...issue,
       status: nextDraftStatus as IssueStatus,
+      currentLevel: nextDraftStatus,
       workflowRemarks: `Saved as draft (${nextDraftStatus}) by ${currentUser?.name || 'Reviewer'}`,
     };
 

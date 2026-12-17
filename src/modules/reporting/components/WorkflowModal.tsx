@@ -141,10 +141,23 @@ function extractIssueWorkflowLogEvidence(
   ]);
 
   const dirLog = findTransition(
-    hasCriticalIssue ? ['pending vp', 'director completed'] : ['completed', 'signed off', 'pending vp']
+    hasCriticalIssue
+      ? ['pending vp', 'director completed']
+      : ['pending vp', 'director completed', 'completed', 'signed off'],
+    (_l, prevVal) => !prevVal.includes('vp')
   );
 
-  const vpLog = findTransition(['completed', 'signed off']);
+  const vpLog = findTransition(['completed', 'signed off'], (l, prevVal) => {
+    if (prevVal.includes('director')) return false;
+    if (prevVal.includes('vp')) return true;
+    if (l.userRole) {
+      return getRoleDetails(l.userRole).baseRole === 'vp';
+    }
+    return (
+      hasCriticalIssue ||
+      Boolean(dirLog && String(dirLog.newState || '').toLowerCase().includes('vp'))
+    );
+  });
 
   return { createdLog, staffLog, tcLog, bizLog, mgrLog, dirLog, vpLog };
 }
@@ -181,8 +194,15 @@ function inferIssueOriginTier(
   }
 
   const s = String(issue?.status || '').toLowerCase().trim();
-  if (s === 'pending vp' || s === 'in progress vp') return 5;
-  if (s === 'pending director' || s === 'in progress director' || s === 'director completed') return 4;
+  if (s === 'pending vp' || s === 'in progress vp' || s === 're-evaluation vp') return 5;
+  if (
+    s === 'pending director' ||
+    s === 'in progress director' ||
+    s === 're-evaluation director' ||
+    s === 'director completed'
+  ) {
+    return 4;
+  }
   if (s.includes('in progress manager') || s.includes('in progress mgr')) return 3;
   if (s.includes('in progress tc')) return 2;
   return 1;

@@ -48,7 +48,6 @@ import {
   downloadAuditReportPdf,
 } from '../utils/auditReportPdfGenerator';
 import {
-  getIssueRemediationDatesValidation,
   validateBaseIssueGate,
   validateManagerCompletedGate,
   validatePullIssueFields,
@@ -727,11 +726,17 @@ export const AuditReportStudioView: React.FC = () => {
             persistedIssuesBaselineRef.current.set(normKey, { ...effectiveIssue });
           }
           if (effectiveIncludeStatus && !options.includeStatus) {
-            setIssues((prev) =>
-              prev.map((i) =>
-                i.id === effectiveIssue.id ? { ...i, status: effectiveIssue.status, currentLevel: effectiveIssue.status } : i
-              )
-            );
+            setIssues((prev) => {
+              const next = prev.map((i) =>
+                i.id === effectiveIssue.id
+                  ? { ...i, status: effectiveIssue.status, currentLevel: effectiveIssue.status }
+                  : i
+              );
+              if (activeEngagementRef.current) {
+                (activeEngagementRef.current as any).issuesList = next;
+              }
+              return next;
+            });
           }
           setPersistedSaveTick((t) => t + 1);
         })
@@ -760,7 +765,7 @@ export const AuditReportStudioView: React.FC = () => {
     async (
       overrideIssue?: Issue,
       includeStatus = false,
-      extraOptions: { skipAutoStatusTransition?: boolean } = {}
+      extraOptions: { skipAutoStatusTransition?: boolean; throwOnError?: boolean } = {}
     ) => {
       if (fieldSaveTimeoutRef.current) {
         clearTimeout(fieldSaveTimeoutRef.current);
@@ -773,7 +778,7 @@ export const AuditReportStudioView: React.FC = () => {
       if (target?.issue) {
         await persistPendingTargetRef.current(target, {
           includeStatus,
-          throwOnError: includeStatus,
+          throwOnError: extraOptions.throwOnError ?? includeStatus,
           skipAutoStatusTransition: extraOptions.skipAutoStatusTransition,
         });
       }
@@ -870,12 +875,14 @@ export const AuditReportStudioView: React.FC = () => {
     setIssueLeaveConfirmError(null);
     try {
       if (pendingIssueUpdateRef.current) {
-        const pendingDateValidation = getIssueRemediationDatesValidation(pendingIssueUpdateRef.current.issue);
-        if (!pendingDateValidation.isValid && pendingDateValidation.errorMessage) {
-          setIssueLeaveConfirmError(pendingDateValidation.errorMessage);
+        const pendingBaseGate = validateBaseIssueGate(pendingIssueUpdateRef.current.issue);
+        if (!pendingBaseGate.isValid && pendingBaseGate.errorMessage) {
+          setIssueLeaveConfirmError(pendingBaseGate.errorMessage);
           return;
         }
-        await flushPendingIssueSave(pendingIssueUpdateRef.current.issue, false);
+        await flushPendingIssueSave(pendingIssueUpdateRef.current.issue, false, {
+          throwOnError: true,
+        });
       } else if (inFlightSavePromiseRef.current) {
         await inFlightSavePromiseRef.current;
       }
@@ -1189,6 +1196,9 @@ export const AuditReportStudioView: React.FC = () => {
                 ...sib,
                 status: sibMatch.status,
                 currentLevel: sibMatch.status,
+                currentOwner: sibMatch.currentOwner || sib.currentOwner,
+                currentOwnerId: sibMatch.currentOwnerId ?? sib.currentOwnerId,
+                currentOwnerEmail: sibMatch.currentOwnerEmail ?? sib.currentOwnerEmail,
                 workflowRemarks: sibMatch.workflowRemarks,
                 isLocked: false,
                 lockedBy: null,
@@ -1204,6 +1214,8 @@ export const AuditReportStudioView: React.FC = () => {
         status: (updated?.status || targetRestoreStatus) as IssueStatus,
         currentLevel: updated?.status || targetRestoreStatus,
         currentOwner: updated.currentOwner || currentUser?.name || target.currentOwner,
+        currentOwnerId: (updated as any)?.currentOwnerId ?? (target as any).currentOwnerId,
+        currentOwnerEmail: (updated as any)?.currentOwnerEmail ?? (target as any).currentOwnerEmail,
         owner: updated.currentOwner || (target as any).owner,
         reportRef: newRefNumber,
         reportReference: newRefNumber,
@@ -1215,8 +1227,14 @@ export const AuditReportStudioView: React.FC = () => {
         lockedAt: null,
       };
 
+      const prevSubStatusLower = String(
+        (activeEngagement as any)?.subStatus || (activeEngagement as any)?.workflowStatus || ''
+      ).toLowerCase();
+      const wasCompletedOrExecEng =
+        prevSubStatusLower.includes('completed') || prevSubStatusLower.includes('executive');
+
       const newIssues = [...syncSibList(active), restoredTarget, ...excluded];
-      if (unbundledSiblings.length > 0 && activeEngagement) {
+      if ((unbundledSiblings.length > 0 || wasCompletedOrExecEng) && activeEngagement) {
         (activeEngagement as any).subStatus = 'Audit Report Inprogress';
         (activeEngagement as any).workflowStatus = 'Audit Report Inprogress';
       }
@@ -1546,6 +1564,9 @@ export const AuditReportStudioView: React.FC = () => {
               ...item,
               status: unbundledMatch.status,
               currentLevel: unbundledMatch.status,
+              currentOwner: unbundledMatch.currentOwner || item.currentOwner,
+              currentOwnerId: unbundledMatch.currentOwnerId ?? item.currentOwnerId,
+              currentOwnerEmail: unbundledMatch.currentOwnerEmail ?? item.currentOwnerEmail,
               workflowRemarks: unbundledMatch.workflowRemarks || `Report unbundled: returned to ${unbundledMatch.status} following "Mark Not My Function" by ${currentUser?.name || 'Reviewer'}`,
               isLocked: false,
               lockedBy: null,
@@ -1559,6 +1580,10 @@ export const AuditReportStudioView: React.FC = () => {
         }
         return nextList;
       });
+      if (unbundled.length > 0 && activeEngagement) {
+        (activeEngagement as any).subStatus = 'Audit Report Inprogress';
+        (activeEngagement as any).workflowStatus = 'Audit Report Inprogress';
+      }
 
       setToastMessage({
         message:
@@ -1594,6 +1619,11 @@ export const AuditReportStudioView: React.FC = () => {
     try {
       const engId = selectedEngagementId || (activeEngagement as any)?.id;
       const assignedUsers = (activeEngagement as any)?.assignedUsers || [];
+      const targetBeforeCb = issues.find(
+        (i) => i.id === issueId || extractCleanGuid(i.id) === extractCleanGuid(issueId)
+      );
+      const wasTargetCompletedBeforeCb =
+        String(targetBeforeCb?.status || '').toLowerCase().trim() === 'completed';
       const updated = await dataverseService.callBackIssue(
         issueId,
         engId,
@@ -1605,12 +1635,13 @@ export const AuditReportStudioView: React.FC = () => {
       );
       const unbundled = updated.unbundledSiblings || [];
       markIssuesMutated();
-      setIssues((prev) =>
-        prev.map((item) => {
+      setIssues((prev) => {
+        const nextList = prev.map((item) => {
           if (item.id === issueId || extractCleanGuid(item.id) === extractCleanGuid(issueId)) {
             return {
               ...item,
               status: updated.status,
+              currentLevel: updated.status,
               currentOwner: currentUser?.name || 'Reviewer',
               currentOwnerId: currentUser?.userId || '',
               currentOwnerEmail: currentUser?.email || '',
@@ -1630,6 +1661,9 @@ export const AuditReportStudioView: React.FC = () => {
               ...item,
               status: unbundledMatch.status,
               currentLevel: unbundledMatch.status,
+              currentOwner: unbundledMatch.currentOwner || item.currentOwner,
+              currentOwnerId: unbundledMatch.currentOwnerId ?? item.currentOwnerId,
+              currentOwnerEmail: unbundledMatch.currentOwnerEmail ?? item.currentOwnerEmail,
               workflowRemarks: unbundledMatch.workflowRemarks || `Report unbundled: returned to ${unbundledMatch.status} following Call Back by ${currentUser?.name || 'Reviewer'}`,
               isLocked: false,
               lockedBy: null,
@@ -1637,9 +1671,13 @@ export const AuditReportStudioView: React.FC = () => {
             };
           }
           return item;
-        })
-      );
-      if (unbundled.length > 0 && activeEngagement) {
+        });
+        if (activeEngagementRef.current) {
+          (activeEngagementRef.current as any).issuesList = nextList;
+        }
+        return nextList;
+      });
+      if ((unbundled.length > 0 || wasTargetCompletedBeforeCb) && activeEngagement) {
         (activeEngagement as any).subStatus = 'Audit Report Inprogress';
         (activeEngagement as any).workflowStatus = 'Audit Report Inprogress';
       }
@@ -1710,12 +1748,13 @@ export const AuditReportStudioView: React.FC = () => {
         assignedUsers
       );
       markIssuesMutated();
-      setIssues((prev) =>
-        prev.map((item) => {
+      setIssues((prev) => {
+        const nextList = prev.map((item) => {
           if (item.id === issueId || extractCleanGuid(item.id) === extractCleanGuid(issueId)) {
             return {
               ...item,
               status: updated.status,
+              currentLevel: updated.status,
               currentOwner: currentUser?.name || 'Reviewer',
               currentOwnerId: currentUser?.userId || '',
               currentOwnerEmail: currentUser?.email || '',
@@ -1726,8 +1765,12 @@ export const AuditReportStudioView: React.FC = () => {
             };
           }
           return item;
-        })
-      );
+        });
+        if (activeEngagementRef.current) {
+          (activeEngagementRef.current as any).issuesList = nextList;
+        }
+        return nextList;
+      });
       setToastMessage({
         message: `Issue pulled forward to ${updated.status}: "${reason}"`,
         severity: 'info',
@@ -1768,12 +1811,13 @@ export const AuditReportStudioView: React.FC = () => {
       );
       const unbundled = updated.unbundledSiblings || [];
       markIssuesMutated();
-      setIssues((prev) =>
-        prev.map((item) => {
+      setIssues((prev) => {
+        const nextList = prev.map((item) => {
           if (item.id === issueId || extractCleanGuid(item.id) === extractCleanGuid(issueId)) {
             return {
               ...item,
               status: updated.status,
+              currentLevel: updated.status,
               currentOwner: recipient.displayName || recipient.name,
               currentOwnerId: (recipient as any).systemUserId || recipient.userId || recipient.id || '',
               currentOwnerEmail: recipient.email || '',
@@ -1791,6 +1835,9 @@ export const AuditReportStudioView: React.FC = () => {
               ...item,
               status: unbundledMatch.status,
               currentLevel: unbundledMatch.status,
+              currentOwner: unbundledMatch.currentOwner || item.currentOwner,
+              currentOwnerId: unbundledMatch.currentOwnerId ?? item.currentOwnerId,
+              currentOwnerEmail: unbundledMatch.currentOwnerEmail ?? item.currentOwnerEmail,
               workflowRemarks: unbundledMatch.workflowRemarks || `Report unbundled: returned to ${unbundledMatch.status} following handover by ${currentUser?.name || 'Reviewer'}`,
               isLocked: false,
               lockedBy: null,
@@ -1798,8 +1845,12 @@ export const AuditReportStudioView: React.FC = () => {
             };
           }
           return item;
-        })
-      );
+        });
+        if (activeEngagementRef.current) {
+          (activeEngagementRef.current as any).issuesList = nextList;
+        }
+        return nextList;
+      });
       if (unbundled.length > 0 && unbundled[0]?.status === 'Manager Completed' && activeEngagement) {
         (activeEngagement as any).subStatus = 'Audit Report Inprogress';
         (activeEngagement as any).workflowStatus = 'Audit Report Inprogress';
@@ -2014,16 +2065,21 @@ export const AuditReportStudioView: React.FC = () => {
       const targetStatus = (newIssueData.status as any) || derivePendingStatusForRole(currentRole);
       const rawFn = String(newIssueData.function || 'IT').toUpperCase();
       const targetDomain = rawFn.includes('FIN') ? 'FinOps' : 'IT';
-      const resolveRoleOwner = (roleType: string) => {
-        const match =
+      const resolveRoleAssignee = (roleType: string, domainOverride?: 'IT' | 'FinOps') => {
+        const effDomain = domainOverride || targetDomain;
+        return (
           assignedUsers.find((u: any) => {
             const { baseRole, domain } = getRoleDetails(u.roleId || u.roleName);
-            return baseRole === roleType && domain === targetDomain;
+            return baseRole === roleType && domain === effDomain;
           }) ||
           assignedUsers.find((u: any) => {
-            const { baseRole } = getRoleDetails(u.roleId || u.roleName);
-            return baseRole === roleType;
-          });
+            const { baseRole, domain } = getRoleDetails(u.roleId || u.roleName);
+            return baseRole === roleType && (domain === 'All' || domain === 'General');
+          })
+        );
+      };
+      const resolveRoleOwner = (roleType: string, domainOverride?: 'IT' | 'FinOps') => {
+        const match = resolveRoleAssignee(roleType, domainOverride);
         return match?.displayName || match?.name;
       };
       const fallbackOwner =
@@ -2067,11 +2123,21 @@ export const AuditReportStudioView: React.FC = () => {
       const syncedCurrentActive = currentActiveIssues.map((sib) => {
         const sibId = String(sib.id || '').replace(/[{}]/g, '').toLowerCase();
         if (unbundledSet.has(sibId)) {
+          const sibDomain: 'IT' | 'FinOps' =
+            String(sib.function || (sib as any).tech || '').toUpperCase().includes('FIN')
+              ? 'FinOps'
+              : 'IT';
+          const sibMgr = resolveRoleAssignee('manager', sibDomain);
           return {
             ...sib,
             status: 'Manager Completed' as any,
             currentLevel: 'Manager Completed',
-            currentOwner: resolveRoleOwner('manager') || sib.currentOwner,
+            currentOwner: (sibMgr?.displayName || sibMgr?.name) || sib.currentOwner,
+            currentOwnerId: (sibMgr as any)?.systemUserId || sibMgr?.userId || sib.currentOwnerId,
+            currentOwnerEmail: sibMgr?.email || sib.currentOwnerEmail,
+            isLocked: false,
+            lockedBy: null,
+            lockedAt: null,
           };
         }
         return sib;
@@ -2100,8 +2166,8 @@ export const AuditReportStudioView: React.FC = () => {
           ...activeEngagement,
           issuesList: newIssues,
           status: (activeEngagement as any).status === 'Not Started' ? 'In Progress' : (activeEngagement as any).status,
-          subStatus: 'Audit Report In Progress',
-          workflowStatus: 'Audit Report In Progress'
+          subStatus: 'Audit Report Inprogress',
+          workflowStatus: 'Audit Report Inprogress'
         } as any);
       }
 
@@ -2224,12 +2290,28 @@ export const AuditReportStudioView: React.FC = () => {
     return true;
   };
 
+  const flushPendingWorkpaperBeforeBatch = async () => {
+    if (pendingIssueUpdateRef.current) {
+      await flushPendingIssueSave(pendingIssueUpdateRef.current.issue, false, {
+        skipAutoStatusTransition: true,
+        throwOnError: false,
+      });
+    } else if (fieldSaveTimeoutRef.current) {
+      clearTimeout(fieldSaveTimeoutRef.current);
+      fieldSaveTimeoutRef.current = null;
+    }
+    if (inFlightSavePromiseRef.current) {
+      await inFlightSavePromiseRef.current.catch(() => {});
+    }
+  };
+
   const handleManagerSubmitToDirector = async (remarks?: string): Promise<boolean> => {
     const engId = selectedEngagementId || (activeEngagement as any)?.id;
     const assignedUsers = (activeEngagement as any)?.assignedUsers || [];
     if (!validateReportBatchGate(activeIssues, 'Submit to Director')) {
       return false;
     }
+    await flushPendingWorkpaperBeforeBatch();
     try {
       const updatedList = await dataverseService.batchAdvanceEngagementIssues(
         engId,
@@ -2239,8 +2321,8 @@ export const AuditReportStudioView: React.FC = () => {
         engagementActorUser,
         assignedUsers
       );
-      setIssues((prev) =>
-        prev.map((item) => {
+      setIssues((prev) => {
+        const nextList = prev.map((item) => {
           const found = updatedList.find((u) => u.id === item.id || extractCleanGuid(u.id) === extractCleanGuid(item.id));
           return found
             ? {
@@ -2249,15 +2331,22 @@ export const AuditReportStudioView: React.FC = () => {
               title: found.title || item.title,
               criticality: found.criticality || item.criticality,
               testProcedureCode: found.testProcedureCode || item.testProcedureCode,
-              status: 'Pending Director',
+              status: 'Pending Director' as IssueStatus,
               currentLevel: 'Pending Director',
               currentOwner: found.currentOwner || item.currentOwner,
+              currentOwnerId: (found as any).currentOwnerId ?? item.currentOwnerId,
+              currentOwnerEmail: (found as any).currentOwnerEmail ?? item.currentOwnerEmail,
               isLocked: false,
-              lockedBy: null
+              lockedBy: null,
+              lockedAt: null
             }
             : item;
-        })
-      );
+        });
+        if (activeEngagementRef.current) {
+          (activeEngagementRef.current as any).issuesList = nextList;
+        }
+        return nextList;
+      });
       setToastMessage({
         message: 'Audit Report successfully submitted to Audit Director for review.',
         severity: 'success',
@@ -2403,6 +2492,7 @@ export const AuditReportStudioView: React.FC = () => {
     if (scopedIssues.length === 0 || !validateReportBatchGate(scopedIssues, 'Submit to VP')) {
       return false;
     }
+    await flushPendingWorkpaperBeforeBatch();
     try {
       const updatedList = await dataverseService.batchAdvanceEngagementIssues(
         engId,
@@ -2412,8 +2502,8 @@ export const AuditReportStudioView: React.FC = () => {
         engagementActorUser,
         assignedUsers
       );
-      setIssues((prev) =>
-        prev.map((item) => {
+      setIssues((prev) => {
+        const nextList = prev.map((item) => {
           const found = updatedList.find((u) => u.id === item.id || extractCleanGuid(u.id) === extractCleanGuid(item.id));
           return found
             ? {
@@ -2422,15 +2512,22 @@ export const AuditReportStudioView: React.FC = () => {
               title: found.title || item.title,
               criticality: found.criticality || item.criticality,
               testProcedureCode: found.testProcedureCode || item.testProcedureCode,
-              status: 'Pending VP',
+              status: 'Pending VP' as IssueStatus,
               currentLevel: 'Pending VP',
               currentOwner: found.currentOwner || item.currentOwner,
+              currentOwnerId: (found as any).currentOwnerId ?? item.currentOwnerId,
+              currentOwnerEmail: (found as any).currentOwnerEmail ?? item.currentOwnerEmail,
               isLocked: false,
-              lockedBy: null
+              lockedBy: null,
+              lockedAt: null
             }
             : item;
-        })
-      );
+        });
+        if (activeEngagementRef.current) {
+          (activeEngagementRef.current as any).issuesList = nextList;
+        }
+        return nextList;
+      });
       setToastMessage({
         message: `${roleDetails.domain !== 'All' && roleDetails.domain !== 'General' ? `${roleDetails.domain} ` : ''}Audit Report findings successfully escalated to Vice President for sign-off.`,
         severity: 'success',
@@ -2452,6 +2549,7 @@ export const AuditReportStudioView: React.FC = () => {
     if (scopedIssues.length === 0 || !validateReportBatchGate(scopedIssues, 'Sign Off')) {
       return false;
     }
+    await flushPendingWorkpaperBeforeBatch();
     const isExecStarted = Boolean(
       String((activeEngagement as any)?.subStatus || '').toLowerCase().includes('executive') ||
         String((activeEngagement as any)?.workflowStatus || '').toLowerCase().includes('executive')
@@ -2466,8 +2564,8 @@ export const AuditReportStudioView: React.FC = () => {
         isExecStarted,
         issues
       );
-      setIssues((prev) =>
-        prev.map((item) => {
+      setIssues((prev) => {
+        const nextList = prev.map((item) => {
           const found = updatedIssues.find((u) => u.id === item.id || extractCleanGuid(u.id) === extractCleanGuid(item.id));
           return found
             ? {
@@ -2476,15 +2574,22 @@ export const AuditReportStudioView: React.FC = () => {
               title: found.title || item.title,
               criticality: found.criticality || item.criticality,
               testProcedureCode: found.testProcedureCode || item.testProcedureCode,
-              status: 'Completed',
+              status: 'Completed' as IssueStatus,
               currentLevel: 'Completed',
               currentOwner: found.currentOwner || 'QA Archive',
+              currentOwnerId: '',
+              currentOwnerEmail: '',
               isLocked: false,
-              lockedBy: null
+              lockedBy: null,
+              lockedAt: null
             }
             : item;
-        })
-      );
+        });
+        if (activeEngagementRef.current) {
+          (activeEngagementRef.current as any).issuesList = nextList;
+        }
+        return nextList;
+      });
       if (allEngagementCompleted && activeEngagement) {
         const nextEngLabel = reportStatus === 822500002 ? 'Executive Report Inprogress' : 'Audit Report Completed';
         (activeEngagement as any).subStatus = nextEngLabel;
@@ -2528,7 +2633,10 @@ export const AuditReportStudioView: React.FC = () => {
     [activeIssues, currentRole]
   );
   const functionHasCritical = useMemo(
-    () => functionIssues.some((i) => (i.criticality || (i as any).severity) === 'Critical'),
+    () =>
+      functionIssues.some(
+        (i) => String(i.criticality || (i as any).severity || '').trim().toLowerCase() === 'critical'
+      ),
     [functionIssues]
   );
 

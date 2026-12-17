@@ -492,9 +492,15 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
               // - Biz Response Exists -> BOTH "Submit to Business" AND "Submit Issue" (Manager Completed)
               if (userTier === 3 || (userTier === 99 && isPendingManager)) {
                 const hasBusinessResponse = Boolean(
-                  issue.businessManagementResponse ||
-                  issue.managementResponse ||
-                  (issue as any).businessResponse
+                  String(
+                    issue.businessManagementResponse ||
+                      issue.managementResponse ||
+                      (issue as any).businessResponse ||
+                      ''
+                  )
+                    .replace(/<[^>]*>/g, '')
+                    .replace(/&nbsp;/gi, ' ')
+                    .trim()
                 );
 
                 return (
@@ -688,7 +694,11 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                       },
                       disabled: !canSendTo,
                       title: !canSendTo
-                        ? 'Send To is disabled because this finding is not in your same-function active review queue.'
+                        ? isLocked && !isLockedByCurrentUser
+                          ? `Locked by ${issue.lockedBy || 'another user'}: Release or wait for lock expiration before handing over.`
+                          : !canEdit
+                            ? 'Send To is unavailable in read-only mode.'
+                            : 'Send To is disabled because this finding is not in your same-function active review queue.'
                         : 'Hand over this finding to another assigned team member on this engagement',
                     },
                   ]
@@ -721,7 +731,7 @@ export const WorkpaperHeaderToolbar: React.FC<WorkpaperHeaderToolbarProps> = ({
                       style={{
                         width: '13px',
                         height: '13px',
-                        color: canEdit ? '#059669' : '#94A3B8',
+                        color: canInclude ? '#059669' : '#94A3B8',
                       }}
                     />
                   ) : (

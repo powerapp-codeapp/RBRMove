@@ -451,6 +451,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const aiRequestSeqRef = useRef<number>(0);
   const failedAiLogIdsRef = useRef<Set<string>>(new Set());
   const [savePhase, setSavePhase] = useState<'idle' | 'saving' | 'saved' | 'submitting' | 'submitted'>('idle');
+  const [activeSubmitIntent, setActiveSubmitIntent] = useState<'managerCompleted' | 'submitToBusiness' | null>(null);
   const saveDoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
   useEffect(() => {
@@ -755,6 +756,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       saveDoneTimerRef.current = null;
     }
     setSavePhase('idle');
+    setActiveSubmitIntent(null);
     setIsConfirmDialogOpen(false);
       setPreviousAiData(null);
       setCandidateAiData(null);
@@ -1397,7 +1399,14 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     submitIntent?: 'managerCompleted' | 'submitToBusiness'
   ) => {
     if (savePhase !== 'idle') return;
-    if (action === 'submit' && (isCrossFunctionCreate || creatorBaseRole === 'director' || creatorBaseRole === 'vp')) {
+    if (
+      action === 'submit' &&
+      (isCrossFunctionCreate ||
+        creatorBaseRole === 'director' ||
+        creatorBaseRole === 'vp' ||
+        creatorBaseRole === 'unknown' ||
+        creatorBaseRole === 'primary-business-contact')
+    ) {
       return;
     }
     const validationErr = validateBeforeSaveOrSubmit(action, submitIntent);
@@ -1410,6 +1419,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       return;
     }
 
+    setActiveSubmitIntent(action === 'submit' ? (submitIntent || null) : null);
     setSavePhase(action === 'submit' ? 'submitting' : 'saving');
     try {
 
@@ -1565,6 +1575,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     } catch {
       if (isMountedRef.current) {
         setSavePhase('idle');
+        setActiveSubmitIntent(null);
       }
     }
   };
@@ -1604,6 +1615,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       saveDoneTimerRef.current = null;
     }
     setSavePhase('idle');
+    setActiveSubmitIntent(null);
     setIsConfirmDialogOpen(false);
     setValidationToast(null);
     setIsFullScreen(false);
@@ -1838,6 +1850,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         hasBizResponse={hasBizResponse}
         submitDisabledReason={submitValidationReasons.primaryReason}
         submitToBusinessDisabledReason={submitValidationReasons.submitToBusinessReason}
+        activeSubmitIntent={activeSubmitIntent}
         savePhase={savePhase}
       />
 

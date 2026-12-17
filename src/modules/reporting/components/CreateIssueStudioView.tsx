@@ -79,6 +79,7 @@ export interface CreateIssueStudioViewProps {
   hasBizResponse?: boolean;
   submitDisabledReason?: string | null;
   submitToBusinessDisabledReason?: string | null;
+  activeSubmitIntent?: 'managerCompleted' | 'submitToBusiness' | null;
   savePhase?: 'idle' | 'saving' | 'saved' | 'submitting' | 'submitted';
 }
 
@@ -121,6 +122,7 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
   hasBizResponse = false,
   submitDisabledReason = null,
   submitToBusinessDisabledReason = null,
+  activeSubmitIntent = null,
   savePhase = 'idle',
 }) => {
   const isSaveBusy = savePhase === 'saving' || savePhase === 'submitting' || savePhase === 'saved' || savePhase === 'submitted';
@@ -567,17 +569,34 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
           >
             <span>
               <SharedButton
-                variant={savePhase === 'submitted' ? 'success' : 'outline'}
-                loading={savePhase === 'submitting'}
-                startIcon={savePhase === 'submitted' ? <CheckCircle2 size={14} /> : <Send size={14} />}
+                variant={
+                  savePhase === 'submitted' &&
+                  (creatorBaseRole !== 'manager' || activeSubmitIntent === 'managerCompleted')
+                    ? 'success'
+                    : 'outline'
+                }
+                loading={
+                  savePhase === 'submitting' &&
+                  (creatorBaseRole !== 'manager' || activeSubmitIntent === 'managerCompleted')
+                }
+                startIcon={
+                  savePhase === 'submitted' &&
+                  (creatorBaseRole !== 'manager' || activeSubmitIntent === 'managerCompleted') ? (
+                    <CheckCircle2 size={14} />
+                  ) : (
+                    <Send size={14} />
+                  )
+                }
                 onClick={() =>
                   onSubmitFinding(creatorBaseRole === 'manager' ? 'managerCompleted' : undefined)
                 }
                 disabled={isPrimarySubmitDisabled}
               >
-                {savePhase === 'submitting'
+                {savePhase === 'submitting' &&
+                (creatorBaseRole !== 'manager' || activeSubmitIntent === 'managerCompleted')
                   ? 'Submitting...'
-                  : savePhase === 'submitted'
+                  : savePhase === 'submitted' &&
+                      (creatorBaseRole !== 'manager' || activeSubmitIntent === 'managerCompleted')
                     ? 'Submitted'
                     : submitLabel}
               </SharedButton>
@@ -597,15 +616,25 @@ export const CreateIssueStudioView: React.FC<CreateIssueStudioViewProps> = ({
           >
             <span>
               <SharedButton
-                variant={!hasBizResponse && savePhase === 'submitted' ? 'success' : 'outline'}
-                loading={!hasBizResponse && savePhase === 'submitting'}
-                startIcon={!hasBizResponse && savePhase === 'submitted' ? <CheckCircle2 size={14} /> : <Send size={14} />}
+                variant={
+                  savePhase === 'submitted' && activeSubmitIntent === 'submitToBusiness'
+                    ? 'success'
+                    : 'outline'
+                }
+                loading={savePhase === 'submitting' && activeSubmitIntent === 'submitToBusiness'}
+                startIcon={
+                  savePhase === 'submitted' && activeSubmitIntent === 'submitToBusiness' ? (
+                    <CheckCircle2 size={14} />
+                  ) : (
+                    <Send size={14} />
+                  )
+                }
                 onClick={() => onSubmitFinding('submitToBusiness')}
                 disabled={isSubmitToBizDisabled}
               >
-                {!hasBizResponse && savePhase === 'submitting'
+                {savePhase === 'submitting' && activeSubmitIntent === 'submitToBusiness'
                   ? 'Submitting...'
-                  : !hasBizResponse && savePhase === 'submitted'
+                  : savePhase === 'submitted' && activeSubmitIntent === 'submitToBusiness'
                     ? 'Submitted'
                     : 'Submit to Business'}
               </SharedButton>

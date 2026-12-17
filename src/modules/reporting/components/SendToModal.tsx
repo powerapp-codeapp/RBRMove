@@ -317,8 +317,12 @@ export const SendToModal: React.FC<SendToModalProps> = ({
               <span>
                 <strong>Report Unbundling Notice:</strong> Handing over this finding will route it to the selected recipient and automatically revert bundled report findings to{' '}
                 <strong>
-                  {senderBaseRole === 'vp' && (selectedPeer as any)?.roleBase === 'director'
-                    ? 'Director Completed'
+                  {senderBaseRole === 'vp'
+                    ? !selectedPeer
+                      ? 'Director Completed (if sent to Director) or Manager Completed'
+                      : (selectedPeer as any)?.roleBase === 'director'
+                        ? 'Director Completed'
+                        : 'Manager Completed'
                     : 'Manager Completed'}
                 </strong>.
               </span>
@@ -348,7 +352,7 @@ export const SendToModal: React.FC<SendToModalProps> = ({
           />
           {peerList.length === 0 && (
             <div style={{ fontSize: '12px', color: '#B45309', backgroundColor: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: '6px', padding: '8px 12px' }}>
-              No eligible lower-tier <strong>{issueDomain}</strong> team members are assigned to this engagement. Higher-tier, Business Owner, and non-function ({issueDomain === 'IT' ? 'FinOps' : 'IT'}) users are excluded.
+              No eligible <strong>{issueDomain}</strong> team members are assigned for your allowed Send To targets on this engagement. Non-function ({issueDomain === 'IT' ? 'FinOps' : 'IT'}) users, Business Owners, and ineligible roles are excluded.
             </div>
           )}
 

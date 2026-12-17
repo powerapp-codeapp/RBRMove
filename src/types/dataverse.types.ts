@@ -214,6 +214,8 @@ export interface Issue {
   primaryContact?: string;
   owner?: string;
   currentOwner?: string;
+  currentOwnerId?: string;
+  currentOwnerEmail?: string;
   createdBy?: string;
   lastEditedBy?: string;
   createdAt?: string;

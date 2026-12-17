@@ -2279,7 +2279,11 @@ export async function resolveTargetOwnerForStatusAsync(
       assignedUsers.find((u: any) => {
         const { domain } = getRoleDetails(u.roleId || u.roleName || u.roleAbbr);
         return matchesBaseRole(u) && domain === targetDomain;
-      }) || assignedUsers.find(matchesBaseRole);
+      }) ||
+      assignedUsers.find((u: any) => {
+        const { domain } = getRoleDetails(u.roleId || u.roleName || u.roleAbbr);
+        return matchesBaseRole(u) && (domain === 'All' || domain === 'General');
+      });
   }
 
   const resolvedName = matchedUser?.displayName || matchedUser?.name || 'Unassigned';
@@ -2475,7 +2479,7 @@ export async function createDataverseIssue(
       .trim()
   );
   if (hasBizRespText) {
-    newIssueRecord.iar_businessresponsestatus = 3; // Completed
+    newIssueRecord.iar_businessresponsestatus = statusCode === 822500006 ? 2 : 3; // 2: Pending with Business if submitting to Business; else 3: Completed
     newIssueRecord.iar_businessresponseby = 2; // Audit Team
     newIssueRecord.iar_businessresponseprovidedby = currentUser?.name || 'Audit Team';
     newIssueRecord.iar_businessresponseprovidedat = new Date().toISOString();
@@ -2752,11 +2756,48 @@ export async function createDataverseIssue(
         for (const sib of activePriorSiblings) {
           const sibId = sib.iar_issuesid || sib.id;
           if (sibId && BUNDLED_OR_COMPLETED_CODES.has(Number(sib.iar_issuestatus))) {
-            await Iar_issuesesService.update(sibId, {
+            const sibDomain: 'IT' | 'FinOps' = sib.iar_function === 822500001 ? 'FinOps' : 'IT';
+            const sibTargetOwner = await resolveTargetOwnerForStatusAsync(
+              'Manager Completed',
+              assignedUsers,
+              { function: sibDomain, tech: sibDomain },
+              currentUser
+            );
+            const unbundlePayload: any = {
               iar_issuestatus: 822500003 as any, // Manager Completed
-              iar_workflowremarks: 'Reverted to Manager Completed following addition of new finding'
-            }).catch((e) => console.warn(`Notice unbundling sibling issue ${sibId}:`, e));
-            unbundledSiblingIds.push(extractCleanGuid(sibId) || sibId);
+              iar_workflowremarks: 'Reverted to Manager Completed following addition of new finding',
+              iar_lockstatus: false,
+              iar_lockeddatetime: null,
+            };
+            if (isGuid(sibTargetOwner.ownerGuid)) {
+              unbundlePayload['iar_CurrentOwner@odata.bind'] = `/systemusers(${sibTargetOwner.ownerGuid})`;
+            }
+            await Iar_issuesesService.update(sibId, unbundlePayload).catch((e) =>
+              console.warn(`Notice unbundling sibling issue ${sibId}:`, e)
+            );
+            const cleanSibGuid = extractCleanGuid(sibId);
+            if (cleanSibGuid && isGuid(cleanSibGuid)) {
+              await Iar_issuelogsesService.create({
+                iar_issuelogid: `LOG-${Date.now().toString().slice(-6)}`,
+                iar_modules: 822500001 as any,
+                iar_logtype: 2 as any,
+                iar_logsubtype: 1 as any,
+                iar_fieldreference: 'iar_issuestatus',
+                iar_fromdata: ISSUE_STATUS_MAP[Number(sib.iar_issuestatus)] || 'Completed',
+                iar_todata: 'Manager Completed',
+                iar_workflowremarks: 'Report unbundled: reverted to Manager Completed following addition of new finding',
+                iar_loggeddatetime: new Date().toISOString(),
+                'iar_EngagementID@odata.bind': `/iar_engagementses(${cleanEngId})`,
+                'iar_IssueID@odata.bind': `/iar_issueses(${cleanSibGuid})`,
+                'iar_LoggedBy@odata.bind':
+                  currentUser?.userId && currentUser.userId.includes('-')
+                    ? `/systemusers(${currentUser.userId})`
+                    : (undefined as any),
+                statecode: 0 as any,
+                statuscode: 1 as any,
+              }).catch(() => {});
+            }
+            unbundledSiblingIds.push(cleanSibGuid || sibId);
           }
         }
       }
@@ -4672,6 +4713,7 @@ export async function toggleIssueFunction(
       cleanEngGuid,
       cleanActorGuid: cleanUserGuid,
       resetReportStatus: true,
+      assignedUsers: resolvedAssignedUsers,
     });
 
     if (unbundledSiblings.length > 0) {
@@ -5113,6 +5155,7 @@ async function revertReportSiblingsInDataverse(params: {
   cleanEngGuid: string;
   cleanActorGuid?: string;
   resetReportStatus?: boolean;
+  assignedUsers?: any[];
 }): Promise<Issue[]> {
   const {
     siblingsToRevert,
@@ -5123,22 +5166,46 @@ async function revertReportSiblingsInDataverse(params: {
     cleanEngGuid,
     cleanActorGuid,
     resetReportStatus = false,
+    assignedUsers,
   } = params;
+
+  let resolvedAssignedUsers = Array.isArray(assignedUsers) ? assignedUsers : [];
+  if (resolvedAssignedUsers.length === 0 && _cachedReportingPayload?.jobs && cleanEngGuid) {
+    const targetEngNorm = cleanEngGuid.toLowerCase();
+    const cachedJob = _cachedReportingPayload.jobs.find(
+      (j: any) =>
+        (extractCleanGuid(j.id).toLowerCase() || String(j.id || '').toLowerCase()) === targetEngNorm ||
+        String(j.jobId || '').toLowerCase() === targetEngNorm
+    );
+    if (Array.isArray(cachedJob?.assignedUsers)) {
+      resolvedAssignedUsers = cachedJob.assignedUsers;
+    }
+  }
 
   const reverted: Issue[] = [];
   const nowIso = new Date().toISOString();
 
   for (const sib of siblingsToRevert) {
     const cleanSibGuid = extractCleanGuid(sib.id);
+    const sibTargetOwner = await resolveTargetOwnerForStatusAsync(
+      targetStatusText,
+      resolvedAssignedUsers,
+      sib
+    );
+
     if (isGuid(cleanSibGuid)) {
       try {
+        const sibUpdatePayload: any = {
+          iar_issuestatus: targetStatusCode,
+          iar_workflowremarks: remarkText,
+          iar_lockstatus: false,
+          iar_lockeddatetime: null,
+        };
+        if (isGuid(sibTargetOwner.ownerGuid)) {
+          sibUpdatePayload['iar_CurrentOwner@odata.bind'] = `/systemusers(${sibTargetOwner.ownerGuid})`;
+        }
         const sibRes = await withTimeout(
-          Iar_issuesesService.update(cleanSibGuid, {
-            iar_issuestatus: targetStatusCode,
-            iar_workflowremarks: remarkText,
-            iar_lockstatus: false,
-            iar_lockeddatetime: null,
-          } as any),
+          Iar_issuesesService.update(cleanSibGuid, sibUpdatePayload),
           10000,
           `Iar_issuesesService.update(revertSibling:${cleanSibGuid})`
         );
@@ -5170,6 +5237,9 @@ async function revertReportSiblingsInDataverse(params: {
     reverted.push({
       ...sib,
       status: targetStatusText as any,
+      currentOwner: sibTargetOwner.ownerName || sib.currentOwner,
+      currentOwnerId: sibTargetOwner.ownerGuid || sib.currentOwnerId,
+      currentOwnerEmail: sibTargetOwner.ownerEmail || sib.currentOwnerEmail,
       workflowRemarks: remarkText,
       isLocked: false,
       lockedBy: undefined,
@@ -5374,6 +5444,7 @@ export async function callBackIssue(
         cleanEngGuid,
         cleanActorGuid: cleanCallerUserGuid,
         resetReportStatus: shouldResetEngReportStatus,
+        assignedUsers,
       });
 
       const managerUser = (assignedUsers || []).find(
@@ -5390,6 +5461,19 @@ export async function callBackIssue(
           engagementGuid: cleanEngGuid,
           issueGuid: cleanIssueGuid,
         }).catch((e) => console.warn('[DataverseReportingService] Failed to notify manager on unbundle:', e));
+      }
+    } else if (calledFromCompleted && isGuid(cleanEngGuid)) {
+      // CB6 single-issue / zero-sibling post-completion call back: ensure parent engagement returns to Audit Report Inprogress (822500001)
+      try {
+        await withTimeout(
+          Iar_engagementsesService.update(cleanEngGuid, {
+            iar_reportstatus: 822500001, // Audit Report Inprogress
+          }),
+          10000,
+          'Iar_engagementsesService.update(singleIssuePostCompletionCallback)'
+        );
+      } catch (engErr) {
+        console.warn('[DataverseReportingService] Notice resetting engagement report status on post-completion call back:', engErr);
       }
     }
   }
@@ -5471,10 +5555,9 @@ export function derivePullTargetStatusForRole(roleStr?: string): { statusCode: n
 /**
  * Pull Issue Forward (US 103, 104, 105, 137):
  * Enables a higher-tier reviewer (same Function track only) to pull an issue forward from a lower tier
- * into their own queue. Updates iar_issueses, logs iar_logsubtype: 11 (Pull Summary) in iar_issuelogses,
- * notifies the lower-tier/previous owner, and if Director/VP pulls while any sibling findings are already
- * bundled at Ready for Director Submission / Pending Director / Pending VP / Completed, reverts ONLY
- * those bundled siblings back to Review Completed Manager so bundling never breaks.
+ * into their own In progress queue (or Director Completed / Manager Completed).
+ * Updates iar_issueses, logs iar_logsubtype: 11 (Pull Summary) in iar_issuelogses,
+ * notifies the lower-tier/previous owner, and leaves remaining siblings unchanged.
  */
 export async function pullIssue(
   issueId: string,
@@ -5590,26 +5673,6 @@ export async function pullIssue(
         tab: 'workpaper',
       },
     }).catch((e) => console.warn('[DataverseReportingService] Notice creating pull issue notification:', e));
-  }
-
-  if (unbundledSiblings.length > 0) {
-    const managerUser = (assignedUsers || []).find(
-      (u: any) => getRoleDetails(u.roleName || u.roleId).baseRole === 'manager'
-    );
-    if (managerUser?.email) {
-      NotificationService.createNotification({
-        title: `Audit Report Unbundled · ${pullEngName}`,
-        message: `${callerName} (${callerRole}) pulled an issue forward. Bundled report findings reverted to your queue as Review Completed Manager.`,
-        workflowRemarks: reason || `Pulled forward by ${callerName}`,
-        type: 'queue_transition',
-        severity: 'action_required',
-        recipientEmail: managerUser.email,
-        engagementGuid: cleanEngGuid || engagementId || '',
-        engagementName: pullEngName,
-        issueGuid: cleanIssueGuid || issueId,
-        issueTitle: pullIssueTitle,
-      }).catch((e) => console.warn('[DataverseReportingService] Failed notifying manager on pull unbundle:', e));
-    }
   }
 
   let updatedMock: any = {};
@@ -5767,6 +5830,7 @@ export async function sendToPeer(
         cleanEngGuid,
         cleanActorGuid: cleanSenderUserGuid,
         resetReportStatus: false,
+        assignedUsers,
       });
     } else if (isBackwardToMgrOrLower) {
       const siblingsToRevert = activeOtherSiblings.filter((iss) => isBundledReportStageStatus(iss.status));
@@ -5779,6 +5843,7 @@ export async function sendToPeer(
         cleanEngGuid,
         cleanActorGuid: cleanSenderUserGuid,
         resetReportStatus: true,
+        assignedUsers,
       });
 
       if (unbundledSiblings.length > 0) {
@@ -6120,7 +6185,26 @@ export async function includeIssue(
         cleanEngGuid: resolvedIncEngGuid || cleanEngGuid,
         cleanActorGuid: cleanUserGuid,
         resetReportStatus: true,
+        assignedUsers,
       });
+
+      if (unbundledSiblings.length > 0) {
+        const managerUser = (assignedUsers || []).find(
+          (u: any) => getRoleDetails(u.roleName || u.roleId).baseRole === 'manager'
+        );
+        if (managerUser?.email) {
+          NotificationService.createNotification({
+            title: 'Audit Report Unbundled',
+            message: `${actorName} (${actorRole}) re-included an excluded issue. Bundled report findings have reverted to Manager Completed.`,
+            workflowRemarks: reason || `Re-included by ${actorName}`,
+            type: 'queue_transition',
+            severity: 'action_required',
+            recipientEmail: managerUser.email,
+            engagementGuid: resolvedIncEngGuid || cleanEngGuid || '',
+            issueGuid: cleanIssueGuid,
+          }).catch((e) => console.warn('[DataverseReportingService] Failed to notify manager on include unbundle:', e));
+        }
+      }
     }
   }
 
@@ -6353,7 +6437,10 @@ export async function advanceIssueWorkflow(
     ...(currentIssue || {}),
     id: issueId,
     status: targetInfo.statusText as any,
+    currentLevel: targetInfo.statusText,
     currentOwner: targetOwner.ownerName,
+    currentOwnerId: targetOwner.ownerGuid || '',
+    currentOwnerEmail: targetOwner.ownerEmail || '',
     businessResponseStatus: targetInfo.statusCode === 822500006 ? 'Pending with Business' : (currentIssue?.businessResponseStatus || 'Not Started'),
     isLocked: false,
     lockedBy: null,
@@ -6530,6 +6617,8 @@ export async function saveBusinessResponseOnBehalf(
       iar_businessresponseprovidedby: actorName,
       iar_businessresponseprovidedat: nowIso,
       iar_issuestatus: nextStatusCode,
+      iar_lockstatus: false,
+      iar_lockeddatetime: null,
     };
 
     const validRespAgreedDate = sanitizeDataverseDateTime(responsePayload.agreedRemediationDate);
@@ -6538,8 +6627,6 @@ export async function saveBusinessResponseOnBehalf(
     }
 
     if (isCurrentlyPendingBusiness) {
-      payload.iar_lockstatus = false;
-      payload.iar_lockeddatetime = null;
       payload.iar_workflowremarks = `Returned to In Progress Manager for supervisory review following on-behalf response by ${actorName}`;
 
       if (nextOwner?.ownerGuid && isGuid(nextOwner.ownerGuid)) {
@@ -6603,17 +6690,23 @@ export async function saveBusinessResponseOnBehalf(
         'Iar_issuelogsesService.create(BusinessResponseLog)'
       );
 
-      // If status transitioned from Pending Business to In Progress Manager, record workflow transition log
-      if (isCurrentlyPendingBusiness) {
+      // Record workflow transition log when status changes (Pending Business Manager -> In Progress Manager or Pending/Re-evaluation -> In progress)
+      const prevStatusText = String(currentIssue?.status || '').trim();
+      const statusChangedOnSave =
+        isCurrentlyPendingBusiness ||
+        (Boolean(prevStatusText) && prevStatusText.toLowerCase() !== nextStatus.toLowerCase());
+      if (statusChangedOnSave) {
         const statusLogPayload: any = {
           iar_issuelogid: `LOG-${(Date.now() + 1).toString().slice(-6)}`,
           iar_modules: 822500001, // Audit Report
           iar_logtype: 2, // Workflow
           iar_logsubtype: 1, // Submit
           iar_fieldreference: 'iar_issuestatus',
-          iar_fromdata: 'Pending Business Manager',
-          iar_todata: 'In Progress Manager',
-          iar_workflowremarks: `Returned to In Progress Manager for review following on-behalf response by ${actorName}`,
+          iar_fromdata: isCurrentlyPendingBusiness ? 'Pending Business Manager' : prevStatusText,
+          iar_todata: nextStatus,
+          iar_workflowremarks: isCurrentlyPendingBusiness
+            ? `Returned to In Progress Manager for review following on-behalf response by ${actorName}`
+            : `Updated to ${nextStatus} following on-behalf management response by ${actorName}`,
           iar_loggeddatetime: nowIso,
           statecode: 0,
           statuscode: 1,
@@ -6634,7 +6727,7 @@ export async function saveBusinessResponseOnBehalf(
           'Iar_issuelogsesService.create(ReturnToManagerLog)'
         );
 
-        if (nextOwner?.ownerEmail) {
+        if (isCurrentlyPendingBusiness && nextOwner?.ownerEmail) {
           resolveNotificationDisplayNames(
             cleanEngGuid || engagementId,
             cleanIssueGuid || issueId,
