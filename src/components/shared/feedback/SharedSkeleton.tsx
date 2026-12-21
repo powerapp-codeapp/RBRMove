@@ -123,12 +123,10 @@ export const SharedAuditQueueSkeleton: React.FC<SharedAuditQueueSkeletonProps> =
                 <SharedSkeleton variant="text" width={statusWidth} height={13} delayMs={delay} />
               </div>
 
-              {/* My Actions Layout: Column 4 is Action Issues (Left Aligned) */}
-              {auditTab === 'my-actions' && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }}>
-                  <SharedSkeleton variant="rounded" width={36} height={18} borderRadius={4} delayMs={delay} />
-                </div>
-              )}
+              {/* Column 4: Action Issues / Active Issues (Left Aligned) */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }}>
+                <SharedSkeleton variant="rounded" width={36} height={18} borderRadius={4} delayMs={delay} />
+              </div>
 
               {/* Column: Current Queue Role Pill(s) */}
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -146,13 +144,6 @@ export const SharedAuditQueueSkeleton: React.FC<SharedAuditQueueSkeletonProps> =
                   <SharedSkeleton variant="rounded" width={26} height={20} borderRadius={4} delayMs={delay} />
                 )}
               </div>
-
-              {/* All Associated Layout: Column 6 is In-Progress (Left Aligned) */}
-              {auditTab === 'all-associated' && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }}>
-                  <SharedSkeleton variant="rounded" width={34} height={18} borderRadius={4} delayMs={delay} />
-                </div>
-              )}
 
               {/* Column 7: Right-Aligned Action Buttons */}
               <div

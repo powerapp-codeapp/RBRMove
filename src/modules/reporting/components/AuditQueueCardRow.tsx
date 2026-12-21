@@ -142,6 +142,16 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
   const wf = getEngagementWorkflowState(job);
   const { primaryUser, remainingAssignees } = resolveEngagementQueueAvatars(job, currentUser, auditTab, wf);
   const isNotStarted = wf.status === 'Not Started';
+  const statusNorm = String(wf.status || '').toLowerCase().trim();
+  const isPushedToTeamMate =
+    Boolean(job?.executiveReportSummary?.isPushedToTeamMate) ||
+    statusNorm.includes('pushed to teammate');
+  const showHyphenForIssueCounts =
+    isNotStarted ||
+    wf.status === 'Audit Report Completed' ||
+    wf.status === 'Executive Report Inprogress' ||
+    wf.status === 'Completed' ||
+    isPushedToTeamMate;
   const bd = getIssueBreakdown(job, userRole, auditTab === 'my-actions');
   const engagementIssuesList = Array.isArray(job.issuesList)
     ? job.issuesList
@@ -150,37 +160,20 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
       : [];
   const hasAnyActiveIssues = engagementIssuesList.some((iss: any) => !isIssueExcluded(iss));
 
-  // Status / Strength Indication Dot Renderer
+  // Status Renderer (plain status label, no dot/dash indicator)
   const renderEngagementStatusPill = (statusText: string) => (
-    <StatusDotPill status={statusText} />
+    <StatusDotPill status={statusText} showIndicator={false} />
   );
 
-  // Issues Breakdown Cell (Used for Action Issues on My Actions or Total Issues on All Associated)
+  // Issues Breakdown Cell (Used for Action Issues / Active Issues on both tabs)
   const renderIssuesBreakdownCell = () => (
     <div style={{ textAlign: 'left', paddingRight: '8px' }}>
-      {isNotStarted || (bd.total === 0 && (wf.status === 'Executive Report Inprogress' || wf.status === 'Completed')) ? (
+      {showHyphenForIssueCounts ? (
         <span style={{ fontSize: 'var(--type-table-row-size, 12.5px)', fontWeight: 400, color: '#94A3B8' }}>-</span>
       ) : (
-        <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: '2px' }}>
-          <span style={{ fontSize: 'var(--type-table-row-size, 12.5px)', fontWeight: 400, color: '#334155' }}>
-            {bd.total} {bd.total === 1 ? 'Issue' : 'Issues'}
-          </span>
-          {/* On My Action Audits: no split of IT and FinOps per user specification; show only on All Associated */}
-          {auditTab === 'all-associated' && (
-            <div style={{ display: 'flex', gap: '3px' }}>
-              {bd.totalIT > 0 && (
-                <span className="type-badge" style={{ padding: '1px 4px', borderRadius: '3px', fontSize: 'var(--type-badge-size, 9.5px)', fontWeight: 700, backgroundColor: '#f1f4ff', color: '#000099', border: '1px solid #c5dbfc' }}>
-                  {bd.totalIT} IT
-                </span>
-              )}
-              {bd.totalFin > 0 && (
-                <span className="type-badge" style={{ padding: '1px 4px', borderRadius: '3px', fontSize: 'var(--type-badge-size, 9.5px)', fontWeight: 700, backgroundColor: '#fffbeb', color: '#92400e', border: '1px solid #fef3c7' }}>
-                  {bd.totalFin} FinOps
-                </span>
-              )}
-            </div>
-          )}
-        </div>
+        <span style={{ fontSize: 'var(--type-table-row-size, 12.5px)', fontWeight: 400, color: '#334155' }}>
+          {bd.total} {bd.total === 1 ? 'Issue' : 'Issues'}
+        </span>
       )}
     </div>
   );
@@ -612,15 +605,15 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
         */}
         {!isExpanded ? (
           <>
-            {/* When My Action Audits: Action Issues is placed right next to Status */}
-            {auditTab === 'my-actions' && renderIssuesBreakdownCell()}
+            {/* Column 4: Action Issues (My Action Audits) or All Active Issues (All Associated) right next to Status */}
+            {renderIssuesBreakdownCell()}
 
-            {/* Current Queue (Componentized QueueRolePillGroup with short abbreviations) */}
+            {/* Column 5: Current Queue (Componentized QueueRolePillGroup with short abbreviations) */}
             <div style={{ paddingRight: '8px' }}>
               <QueueRolePillGroup roles={wf.queueList} />
             </div>
 
-            {/* Current Owner (Componentized UserTablePill with 1st user + +N hover) */}
+            {/* Column 6: Current Owner (Componentized UserTablePill with 1st user + +N hover) */}
             <div style={{ paddingRight: '8px' }}>
               <UserTablePill
                 owners={wf.owners}
@@ -630,34 +623,6 @@ export const AuditQueueCardRow: React.FC<AuditQueueCardRowProps> = ({
               />
             </div>
 
-            {/* When All Associated Audits: Only In-Progress Issues Breakdown in primary row (Single Row, Left Aligned) */}
-            {auditTab === 'all-associated' && (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', paddingRight: '8px' }}>
-                {isNotStarted ? (
-                  <span style={{ fontSize: 'var(--type-caption-size, 11px)', color: '#94A3B8' }}>-</span>
-                ) : (
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' }}>
-                    <span style={{ fontSize: 'var(--type-table-row-size, 12px)', fontWeight: 400, color: '#212121' }}>
-                      {bd.inProgress}
-                    </span>
-                    {(bd.inProgressIT > 0 || bd.inProgressFin > 0) && (
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                        {bd.inProgressIT > 0 && (
-                          <span className="type-badge" style={{ padding: '1px 4px', borderRadius: '3px', fontSize: 'var(--type-badge-size, 9.5px)', fontWeight: 700, backgroundColor: '#f1f4ff', color: '#000099', border: '1px solid #c5dbfc' }}>
-                            {bd.inProgressIT} IT
-                          </span>
-                        )}
-                        {bd.inProgressFin > 0 && (
-                          <span className="type-badge" style={{ padding: '1px 4px', borderRadius: '3px', fontSize: 'var(--type-badge-size, 9.5px)', fontWeight: 700, backgroundColor: '#fffbeb', color: '#92400e', border: '1px solid #fef3c7' }}>
-                            {bd.inProgressFin} Fin
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
             {/* Actions: Visible on Hover in Collapsed Mode */}
             {renderActionButtons(false)}
           </>

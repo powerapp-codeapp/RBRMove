@@ -20,23 +20,41 @@ export const getRoleAbbreviation = (roleName: string): { abbr: string; full: str
   const r = (roleName || '').trim();
   const lower = r.toLowerCase();
 
-  if (lower === 'staff' || lower === 'stf') {
-    return { abbr: 'STF', full: 'Staff' };
+  if (lower.includes('vice president') || lower.includes('vicepresident') || /\bvp\b/.test(lower)) {
+    return {
+      abbr: 'VP',
+      full: lower === 'vp' || lower === 'vice president' || lower === 'vicepresident' ? 'Vice President' : r,
+    };
   }
-  if (lower === 'manager' || lower === 'mgr') {
-    return { abbr: 'MGR', full: 'Manager' };
+  if (lower.includes('director') || /\bdir\b/.test(lower)) {
+    return {
+      abbr: 'DIR',
+      full: lower === 'director' || lower === 'dir' ? 'Director' : r,
+    };
   }
-  if (lower.includes('coordinator') || lower === 'tc' || lower.includes('co-ordinator')) {
-    return { abbr: 'TC', full: 'Team Coordinator' };
+  if (lower.includes('manager') || /\bmgr\b/.test(lower)) {
+    return {
+      abbr: 'MGR',
+      full: lower === 'manager' || lower === 'mgr' ? 'Manager' : r,
+    };
   }
-  if (lower === 'director' || lower === 'dir') {
-    return { abbr: 'DIR', full: 'Director' };
+  if (lower.includes('coordinator') || lower.includes('co-ordinator') || /\btc\b/.test(lower)) {
+    return {
+      abbr: 'TC',
+      full: lower === 'tc' || lower === 'team coordinator' ? 'Team Coordinator' : r,
+    };
   }
-  if (lower === 'vice president' || lower === 'vicepresident' || lower === 'vp') {
-    return { abbr: 'VP', full: 'Vice President' };
+  if (lower.includes('staff') || /\bstf\b/.test(lower)) {
+    return {
+      abbr: 'STF',
+      full: lower === 'staff' || lower === 'stf' ? 'Staff' : r,
+    };
   }
-  if (lower.includes('business') || lower === 'biz') {
-    return { abbr: 'BIZ', full: 'Business Contact' };
+  if (lower.includes('business') || /\bbiz\b/.test(lower)) {
+    return {
+      abbr: 'BIZ',
+      full: lower === 'biz' || lower === 'business contact' ? 'Business Contact' : r,
+    };
   }
   if (lower === 'closed') {
     return { abbr: 'Closed', full: 'Closed' };

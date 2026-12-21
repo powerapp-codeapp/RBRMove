@@ -443,13 +443,9 @@ hr,
   box-shadow: none;
 }
 
-/* Default / All Associated layout: Queue, Owner, In-Progress (Evenly distributed gaps across all columns) */
+/* Unified Audit Queue header layout: Expand, Engagement, Status, Issues, Current Queue, Current Owner, Actions */
 .audit-queue-header-grid,
-.audit-queue-header-grid.all-associated-layout {
-  grid-template-columns: 44px minmax(200px, 1.7fr) minmax(140px, 1.15fr) minmax(115px, 0.95fr) minmax(125px, 0.95fr) minmax(115px, 0.95fr) minmax(240px, 1.8fr);
-}
-
-/* My Actions layout: Action Issues directly next to Status, balanced spacing, expanded action column */
+.audit-queue-header-grid.all-associated-layout,
 .audit-queue-header-grid.my-actions-layout {
   grid-template-columns: 44px minmax(210px, 1.8fr) minmax(140px, 1fr) minmax(110px, 0.9fr) minmax(140px, 1.1fr) minmax(180px, 1.3fr) minmax(270px, 2fr);
 }
@@ -510,13 +506,9 @@ hr,
   transition: background-color 0.15s ease;
 }
 
-/* Default / All Associated layout for card row: Queue, Owner, In-Progress */
+/* Unified Audit Queue card row layout: Expand, Engagement, Status, Issues, Current Queue, Current Owner, Actions */
 .audit-queue-card-summary,
-.audit-queue-card-summary.all-associated-layout {
-  grid-template-columns: 44px minmax(200px, 1.7fr) minmax(140px, 1.15fr) minmax(115px, 0.95fr) minmax(125px, 0.95fr) minmax(115px, 0.95fr) minmax(240px, 1.8fr);
-}
-
-/* My Actions layout for card row: Action Issues directly next to Status, balanced spacing, expanded action column */
+.audit-queue-card-summary.all-associated-layout,
 .audit-queue-card-summary.my-actions-layout {
   grid-template-columns: 44px minmax(210px, 1.8fr) minmax(140px, 1fr) minmax(110px, 0.9fr) minmax(140px, 1.1fr) minmax(180px, 1.3fr) minmax(270px, 2fr);
 }

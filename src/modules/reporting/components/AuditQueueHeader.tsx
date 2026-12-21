@@ -41,14 +41,12 @@ export const AuditQueueHeader: React.FC<AuditQueueHeaderProps> = ({
         <ArrowUpDown size={12} className="th-sort-icon" />
       </div>
 
-      {/* When My Action Audits: Action Issues is placed right next to Status */}
-      {auditTab === 'my-actions' && (
-        <div className="audit-queue-header-col">
-          <span>Action Issues</span>
-        </div>
-      )}
+      {/* Column 4: Action Issues (My Action Audits) or Active Issues (All Associated) right next to Status */}
+      <div className="audit-queue-header-col">
+        <span>{auditTab === 'my-actions' ? 'Action Issues' : 'Active Issues'}</span>
+      </div>
 
-      {/* Current Queue */}
+      {/* Column 5: Current Queue */}
       <div
         className="audit-queue-header-col sortable"
         onClick={() => onSort('currentQueue')}
@@ -59,7 +57,7 @@ export const AuditQueueHeader: React.FC<AuditQueueHeaderProps> = ({
         <ArrowUpDown size={12} className="th-sort-icon" />
       </div>
 
-      {/* Current Owner */}
+      {/* Column 6: Current Owner */}
       <div
         className="audit-queue-header-col sortable"
         onClick={() => onSort('currentOwner')}
@@ -70,14 +68,7 @@ export const AuditQueueHeader: React.FC<AuditQueueHeaderProps> = ({
         <ArrowUpDown size={12} className="th-sort-icon" />
       </div>
 
-      {/* When All Associated Audits: Keep only In-Progress column in primary row */}
-      {auditTab === 'all-associated' && (
-        <div className="audit-queue-header-col">
-          <span>In-Progress</span>
-        </div>
-      )}
-
-      {/* Column: Actions */}
+      {/* Column 7: Actions */}
       <div className="audit-queue-header-col right">
         <span>Actions</span>
       </div>

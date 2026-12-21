@@ -3,12 +3,14 @@ import React from 'react';
 export interface StatusDotPillProps {
   status?: string;
   customLabel?: string;
+  showIndicator?: boolean;
   style?: React.CSSProperties;
 }
 
 export const StatusDotPill: React.FC<StatusDotPillProps> = ({
   status = 'Not Started',
   customLabel,
+  showIndicator = true,
   style,
 }) => {
   const displayLabel = customLabel || status || 'Not Started';
@@ -40,11 +42,13 @@ export const StatusDotPill: React.FC<StatusDotPillProps> = ({
           ...style,
         }}
       >
-        <span style={{ fontSize: 'var(--type-table-row-size, 12.5px)', fontWeight: 400, color: '#94A3B8' }}>
-          —
-        </span>
+        {showIndicator && (
+          <span style={{ fontSize: 'var(--type-table-row-size, 12.5px)', fontWeight: 400, color: '#94A3B8' }}>
+            —
+          </span>
+        )}
         <span style={{ fontSize: 'var(--type-table-row-size, 12.5px)', fontWeight: 400, color: '#64748B' }}>
-          Not Started
+          {displayLabel}
         </span>
       </div>
     );
@@ -60,15 +64,17 @@ export const StatusDotPill: React.FC<StatusDotPillProps> = ({
         ...style,
       }}
     >
-      <span
-        style={{
-          width: '9px',
-          height: '9px',
-          borderRadius: '50%',
-          backgroundColor: dotColor,
-          flexShrink: 0,
-        }}
-      />
+      {showIndicator && (
+        <span
+          style={{
+            width: '9px',
+            height: '9px',
+            borderRadius: '50%',
+            backgroundColor: dotColor,
+            flexShrink: 0,
+          }}
+        />
+      )}
       <span
         style={{
           fontSize: 'var(--type-table-row-size, 12.5px)',
