@@ -59,6 +59,7 @@ import {
   getPrimaryAssigneeForTrackTier,
   resolveInitialExecTrackState,
 } from '../modules/reporting/utils/executiveWorkflowEngine';
+import { invokePushToTeammateFlow } from './pushToTeammateService';
 import type {
   ExecutiveAiFieldChoiceCode,
   ExecutiveBaselineIssueSnapshot,
@@ -71,6 +72,7 @@ import type {
   ExecutiveTeammateStatusCode,
   ExecutiveTrack,
   ExecutiveTrackStatusCode,
+  Issue,
 } from '../types/dataverse.types';
 
 export interface ExecActorUser {
@@ -1398,10 +1400,54 @@ export async function pushExecutiveReportToTeamMate(params: {
   record: ExecutiveSummaryRecord;
   assignees: EngagementAssignee[];
   actorUser: ExecActorUser;
+  engagementCode?: string;
+  issues?: Issue[];
+  skipFlowForZeroIssues?: boolean;
 }): Promise<ExecutiveSummaryRecord> {
-  const { record, assignees, actorUser } = params;
+  const { record, assignees, actorUser, engagementCode, issues, skipFlowForZeroIssues } = params;
   const userGuid = await resolveUserGuid(actorUser);
   const nowIso = new Date().toISOString();
+
+  // Invoke Power Automate PushToTeammate with consolidated engagement JSON when active issues exist
+  if (!skipFlowForZeroIssues) {
+    try {
+      await invokePushToTeammateFlow({
+        engagementId: record.engagementId,
+        engagementName: record.engagementName,
+        engagementCode,
+        issues,
+      });
+    } catch (flowErr: any) {
+      const errMsg = flowErr?.message || 'PushToTeammate Power Automate flow failed.';
+      try {
+        await withTimeout(
+          Iar_executivereportsesService.update(record.id, {
+            iar_teammatestatus: 1, // 1: Failed — keep unsealed so VP can retry
+            iar_lockstatus: false,
+            iar_lockeddatetime: null as any,
+          }),
+          15000,
+          'Iar_executivereportsesService.update(pushToTeamMateFailed)'
+        );
+        invalidateReportingFetchCache();
+      } catch (statusErr) {
+        console.warn('[ExecutiveReportService] Unable to persist iar_teammatestatus=1 (Failed):', statusErr);
+      }
+
+      await logExecutiveAuditEvent({
+        engagementId: record.engagementId,
+        logType: 2,
+        logSubType: 14, // Push to TeamMate
+        fieldReference: 'iar_teammatestatus',
+        fromData: record.teammateStatusLabel || 'Pending',
+        toData: 'Failed',
+        actorUser,
+        remarks: `Push to TeamMate failed: ${errMsg}`,
+      }).catch(() => {});
+
+      throw new Error(errMsg);
+    }
+  }
 
   const patch: Record<string, any> = {
     iar_teammatestatus: 2, // Success / Pushed to Teammate
@@ -1428,7 +1474,9 @@ export async function pushExecutiveReportToTeamMate(params: {
     fromData: record.teammateStatusLabel || 'Pending',
     toData: 'Pushed to Teammate',
     actorUser,
-    remarks: `Sealed and pushed to TeamMate by ${actorUser.name || 'VP'}`,
+    remarks: skipFlowForZeroIssues
+      ? `Zero-issue engagement finalized and sealed as Pushed to TeamMate by ${actorUser.name || 'VP'}`
+      : `Sealed and pushed to TeamMate by ${actorUser.name || 'VP'}`,
   });
 
   await notifyExecUsers({

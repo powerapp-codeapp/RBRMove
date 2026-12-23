@@ -82,6 +82,18 @@
         "workflowDisplayName": "AIIssueGeneration",
         "workflowName": "dc7339ee-68c1-f111-b377-7c1e520e2b9b"
       }
+    },
+    "aa8800f1-9066-412f-9460-6bb860d64967": {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
+      "displayName": "Logic flows",
+      "dataSources": [
+        "pushtoteammate"
+      ],
+      "workflowDetails": {
+        "workflowEntityId": "ce7c05ad-9ffe-f111-8275-7c1e520e2b9b",
+        "workflowDisplayName": "PushToTeammate",
+        "workflowName": "c8cb0df6-096b-4856-adfe-b1c8cd07b977"
+      }
     }
   },
   "databaseReferences": {

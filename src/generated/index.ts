@@ -35,6 +35,7 @@ export * as Iar_taxonomiesesModel from './models/Iar_taxonomiesesModel';
 export * as Iar_taxonomiesmastersModel from './models/Iar_taxonomiesmastersModel';
 export * as Iar_tmrolesesModel from './models/Iar_tmrolesesModel';
 export * as Iar_usernotificationsesModel from './models/Iar_usernotificationsesModel';
+export * as PushToTeammateModel from './models/PushToTeammateModel';
 export * as SystemusersModel from './models/SystemusersModel';
 
 // Services
@@ -68,4 +69,5 @@ export * from './services/Iar_taxonomiesesService';
 export * from './services/Iar_taxonomiesmastersService';
 export * from './services/Iar_tmrolesesService';
 export * from './services/Iar_usernotificationsesService';
+export * from './services/PushToTeammateService';
 export * from './services/SystemusersService';

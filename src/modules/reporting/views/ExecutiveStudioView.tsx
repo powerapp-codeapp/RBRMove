@@ -20,6 +20,7 @@ import {
   ArrowUpRight,
   Clock,
   Loader2,
+  AlertTriangle,
 } from 'lucide-react';
 import { useEngagement } from '../../../context/EngagementContext';
 import { useNavigation } from '../../../context/NavigationContext';
@@ -108,6 +109,7 @@ import {
   downloadExecutiveReportDocx,
   downloadExecutiveReportPdf,
 } from '../utils/executiveReportExport';
+import { isIssueExcluded } from '../utils/issueOrdering';
 
 const EXEC_COMMENT_FIELD_META: Record<
   string,
@@ -471,6 +473,7 @@ export const ExecutiveStudioView: React.FC = () => {
   const [isSubmittingWorkflow, setIsSubmittingWorkflow] = useState(false);
   const [isSigningOff, setIsSigningOff] = useState(false);
   const [isPushingToTeamMate, setIsPushingToTeamMate] = useState(false);
+  const [isZeroIssuePushConfirmOpen, setIsZeroIssuePushConfirmOpen] = useState(false);
   const [workflowActionModal, setWorkflowActionModal] = useState<{
     action: ExecutiveWorkflowModalAction;
     track: ExecutiveTrack;
@@ -618,20 +621,20 @@ export const ExecutiveStudioView: React.FC = () => {
     );
   }, [execRecord]);
 
+  const activeEngagementIssues = useMemo(() => {
+    const rawList = Array.isArray((activeEngagement as any)?.issuesList)
+      ? (activeEngagement as any).issuesList
+      : [];
+    return rawList.filter((iss: any) => !isIssueExcluded(iss));
+  }, [activeEngagement]);
+
   // Check if zero-issue mode (FRD zero-issue executive summary)
   const isZeroIssue = useMemo(() => {
     if (!hasAnyIssueBundles && execData?.isZeroIssue) {
-      const engAny = activeEngagement as any;
-      if (engAny && Array.isArray(engAny.issuesList)) {
-        const activeIssues = engAny.issuesList.filter(
-          (iss: any) => iss.status !== 'Excluded' && iss.status !== 822500009
-        );
-        return activeIssues.length === 0;
-      }
-      return true;
+      return activeEngagementIssues.length === 0;
     }
     return false;
-  }, [hasAnyIssueBundles, execData?.isZeroIssue, activeEngagement]);
+  }, [hasAnyIssueBundles, execData?.isZeroIssue, activeEngagementIssues.length]);
 
   useEffect(() => {
     if (!hasAnyIssueBundles && expandedSection === 'issues') {
@@ -1492,8 +1495,8 @@ export const ExecutiveStudioView: React.FC = () => {
     }
   };
 
-  // VP-Only Push to TeamMate Permanent Seal (Q21)
-  const handlePrimaryPushToTeamMate = async () => {
+  // VP-Only Push to TeamMate Permanent Seal (Q21 + PushToTeammate flow)
+  const executePushToTeamMate = async (skipFlowForZeroIssues = false) => {
     if (!isGuid(execRecord.id)) return;
     setIsPushingToTeamMate(true);
     try {
@@ -1501,25 +1504,53 @@ export const ExecutiveStudioView: React.FC = () => {
         record: execRecord,
         assignees: engagementAssignees,
         actorUser: actorUserPayload,
+        engagementCode: String((activeEngagement as any)?.jobId || ''),
+        issues: activeEngagementIssues,
+        skipFlowForZeroIssues,
       });
       setExecRecord(updated);
       savedBaselineRef.current = updated;
       setIsDirty(false);
       clearPendingPostRegenCompare();
+      setIsZeroIssuePushConfirmOpen(false);
+      if (activeEngagement) {
+        (activeEngagement as any).executiveReportSummary = {
+          ...(activeEngagement as any).executiveReportSummary,
+          id: updated.id,
+          isPushedToTeamMate: true,
+        };
+      }
       setToastMessage({
         title: 'Pushed to TeamMate',
         message: 'Executive Summary and Audit Report are now permanently sealed as Pushed to Teammate.',
         severity: 'success',
       });
     } catch (err: any) {
+      const failedRecord: ExecutiveSummaryRecord = {
+        ...execRecord,
+        teammateStatusCode: 1,
+        teammateStatusLabel: 'Failed',
+        isPushedToTeamMate: false,
+      };
+      setExecRecord(failedRecord);
+      savedBaselineRef.current = failedRecord;
       setToastMessage({
         title: 'Push to TeamMate Failed',
-        message: err?.message || 'Unable to complete Push to TeamMate.',
+        message: err?.message || 'Unable to complete Push to TeamMate. You can retry pushing again.',
         severity: 'error',
       });
     } finally {
       setIsPushingToTeamMate(false);
     }
+  };
+
+  const handlePrimaryPushToTeamMate = async () => {
+    if (!isGuid(execRecord.id)) return;
+    if (activeEngagementIssues.length === 0) {
+      setIsZeroIssuePushConfirmOpen(true);
+      return;
+    }
+    await executePushToTeamMate(false);
   };
 
   const handleConfirmWorkflowActionModal = async (payload: {
@@ -2037,7 +2068,9 @@ export const ExecutiveStudioView: React.FC = () => {
               <SharedTooltip
                 title={
                   activeTrackPerms.pushToTeamMate.disabledTooltip ||
-                  'Finalize and seal report to TeamMate'
+                  (execRecord.teammateStatusCode === 1
+                    ? 'Previous Push to TeamMate attempt failed. Click to retry.'
+                    : 'Finalize and seal report to TeamMate')
                 }
                 placement="bottom"
               >
@@ -2059,7 +2092,9 @@ export const ExecutiveStudioView: React.FC = () => {
                       ? 'Pushed to Teammate'
                       : isPushingToTeamMate
                         ? 'Pushing...'
-                        : 'Push to TeamMate'}
+                        : execRecord.teammateStatusCode === 1
+                          ? 'Retry Push to TeamMate'
+                          : 'Push to TeamMate'}
                   </SharedButton>
                 </span>
               </SharedTooltip>
@@ -3333,6 +3368,73 @@ export const ExecutiveStudioView: React.FC = () => {
         onDiscardAndLeave={handleConfirmDiscardAndLeave}
         onSaveAndLeave={handleConfirmSaveAndLeave}
       />
+
+      {/* Zero-Issue Engagement Confirmation Dialog before sealing as Pushed to TeamMate */}
+      {isZeroIssuePushConfirmOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.55)',
+            zIndex: 1300,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+            fontFamily: 'var(--type-font-family, "jj-circular", Arial, Helvetica, sans-serif)',
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="zero-issue-push-teammate-title"
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderRadius: '12px',
+              width: '100%',
+              maxWidth: '460px',
+              padding: '22px',
+              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '14px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <AlertTriangle size={20} color="#D97706" />
+              <h3
+                id="zero-issue-push-teammate-title"
+                style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: '#0F172A' }}
+              >
+                No Issues Attached — Submit to TeamMate?
+              </h3>
+            </div>
+            <p style={{ margin: 0, fontSize: '13.5px', color: '#334155', lineHeight: 1.55 }}>
+              There are no issues attached to this engagement. Do you want to submit to TeamMate?
+              Once submitted, this engagement will be permanently sealed and further edits will be
+              stopped.
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '4px' }}>
+              <SharedButton
+                variant="outline"
+                size="small"
+                disabled={isPushingToTeamMate}
+                onClick={() => setIsZeroIssuePushConfirmOpen(false)}
+              >
+                Cancel
+              </SharedButton>
+              <SharedButton
+                variant="primary"
+                size="small"
+                disabled={isPushingToTeamMate}
+                onClick={() => void executePushToTeamMate(true)}
+              >
+                {isPushingToTeamMate ? 'Submitting...' : 'Submit to TeamMate'}
+              </SharedButton>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Toast Feedback Notification (Componentised & Positioned Top-Right Underneath Global Header) */}
       <SharedToast

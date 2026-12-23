@@ -224,6 +224,7 @@ export interface EngagementProcedureOption {
   id: string;
   code: string;
   name: string;
+  iar_name: string;
   iar_procedurecode: string;
   iar_procedurename: string;
   state: string;
@@ -318,6 +319,7 @@ export function mapAndFilterEngagementProcedures(
       id: procGuid,
       code,
       name,
+      iar_name: String(tp.iar_name || '').trim(),
       iar_procedurecode: String(tp.iar_procedurecode || '').trim(),
       iar_procedurename: String(tp.iar_procedurename || '').trim(),
       state: tp.iar_procedurestate || 'Active',
